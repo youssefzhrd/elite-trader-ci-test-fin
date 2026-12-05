@@ -103,6 +103,29 @@ class StrategyLifecycleManager:
             raise StrategyLifecycleError("validation result is not part of the supplied validation report")
         if validation_result.status != "ELIGIBLE_FOR_OPERATOR_REVIEW":
             raise StrategyLifecycleError("strategy has not passed walk-forward review gates")
+        required_samples = (
+            validation_report.min_train_count
+            + validation_report.walk_forward_folds
+            * (validation_report.min_validation_count + validation_report.min_test_count)
+        )
+        if (
+            validation_result.sample_count < required_samples
+            or len(validation_result.folds) != validation_report.walk_forward_folds
+            or validation_result.train_expectancy_r is None
+            or validation_result.validation_expectancy_r is None
+            or validation_result.test_expectancy_r is None
+            or validation_result.train_expectancy_r <= 0
+            or validation_result.validation_expectancy_r <= 0
+            or validation_result.test_expectancy_r <= 0
+            or validation_result.rejection_reasons
+            or any(
+                fold.train_expectancy_r <= 0
+                or fold.validation_expectancy_r <= 0
+                or fold.test_expectancy_r <= 0
+                for fold in validation_result.folds
+            )
+        ):
+            raise StrategyLifecycleError("walk-forward evidence is incomplete or contains a non-positive fold")
         if validation_result.adjusted_q_value is None or validation_result.adjusted_q_value > validation_report.false_discovery_rate:
             raise StrategyLifecycleError("strategy does not meet the report's multiple-testing threshold")
         definition = registry.definitions.get(strategy_id)

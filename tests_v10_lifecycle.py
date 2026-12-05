@@ -8,7 +8,7 @@ from elite_trader_v10.journal import DecisionJournal
 from elite_trader_v10.lifecycle import StrategyLifecycleError, StrategyLifecycleManager
 from elite_trader_v10.strategies import StrategyEvaluator, StrategyRegistry
 from elite_trader_v10.validation import (
-    StrategyValidationReport, StrategyValidationResult,
+    StrategyValidationReport, StrategyValidationResult, WalkForwardFold,
 )
 from tests_v10_intelligence import make_cycle
 
@@ -22,7 +22,11 @@ def eligible_result(strategy_id="trend_following"):
         regime="BULL_TREND",
         sample_count=54,
         out_of_sample_count=18,
-        folds=(),
+        folds=(
+            WalkForwardFold(1, 18, 6, 6, Decimal("0.5"), Decimal("0.4"), Decimal("0.3"), Decimal("2"), Decimal("0.5")),
+            WalkForwardFold(2, 30, 6, 6, Decimal("0.5"), Decimal("0.4"), Decimal("0.3"), Decimal("2"), Decimal("0.5")),
+            WalkForwardFold(3, 42, 6, 6, Decimal("0.5"), Decimal("0.4"), Decimal("0.3"), Decimal("2"), Decimal("0.5")),
+        ),
         train_expectancy_r=Decimal("0.5"),
         validation_expectancy_r=Decimal("0.4"),
         test_expectancy_r=Decimal("0.3"),
@@ -90,6 +94,16 @@ class StrategyLifecycleTests(unittest.TestCase):
             self.manager.promote_for_paper(
                 "trend_following", validation_report(failed), failed, self.registry,
                 operator_approval_id="ticket-2", approved_at_ms=1000,
+            )
+
+    def test_promotion_rejects_incomplete_walk_forward_evidence(self):
+        result = StrategyValidationResult(**{
+            **eligible_result().__dict__, "folds": (),
+        })
+        with self.assertRaises(StrategyLifecycleError):
+            self.manager.promote_for_paper(
+                "trend_following", validation_report(result), result, self.registry,
+                operator_approval_id="ticket-incomplete", approved_at_ms=1000,
             )
 
     def test_promotion_rejects_q_value_above_fdr_threshold(self):

@@ -183,3 +183,9 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Paper approval is not a claim that the strategy is universally profitable or live-safe. It grants paper eligibility only. Retirement also requires an explicit operator approval reference and reason; retired strategies are excluded when the lifecycle manager is supplied to the evaluator.
 - The approval reference is an audit field supplied by the caller, not cryptographic identity verification. No automatic self-modification, strategy promotion, or live trading is enabled.
 - Run tests with `python -m unittest -v tests_v10_research tests_v10_lifecycle`.
+
+
+### Lifecycle enforcement at the paper handoff
+- Promotion now rechecks the full walk-forward evidence: minimum total sample count, all expected folds present, positive train/validation/test expectancy in every fold, no rejection reasons, and adjusted q-value within the report threshold.
+- The paper executor checks current lifecycle state at handoff time, so a candidate selected before a strategy was retired cannot still be executed.
+- A `PAPER_APPROVED` label without a matching durable lifecycle approval record is rejected. Explicit research-paper opt-in does not override retirement.

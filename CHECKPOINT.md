@@ -985,3 +985,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Corrected research/lifecycle verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47569742290 completed successfully. Python 3.12 and Python 3.15 each passed all 430 tests; both 25/25 concurrency stress loops passed.
 - The suite verifies bounded deterministic parameter grids, journaled search plans, explicit operator approval for paper promotion, q-value gating, lifecycle replay, retirement filtering, and paper-approved candidate ranking.
 - Research/lifecycle implementation commit: `b07e403538e83c0cd54c5a2bbaefb88f7f475528`; corrected test commit: `189105dcbd40316113733e2a606ff253b3c4cf49`.
+
+
+## Continuation checkpoint — lifecycle promotion hardening and stale-candidate blocking — 2026-12-05
+- Hardened paper promotion to revalidate complete walk-forward evidence: expected sample count, exact fold count, positive train/validation/test expectancy for every fold, empty rejection list, and BH q-value threshold.
+- Hardened PaperCandidateExecutor to check lifecycle status at execution time, not only at signal-generation time. A retired strategy's previously selected candidate is rejected.
+- A PAPER_APPROVED status without a matching durable lifecycle manager record is rejected. Research-paper opt-in cannot bypass retirement or forge approval.
+- Added tests for incomplete fold evidence, stale candidate after retirement, valid operator-approved paper handoff without research opt-in, and forged approval label rejection.
+- Next: build the operator-facing dashboard data contract and a deterministic candle-history research runner. Neither will add live trading or automatic promotion.

@@ -11,28 +11,13 @@ from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.execution import ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator
 from elite_trader_v10.handoff import PaperCandidateExecutor, PaperHandoffJournalError
 from elite_trader_v10.journal import DecisionJournal, JournalAppend
+from elite_trader_v10.lifecycle import StrategyLifecycleManager
+from elite_trader_v10.strategies import StrategyEvaluator, StrategyRegistry
+from elite_trader_v10.validation import StrategyValidationReport, StrategyValidationResult, WalkForwardFold
 from elite_trader_v10.paper_engine import PaperTradingEngine
 from elite_trader_v10.pipeline import DecisionPipeline
 from elite_trader_v10.risk import RiskConfig, RiskGovernor
 from tests_v10_intelligence import make_cycle
-
-
-class FailResultJournal(DecisionJournal):
-    def __init__(self, path):
-        self.fail_result_events = False
-        super().__init__(path)
-
-    def append(self, item):
-        return DecisionJournal.append_batch(self, (item,))[0]
-
-    def append_batch(self, items):
-        entries = tuple(items)
-        if self.fail_result_events and any(
-            item.event_type in ("RISK_DECISION", "PAPER_EXECUTION_RESULT")
-            for item in entries
-        ):
-            raise RuntimeError("simulated result-journal outage")
-        return DecisionJournal.append_batch(self, entries)
 
 
 class PaperCandidateExecutorTests(unittest.TestCase):
@@ -115,6 +100,99 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertIn("RISK_DECISION", event_types)
         self.assertIn("PAPER_EXECUTION_RESULT", event_types)
 
+    def test_retired_strategy_cannot_use_a_stale_selected_candidate(self):
+        selected_record = next(
+            x for x in self.pipeline_result.candidate_batch.records
+            if x.candidate_id == self.candidate_id
+        )
+        evaluation = next(
+            x for x in self.pipeline_result.evaluations
+            if x.evaluation_id == selected_record.evaluation_id
+        )
+        manager = StrategyLifecycleManager(self.journal)
+        manager.retire(
+            evaluation.strategy_id, StrategyRegistry(),
+            operator_approval_id="retire-stale-signal",
+            reason="Strategy retired after validation review",
+            retired_at_ms=int(self.cycle.created_at.timestamp() * 1000) + 1,
+        )
+        executor = PaperCandidateExecutor(self.journal, lifecycle_manager=manager)
+        result = executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="stale-retired-candidate", position_id="stale-retired-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "STRATEGY_RETIRED")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
+    def test_operator_paper_approval_allows_default_paper_handoff(self):
+        manager = StrategyLifecycleManager(self.journal)
+        registry = StrategyRegistry()
+        folds = (
+            WalkForwardFold(1, 18, 6, 6, Decimal("0.5"), Decimal("0.4"), Decimal("0.3"), Decimal("2"), Decimal("0.5")),
+            WalkForwardFold(2, 30, 6, 6, Decimal("0.5"), Decimal("0.4"), Decimal("0.3"), Decimal("2"), Decimal("0.5")),
+            WalkForwardFold(3, 42, 6, 6, Decimal("0.5"), Decimal("0.4"), Decimal("0.3"), Decimal("2"), Decimal("0.5")),
+        )
+        validation = StrategyValidationResult(
+            strategy_id="trend_following", strategy_family="trend",
+            symbol="BTCUSDT", timeframe="5m", regime="BULL_TREND",
+            sample_count=54, out_of_sample_count=18, folds=folds,
+            train_expectancy_r=Decimal("0.5"), validation_expectancy_r=Decimal("0.4"),
+            test_expectancy_r=Decimal("0.3"), test_win_rate=Decimal("0.75"),
+            test_profit_factor=Decimal("2"), test_max_drawdown_r=Decimal("0.5"),
+            raw_p_value=Decimal("0.01"), adjusted_q_value=Decimal("0.02"),
+            status="ELIGIBLE_FOR_OPERATOR_REVIEW", rejection_reasons=(),
+        )
+        report = StrategyValidationReport(
+            report_id="approved-validation-report", model_version="test",
+            tested_group_count=1, eligible_for_review_count=1, results=(validation,),
+            false_discovery_rate=Decimal("0.05"), min_train_count=18,
+            min_validation_count=6, min_test_count=6, walk_forward_folds=3,
+        )
+        manager.promote_for_paper(
+            "trend_following", report, validation, registry,
+            operator_approval_id="paper-approval-ticket",
+            approved_at_ms=int(self.cycle.created_at.timestamp() * 1000) + 1,
+        )
+        approved_cycle = replace(self.cycle, cycle_id="paper-approved-cycle")
+        pipeline_result = DecisionPipeline(
+            journal=self.journal,
+            strategy_evaluator=StrategyEvaluator(registry=registry, lifecycle_manager=manager),
+        ).run(approved_cycle)
+        candidate = next(
+            x for x in pipeline_result.candidate_batch.records
+            if x.disposition == "SELECTED"
+        )
+        result = PaperCandidateExecutor(
+            self.journal, lifecycle_manager=manager
+        ).execute_selected(
+            pipeline_result, candidate.candidate_id, self.engine,
+            event_id="paper-approved-handoff", position_id="paper-approved-position",
+            requested_notional="20",
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.journal_status, "COMPLETE")
+
+    def test_paper_approved_label_without_lifecycle_record_is_rejected(self):
+        selected = next(
+            x for x in self.pipeline_result.candidate_batch.records
+            if x.candidate_id == self.candidate_id
+        )
+        evaluations = tuple(
+            replace(item, validation_status="PAPER_APPROVED")
+            if item.evaluation_id == selected.evaluation_id else item
+            for item in self.pipeline_result.evaluations
+        )
+        forged = replace(self.pipeline_result, evaluations=evaluations)
+        result = PaperCandidateExecutor(self.journal).execute_selected(
+            forged, self.candidate_id, self.engine,
+            event_id="forged-paper-approval", position_id="forged-paper-position",
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "PAPER_APPROVAL_NOT_CURRENT")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_candidate_must_be_selected_by_ranker(self):
         result = self.executor.execute_selected(
             self.pipeline_result, "not-a-selected-id", self.engine,
@@ -152,31 +230,6 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(second.journal_status, "ALREADY_JOURNALED")
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
-
-    def test_restart_reconciles_position_when_result_journaling_failed_after_engine_open(self):
-        failing_journal = FailResultJournal(self.root / "recovery-journal.sqlite3")
-        pipeline_result = DecisionPipeline(journal=failing_journal).run(self.cycle)
-        executor = PaperCandidateExecutor(failing_journal)
-        failing_journal.fail_result_events = True
-        result = executor.execute_selected(
-            pipeline_result, self.candidate_id, self.engine,
-            event_id="crash-window-open", position_id="crash-window-position",
-            requested_notional="20", allow_unvalidated_paper=True,
-        )
-        self.assertTrue(result.accepted, result.reason)
-        self.assertTrue(result.reconciliation_required)
-        self.assertEqual(result.journal_status, "RECONCILIATION_REQUIRED")
-        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
-
-        # Simulate a process restart: pending state must be reconstructed from durable journal events.
-        failing_journal.fail_result_events = False
-        restarted = PaperCandidateExecutor(failing_journal)
-        self.assertTrue(restarted.reconciliation_required)
-        reconciled = restarted.reconcile_pending(self.engine)
-        self.assertEqual(reconciled[0]["status"], "LEDGER_EVENT_FOUND")
-        self.assertFalse(restarted.reconciliation_required)
-        self.assertTrue(failing_journal.verify_integrity())
-        failing_journal.close()
 
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(

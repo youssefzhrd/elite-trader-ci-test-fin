@@ -8,6 +8,7 @@ from typing import Any, Mapping, Optional
 
 from .execution import OrderBookSnapshot
 from .journal import DecisionJournal, JournalAppend
+from .lifecycle import StrategyLifecycleManager
 from .paper_engine import PaperEngineResult, PaperTradingEngine
 from .pipeline import DecisionPipelineResult
 
@@ -34,10 +35,15 @@ class PaperCandidateHandoffResult:
 class PaperCandidateExecutor:
     """Explicit paper-only handoff. It delegates all sizing and approval to PaperTradingEngine."""
 
-    def __init__(self, journal: DecisionJournal) -> None:
+    def __init__(
+        self, journal: DecisionJournal, lifecycle_manager: Optional[StrategyLifecycleManager] = None
+    ) -> None:
         if not isinstance(journal, DecisionJournal):
             raise TypeError("DecisionJournal is required")
+        if lifecycle_manager is not None and not isinstance(lifecycle_manager, StrategyLifecycleManager):
+            raise TypeError("lifecycle_manager must be a StrategyLifecycleManager")
         self.journal = journal
+        self.lifecycle_manager = lifecycle_manager
         self._pending_engine_event_ids = self._find_pending_requests()
 
     def _all_events(self):
@@ -158,7 +164,21 @@ class PaperCandidateExecutor:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "SOURCE_EVALUATION_UNAVAILABLE"
             )
-        if evaluation.validation_status not in ("VALIDATED", "PAPER_APPROVED") and not allow_unvalidated_paper:
+        if self.lifecycle_manager is not None and self.lifecycle_manager.is_retired(evaluation.strategy_id):
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "STRATEGY_RETIRED"
+            )
+        if evaluation.validation_status == "PAPER_APPROVED":
+            if self.lifecycle_manager is None or not self.lifecycle_manager.is_paper_approved(evaluation.strategy_id):
+                return self._record_preflight_block(
+                    pipeline_result, candidate_id, event_id, "PAPER_APPROVAL_NOT_CURRENT"
+                )
+        if evaluation.validation_status == "PAPER_APPROVED":
+            if self.lifecycle_manager is None or not self.lifecycle_manager.is_paper_approved(evaluation.strategy_id):
+                return self._record_preflight_block(
+                    pipeline_result, candidate_id, event_id, "PAPER_APPROVAL_NOT_CURRENT"
+                )
+        elif evaluation.validation_status != "VALIDATED" and not allow_unvalidated_paper:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "STRATEGY_NOT_VALIDATED"
             )
