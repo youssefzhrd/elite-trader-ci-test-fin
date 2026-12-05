@@ -137,6 +137,8 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest symbol-rule refresh mapping-key regression-test commit: `4dfaf2d37dfdb72d76302e2a3c75f33b1791cfc8`.
 - Latest non-positive-equity UTC-rollover risk-state fix commit: `86d869228f7ab9cce7a75990d781345dce193182`.
 - Latest risk-state rollover regression-test/import correction commit: `ee323291e1764c9e8c32ad53f2ae1bde949d6f62`.
+- Latest non-positive-equity UTC-rollover risk-state fix commit: `86d869228f7ab9cce7a75990d781345dce193182`.
+- Latest risk-state rollover regression-test/import correction commit: `ee323291e1764c9e8c32ad53f2ae1bde949d6f62`.
 - Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47546476615
 - Run ID: `47546476615`
 - Result: completed successfully.
