@@ -486,6 +486,36 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(retry.reason, "ALREADY_RECORDED")
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
 
+    def test_stale_entry_retry_does_not_supply_fallback_mark_in_result_snapshot(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        args = dict(
+            event_id="stale-entry-retry-event",
+            position_id="stale-entry-retry-position",
+            book=self.make_book(),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        first = engine.open_position(**args)
+        self.assertTrue(first.accepted, first.reason)
+        stale_retry = engine.open_position(**{
+            **args,
+            "book": self.make_book(
+                mark="50", captured_at=self.now - timedelta(seconds=2)
+            ),
+        })
+        self.assertFalse(stale_retry.accepted)
+        self.assertEqual(stale_retry.reason, "EVENT_ID_CONFLICT")
+        self.assertFalse(stale_retry.snapshot["accounting_complete"])
+        self.assertIsNone(stale_retry.snapshot["open_positions"][0]["mark_price"])
+        self.assertEqual(
+            ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_entry_event_id_reuse_with_different_requested_notional_conflicts(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
