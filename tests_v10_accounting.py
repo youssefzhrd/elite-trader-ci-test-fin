@@ -1,5 +1,7 @@
 """Tests for the v10 append-only accounting ledger."""
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
+import threading
 import json
 import os
 import sqlite3
@@ -1930,6 +1932,71 @@ class AccountingLedgerTests(unittest.TestCase):
             "event_id": "audit-unlinked-legacy",
             "reason": "APPLICATION_MISSING_SOURCE_LINK",
         }])
+
+    def test_concurrent_close_and_later_funding_application_are_serialized_across_connections(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        close_at = "2026-12-05T12:00:10+00:00"
+        funding_at = "2026-12-05T12:00:20+00:00"
+        ledger.record_position_open(
+            event_id="race-funding-open", position_id="race-funding-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", occurred_at=opened_at,
+        )
+        funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        second_connection = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(second_connection.close)
+        barrier = threading.Barrier(2)
+
+        def close_position():
+            barrier.wait()
+            try:
+                ledger.record_position_close(
+                    event_id="race-funding-close",
+                    position_id="race-funding-position",
+                    qty="1", exit_price="100", exit_fee="0",
+                    occurred_at=close_at,
+                )
+                return "closed"
+            except LedgerValidationError:
+                return "rejected"
+
+        def apply_funding():
+            barrier.wait()
+            try:
+                second_connection.apply_funding_observation(
+                    event_id="race-funding-application",
+                    source_event_id=source_event_id,
+                    position_id="race-funding-position",
+                )
+                return "applied"
+            except LedgerValidationError:
+                return "rejected"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda fn: fn(), (close_position, apply_funding)))
+        self.assertEqual(outcomes.count("rejected"), 1)
+        self.assertEqual(outcomes.count("closed") + outcomes.count("applied"), 1)
+        events = ledger.events()
+        close_count = sum(
+            event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
+            and event["payload"].get("position_id") == "race-funding-position"
+            for event in events
+        )
+        funding_count = sum(
+            event["event_type"] == "FUNDING_APPLIED"
+            and event["payload"].get("source_event_id") == source_event_id
+            for event in events
+        )
+        self.assertEqual(close_count + funding_count, 1)
+        self.assertTrue(ledger.verify_integrity())
+        self.assertTrue(second_connection.verify_integrity())
 
     def test_explicit_funding_observation_application_is_atomic_idempotent_and_replayed(self):
         ledger = self.make_ledger("100")
