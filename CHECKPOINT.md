@@ -967,3 +967,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Positive results are only `ELIGIBLE_FOR_OPERATOR_REVIEW`; no automated promotion or validation flag is granted. Insufficient samples and non-positive folds are rejected explicitly.
 - Added synthetic regression tests for chronological expanding folds, positive and negative strategies, net-vs-gross cost impact, insufficient samples, duplicate trade IDs, timezone enforcement, deterministic reports, and multiple-testing correction.
 - Next: design strategy research hypothesis evaluation and parameter-search safeguards, then connect validation outcomes to a controlled, operator-reviewed promotion/retirement registry. Do not add autonomous self-modification or live trading.
+
+- Walk-forward validation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47569164779 completed successfully. Python 3.12 and Python 3.15 each passed all 411 unit tests; both 25/25 concurrency stress loops passed.
+- Validation tests confirm expanding chronological folds, strictly out-of-sample windows, net-of-fee returns, rejection of negative OOS expectancy, minimum-sample enforcement, deterministic Benjamini-Hochberg q-values, and operator-review-only passing status.
+- Validation implementation commit: `401bb07e37a59396c7df1508b571f7142f69fe3d`.
