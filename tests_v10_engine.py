@@ -1142,8 +1142,8 @@ class PaperTradingEngineTests(unittest.TestCase):
                     "lastUpdateId": self.now_ms,
                     "E": self.now_ms,
                     "T": self.now_ms,
-                    "bids": [["99.95", "20"], ["99.90", "20"]],
-                    "asks": [["100.05", "20"], ["100.10", "20"]],
+                    "bids": [["99.95", "1000000"], ["99.90", "1000000"]],
+                    "asks": [["100.05", "1000000"], ["100.10", "1000000"]],
                 }
 
             def futures_klines(self, symbol, interval, limit):
