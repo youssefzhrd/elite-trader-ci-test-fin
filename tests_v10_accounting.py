@@ -1585,6 +1585,16 @@ class AccountingLedgerTests(unittest.TestCase):
             settlement_details=details,
         )
         self.assertTrue(ledger.record_funding(**args))
+        decimal_details = {
+            "funding_rate": Decimal("0.01"),
+            "mark_price": Decimal("100"),
+            "rate_type": "Regular",
+            "signed_position_qty": Decimal("1"),
+            "cash_flow": Decimal("-1"),
+        }
+        self.assertFalse(ledger.record_funding(
+            **{**args, "amount": Decimal("-1"), "settlement_details": decimal_details}
+        ))
         with self.assertRaisesRegex(LedgerValidationError, "different event content"):
             ledger.record_funding(
                 **{**args, "settlement_details": {**details, "rate_type": "Special"}}
