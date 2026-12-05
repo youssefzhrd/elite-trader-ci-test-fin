@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `321b71b15f908628ddada3022fddedafe18280d1`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478918865
-- Run ID: `47478918865`
+- HEAD commit: `b675b4a3274e172f80728d5a97525699442ef565`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479036955
+- Run ID: `47479036955`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 107 unit tests passed on each Python version.
+- 108 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -70,8 +70,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ### Execution-book rejection safety
 - Stale order books are rejected for both entries and exits.
-- Regression tests verify a rejected stale-book entry does not create a position or alter cash, and a rejected stale-book exit does not reduce or close the existing position.
-- Ledger integrity remains valid after both rejections.
+- Rejected stale-book entries do not create positions or alter cash; rejected stale-book exits do not reduce or close existing positions.
+- Duplicate bid or ask price levels are rejected to prevent duplicated depth from inflating simulated liquidity.
+- Ledger integrity remains valid after rejected entry/exit attempts.
 
 ## Execution/reservation model
 - The paper simulator executes marketable orders synchronously against a captured book; it does not maintain resting or pending orders.
@@ -90,10 +91,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Continue checking event-time ordering and idempotency edge cases for entry, exit, funding, and risk-state events.
-2. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, marked exposure, and open-position projections through additional mixed partial-fill scenarios.
-3. Audit execution-book freshness, slippage, and depth edge cases, ensuring rejected fills never mutate the ledger.
-4. Verify paper-only safeguards and fail-closed behavior remain intact through restart and concurrency.
+1. Audit order-book depth aggregation, partial fills, and slippage boundary conditions for edge cases.
+2. Verify paper-only safeguards and fail-closed behavior remain intact through restart and concurrency.
+3. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
+4. Continue checking event-time ordering and idempotency edge cases across all ledger event types.
 5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
