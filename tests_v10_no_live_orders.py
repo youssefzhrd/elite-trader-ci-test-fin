@@ -36,6 +36,28 @@ FORBIDDEN_ORDER_CALLS = {
     "create_oco_order",
     "create_margin_order",
     "create_margin_oco_order",
+    # Binance connector and common exchange-client method names.
+    "new_order",
+    "new_order_test",
+    "new_batch_order",
+    "modify_order",
+    "modify_batch_order",
+    "cancel_order",
+    "cancel_open_orders",
+    "new_algo_order",
+    "modify_algo_order",
+    "cancel_algo_order",
+    "cancel_all_algo_open_orders",
+    "new_conditional_order",
+    "new_margin_order",
+    # Generic trading-client submission APIs.
+    "create_order",
+    "place_order",
+    "submit_order",
+    "send_order",
+    "place_batch_order",
+    "submit_batch_order",
+    "cancel_all_orders",
 }
 
 
