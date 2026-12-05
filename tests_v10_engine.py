@@ -346,12 +346,36 @@ class PaperTradingEngineTests(unittest.TestCase):
             event_id="recovery-funding",
             amount="0.05",
             position_id="recovery-position",
-            mark_prices={"BTCUSDT": "100"},
+            mark_prices={"BTCUSDT": "101"},
             at=funding_at,
         ))
 
+        before_restart = ledger.snapshot({"BTCUSDT": "101"})
+        self.assertEqual(before_restart["open_position_count"], 1)
+        self.assertEqual(
+            Decimal(before_restart["open_positions"][0]["remaining_qty"]),
+            entry.fill.filled_qty - partial_close.fill.filled_qty,
+        )
+        self.assertTrue(ledger.verify_integrity())
+
+        recovered = AccountingLedger(self.path, "paper-engine-account")
+        self.addCleanup(recovered.close)
+        recovered_engine = PaperTradingEngine(recovered, RiskGovernor(), partial_execution)
+        after_restart = recovered.snapshot({"BTCUSDT": "101"})
+        for field in (
+            "cash", "realized_net_pnl", "unrealized_net_pnl",
+            "total_fees", "equity", "total_pnl", "open_position_count",
+        ):
+            self.assertEqual(after_restart[field], before_restart[field])
+        self.assertEqual(after_restart["open_positions"], before_restart["open_positions"])
+        self.assertEqual(
+            recovered_engine.risk.state_dict(),
+            ledger.latest_risk_state(),
+        )
+        self.assertTrue(recovered.verify_integrity())
+
         final_close_at = self.now + timedelta(seconds=3)
-        final_close = engine.close_position(
+        final_close = recovered_engine.close_position(
             event_id="recovery-final-close",
             position_id="recovery-position",
             book=self.make_book(
@@ -359,24 +383,11 @@ class PaperTradingEngineTests(unittest.TestCase):
                 asks=[("100.05", "1")],
                 captured_at=final_close_at - timedelta(milliseconds=100),
             ),
-            mark_prices={"BTCUSDT": "100"},
+            mark_prices={"BTCUSDT": "101"},
             at=final_close_at,
         )
         self.assertTrue(final_close.accepted, final_close.reason)
-        before_restart = ledger.snapshot({})
-        self.assertEqual(before_restart["open_position_count"], 0)
-        self.assertTrue(ledger.verify_integrity())
-
-        recovered = AccountingLedger(self.path, "paper-engine-account")
-        self.addCleanup(recovered.close)
-        recovered_engine = PaperTradingEngine(recovered, RiskGovernor(), partial_execution)
-        after_restart = recovered.snapshot({})
-        for field in ("cash", "realized_net_pnl", "total_fees", "equity", "total_pnl"):
-            self.assertEqual(after_restart[field], before_restart[field])
-        self.assertEqual(
-            recovered_engine.risk.state_dict(),
-            ledger.latest_risk_state(),
-        )
+        self.assertEqual(recovered.snapshot({})["open_position_count"], 0)
         self.assertTrue(recovered.verify_integrity())
 
     def test_entry_retry_is_idempotent_and_does_not_duplicate_position(self):
