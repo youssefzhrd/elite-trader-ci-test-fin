@@ -104,7 +104,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Continue auditing paper-fill assumptions and engine boundaries: inspect partial-depth fill accounting, level walking, spread/slippage constraints, and ensure stale/future books cannot be accepted through idempotent retry or protective-stop paths.
+4. Fix the entry-path freshness boundary: reject stale/future books before mark-to-market/risk-state mutation, and ensure an explicit fresh mark-price value is not overwritten by the order-book mark. Add regression tests for risk-state immutability and mark precedence; then continue the partial-depth fill, level-walking, slippage, idempotent retry, and protective-stop audit.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
