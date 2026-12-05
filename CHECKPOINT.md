@@ -525,3 +525,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47554788180 — Python 3.12 and 3.15 each passed 267 tests and 25/25 concurrency stress repetitions.
 - Commits: funding-info and dynamic freshness implementation `52e5a270b816dce742ce189325e6a76822833f79`; fake client `5034cfd8f363edeb2da63c51314bd7aeece4f7bc`; tests `e694d06f7d1897e624db7c831a53cccfced8a8de`; README `45a46685e99e5bc4e58ff0ee57046cdeda8e614d`; cache assertion `8fb8cb47e919aa1ba51c75e2a0b4fc0bca91b198`.
 - Next: review the market-data adapter's bulk ticker/mark consistency and expected-symbol coverage, and ensure a partial batch cannot mark missing symbols fresh or poison the global fallback state.
+
+
+## Latest continuation checkpoint — cross-endpoint mark/book timestamp consistency — 2026-12-05
+- Audited the order-book adapter and found that it fetched the order book and then fetched mark price separately, but combined them without checking the two exchange timestamps. A fresh mark could therefore be paired with a materially older book (or vice versa).
+- Added `get_mark_price_snapshot`, preserving the mark price and its exchange timestamp. `get_order_book` now compares mark timestamp with the order-book transaction timestamp and rejects skew above 2,000 ms.
+- Extended `OrderBookSnapshot` with `mark_price_at`; direct construction defaults it to the book timestamp for local fixtures, while adapter-created books preserve the actual mark timestamp. The snapshot validates the skew bound.
+- The persisted execution market snapshot now includes both timestamps. Ledger write/replay validation accepts legacy snapshots without mark time, but validates the 2-second bound whenever the field is present.
+- Added tests for rejecting skewed mark/book responses, retaining independent mark-channel freshness when the book is rejected, ledger rejection of skewed persisted context, and persistence of the mark timestamp with the book snapshot.
+- README documents the timestamp coherence rule.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47555391019 — Python 3.12 and 3.15 each passed 269 tests and 25/25 concurrency stress repetitions.
+- Commits: execution snapshot field `0e53f2c8401e5c801790d329eaa1c9bbda2f3a2a`; adapter timestamp snapshot/skew check `923b4759c7b013455627ae71f1a533fdc701230d`; persisted timestamp `f364e9f0e2b3e2b2b363b9b7f6c2c48467e0e18d`; ledger replay validation `9589c175ffe5e920ab807793b0eff4da8b0d8a04`; decorator correction `1d7eebba0ff8e6f6895892421d3e574a77cbc500`; tests `efc46d13001d42563b5f42ef6d590b22a91e319f`, `34c5ebbec40b5239157bd3e1664fe60b0363c9e1`, `a6f041c205997e35546156d2e163c3661d2a8e59`, `51a9e2c68202b06c66ebaffe4d655e9594184828`; README `61c496412028d28c0ce74147d279c0d204df96bc`.
+- Next: complete the bulk mark/24-hour ticker expected-symbol coverage and batch atomicity audit, then inspect symbol-rule refresh coverage for missing/extra symbols and out-of-order metadata.
