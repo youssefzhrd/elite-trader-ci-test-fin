@@ -893,3 +893,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Event-ID retries are idempotent when immutable content matches; conflicting reuse is rejected. Batch appends are atomic. Corrections are new linked events rather than edits.
 - Added tests for chain integrity, idempotency, conflict handling, transaction rollback, pagination, append-only triggers, tamper detection, restart recovery, journal identity, canonical payloads, correction events, and concurrent writes.
 - Next: wire scan/regime/strategy/candidate pipeline outputs into this journal as one durable audit batch, then add the independent risk-gate handoff. Journal failure must block new entries.
+
+- Decision-journal verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567606071 completed successfully. Python 3.12 and Python 3.15 each passed all 380 unit tests; both 25/25 concurrency stress loops passed.
+- Journal tests cover append-only triggers, hash-chain tampering, exact retry/idempotency, conflicting event IDs, atomic batch rollback, restart/replay, canonical Decimal serialization, corrections, and concurrent append sequencing.
+- Journal implementation commit: `ed0f6c05984dc97d196415b3d9c811e1e38705c9`.
