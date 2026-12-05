@@ -204,7 +204,7 @@ class PortfolioReplayRunner:
                     )
                     open_risk.append(OpenPositionRisk(
                         symbol=open_symbol,
-                        risk_usdt=max(Decimal("0"), remaining_risk),
+                        risk_usdt=max(Decimal("0"), remaining_risk + position.entry_fee),
                         notional_usdt=position.quantity * mark,
                     ))
                 group = self.correlation_groups.get(symbol, symbol)
@@ -216,6 +216,22 @@ class PortfolioReplayRunner:
                 if active_day != utc_day:
                     active_day = utc_day
                     daily_trade_count = 0
+                open_risk_total = sum((item.risk_usdt for item in open_risk), Decimal("0"))
+                open_notional_total = sum((item.notional_usdt for item in open_risk), Decimal("0"))
+                risk_per_unit = (
+                    abs(entry - stop) + entry * self.fee + stop * self.fee
+                )
+                remaining_portfolio_budget = (
+                    equity_open * self.risk_config.max_portfolio_stop_risk_pct
+                    - open_risk_total
+                )
+                requested_notional = min(
+                    equity_open * self.risk_config.risk_per_trade_pct * entry / risk_per_unit,
+                    max(Decimal("0"), remaining_portfolio_budget) * entry / risk_per_unit,
+                    max(Decimal("0"), equity_open * self.risk_config.max_leverage - open_notional_total),
+                ) * Decimal("0.999999")
+                # A tiny downward rounding cushion avoids Decimal repeating-division
+                # artifacts; RiskGovernor remains the final approval authority.
                 decision = self.risk.approve_entry(
                     symbol=symbol,
                     side=evaluation.direction,
@@ -223,7 +239,7 @@ class PortfolioReplayRunner:
                     stop_price=stop,
                     equity=equity_open,
                     open_positions=open_risk,
-                    requested_notional=None,
+                    requested_notional=requested_notional,
                     estimated_entry_fee_rate=self.fee,
                     estimated_exit_fee_rate=self.fee,
                     daily_trade_count=daily_trade_count,
