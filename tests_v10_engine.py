@@ -1433,6 +1433,141 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot()["open_position_count"], 0)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_stale_symbol_and_missing_rules_do_not_contaminate_healthy_symbol(self):
+        symbols = ("BTCUSDT", "ETHUSDT")
+        prices = {"BTCUSDT": "100", "ETHUSDT": "50"}
+        class PerSymbolHealthClient:
+            def __init__(self):
+                self.now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+                self.stale_eth = False
+
+            def _filters(self):
+                return [
+                    {"filterType": "PRICE_FILTER", "minPrice": "0",
+                     "maxPrice": "0", "tickSize": "0.01"},
+                    {"filterType": "MARKET_LOT_SIZE", "minQty": "0.01",
+                     "maxQty": "1000", "stepSize": "0.01"},
+                    {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                ]
+
+            def futures_exchange_info(self):
+                return {
+                    "serverTime": self.now_ms,
+                    "symbols": [
+                        {"symbol": symbol, "status": "TRADING", "filters": self._filters()}
+                        for symbol in symbols
+                    ],
+                }
+
+            def _mark(self, symbol):
+                timestamp = self.now_ms - 1 if symbol == "ETHUSDT" and self.stale_eth else self.now_ms
+                return {
+                    "symbol": symbol, "markPrice": prices[symbol],
+                    "indexPrice": prices[symbol], "lastFundingRate": "0",
+                    "nextFundingTime": self.now_ms + 8 * 60 * 60 * 1000,
+                    "time": timestamp,
+                }
+
+            def futures_mark_price(self, symbol=None):
+                return self._mark(symbol) if symbol else [
+                    self._mark(name) for name in symbols
+                ]
+
+            def futures_ticker(self, symbol=None):
+                def item(name):
+                    return {
+                        "symbol": name, "priceChangePercent": "1",
+                        "lastPrice": prices[name], "quoteVolume": "10000000",
+                        "closeTime": self.now_ms,
+                    }
+                return item(symbol) if symbol else [item(name) for name in symbols]
+
+            def futures_order_book(self, symbol, limit):
+                mid = Decimal(prices[symbol])
+                return {
+                    "symbol": symbol, "lastUpdateId": self.now_ms,
+                    "E": self.now_ms, "T": self.now_ms,
+                    "bids": [[str(mid - Decimal("0.05")), "1000000"]],
+                    "asks": [[str(mid + Decimal("0.05")), "1000000"]],
+                }
+
+            def futures_klines(self, symbol, interval, limit):
+                current_open = self.now_ms - (self.now_ms % 300000)
+                price = prices[symbol]
+                return [[
+                    current_open - 300000, price, price, price, price, "10",
+                    current_open - 1, "1000", 20, "5", "500", "0",
+                ]]
+
+        client = PerSymbolHealthClient()
+        health = MarketDataHealth()
+        adapter = BinanceUsdMMarketData(client, health)
+        adapter.get_all_symbol_rules(expected_symbols=symbols)
+        bulk_marks = adapter.get_mark_prices(expected_symbols=symbols)
+        adapter.get_24h_ticker(expected_symbols=symbols)
+        execution = PaperExecutionSimulator.from_market_data(
+            adapter,
+            ExecutionConfig(
+                require_symbol_rules=True, max_symbol_rules_age_seconds=60,
+                max_book_age_ms=2000, assumed_latency_ms=0,
+                max_spread_bps="20", max_slippage_bps="50",
+                depth_participation_rate="1",
+            ),
+        )
+        now = datetime.now(timezone.utc)
+        client.now_ms = int(now.timestamp() * 1000)
+        books = {}
+        for symbol in symbols:
+            books[symbol] = adapter.get_order_book(symbol, limit=20)
+            adapter.get_klines(
+                symbol, interval="5m", limit=1, closed_only=True, now=now
+            )
+        self.assertEqual(health.status("BTCUSDT", now), "OK")
+        self.assertEqual(health.status("ETHUSDT", now), "OK")
+
+        # A stale ETH response is rejected without replacing ETH's last-good
+        # timestamp or changing BTC's independent health state.
+        client.stale_eth = True
+        with self.assertRaisesRegex(ValueError, "out-of-order mark-price timestamp"):
+            adapter.get_mark_price_snapshot("ETHUSDT")
+        self.assertEqual(health.status("BTCUSDT", now), "OK")
+        self.assertEqual(health.status("ETHUSDT", now), "DEGRADED")
+        self.assertEqual(
+            health.snapshot("BTCUSDT", now)["channels"]["mark_price"]["last_data_at"],
+            health.snapshot("ETHUSDT", now)["channels"]["mark_price"]["last_data_at"],
+        )
+
+        # Once market data is healthy, a missing ETH rule must fail closed
+        # without affecting BTC's independently valid rule and book context.
+        execution.symbol_rules.pop("ETHUSDT")
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        btc_result = engine.open_position(
+            event_id="isolated-symbol-btc-entry",
+            position_id="isolated-symbol-btc-position",
+            book=books["BTCUSDT"], side="LONG", stop_price="98",
+            market_data_fresh=health.can_open_new_entries("BTCUSDT", now),
+            mark_prices=bulk_marks, requested_notional="10",
+            daily_trade_count=0, same_symbol_open_count=0,
+            correlated_open_count=0, at=now,
+        )
+        self.assertTrue(btc_result.accepted, btc_result.reason)
+        eth_result = engine.open_position(
+            event_id="isolated-symbol-eth-entry",
+            position_id="isolated-symbol-eth-position",
+            book=books["ETHUSDT"], side="LONG", stop_price="49",
+            market_data_fresh=health.can_open_new_entries("ETHUSDT", now),
+            mark_prices=bulk_marks, requested_notional="10",
+            daily_trade_count=1, same_symbol_open_count=0,
+            correlated_open_count=0, at=now,
+        )
+        self.assertFalse(eth_result.accepted)
+        self.assertEqual(eth_result.reason, "SYMBOL_RULES_UNAVAILABLE")
+        positions = ledger.snapshot(bulk_marks)["open_positions"]
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["symbol"], "BTCUSDT")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
             def futures_exchange_info(self):
