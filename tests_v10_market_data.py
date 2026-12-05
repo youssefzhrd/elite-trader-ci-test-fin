@@ -262,10 +262,10 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
 
     def test_bulk_ticker_rejects_duplicate_symbols(self):
         self.client.futures_ticker = lambda symbol=None: [
-            {"symbol": "BTCUSDT", "priceChangePercent": "1.2", "closeTime": self.client.now_ms},
-            {"symbol": "BTCUSDT", "priceChangePercent": "1.3", "closeTime": self.client.now_ms},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2", "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": self.client.now_ms},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.3", "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": self.client.now_ms},
         ]
-        with self.assertRaisesRegex(ValueError, "duplicate bulk 24h ticker symbol"):
+        with self.assertRaisesRegex(ValueError, "duplicate 24h ticker symbol"):
             self.adapter.get_24h_ticker()
 
     def test_open_interest_requires_matching_symbol_and_exchange_timestamp(self):
