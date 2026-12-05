@@ -327,6 +327,34 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "strictly chronological"):
             self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
 
+    def test_kline_rejects_malformed_rows_fractional_fields_and_non_monotonic_closes(self):
+        now_ms = self.client.now_ms
+        valid = [now_ms - 300000, "100", "101", "99", "100.5", "10",
+                 now_ms - 1, "1000", 20, "5", "500", "0"]
+        self.client.futures_klines = lambda symbol, interval, limit: [valid, ["short"]]
+        with self.assertRaisesRegex(ValueError, "exactly 12 fields"):
+            self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
+
+        fractional_time = list(valid)
+        fractional_time[0] = now_ms - 300000 + 0.5
+        self.client.futures_klines = lambda symbol, interval, limit: [fractional_time]
+        with self.assertRaisesRegex(ValueError, "must be an integer"):
+            self.adapter.get_klines("BTCUSDT", interval="5m", limit=1, now=self.now)
+
+        fractional_trades = list(valid)
+        fractional_trades[8] = 20.5
+        self.client.futures_klines = lambda symbol, interval, limit: [fractional_trades]
+        with self.assertRaisesRegex(ValueError, "trade count must be an integer"):
+            self.adapter.get_klines("BTCUSDT", interval="5m", limit=1, now=self.now)
+
+        first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
+                 now_ms - 100000, "1000", 20, "5", "500", "0"]
+        second = [now_ms - 300000, "100", "101", "99", "100.5", "10",
+                  now_ms - 200000, "1000", 20, "5", "500", "0"]
+        self.client.futures_klines = lambda symbol, interval, limit: [first, second]
+        with self.assertRaisesRegex(ValueError, "strictly chronological"):
+            self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
+
     def test_old_closed_candles_are_stale_after_successful_request(self):
         now_ms = int(self.now.timestamp() * 1000)
         stale_row = [
