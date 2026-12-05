@@ -3081,6 +3081,87 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_risk_state_write_must_latch_threshold_breaches_under_durable_policy(self):
+        ledger = self.make_ledger("100")
+        ledger.record_risk_policy_config(
+            event_id="risk-threshold-policy",
+            config={
+                "initial_balance": "100",
+                "risk_per_trade_pct": "0.0035",
+                "max_portfolio_stop_risk_pct": "0.05",
+                "max_daily_loss_pct": "0.50",
+                "emergency_drawdown_pct": "0.15",
+                "max_leverage": "3",
+                "min_notional": "5",
+                "max_daily_trades": 0,
+                "max_same_symbol": 0,
+                "correlation_limit": 0,
+            },
+        )
+        invalid_state = {
+            "current_equity": "80",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": "2026-12-05T12:00:00Z",
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        with self.assertRaisesRegex(
+            LedgerValidationError, "emergency latch is inconsistent"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-threshold-invalid-state",
+                state=invalid_state,
+                occurred_at="2026-12-05T12:00:00Z",
+            )
+        self.assertIsNone(ledger.get_event("risk-threshold-invalid-state"))
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_replay_rejects_risk_state_missing_a_hard_threshold_latch(self):
+        ledger = self.make_ledger("100")
+        config = {
+            "initial_balance": "100",
+            "risk_per_trade_pct": "0.0035",
+            "max_portfolio_stop_risk_pct": "0.05",
+            "max_daily_loss_pct": "0.50",
+            "emergency_drawdown_pct": "0.15",
+            "max_leverage": "3",
+            "min_notional": "5",
+            "max_daily_trades": 0,
+            "max_same_symbol": 0,
+            "correlation_limit": 0,
+        }
+        ledger.record_risk_policy_config(
+            event_id="risk-replay-threshold-policy", config=config,
+        )
+        ledger.record_risk_state(
+            event_id="risk-replay-threshold-state",
+            state={
+                "current_equity": "95",
+                "peak_equity": "100",
+                "daily_start_equity": "100",
+                "utc_day": "2026-12-05",
+                "last_update_at": "2026-12-05T12:00:00Z",
+                "emergency_stop_latched": False,
+                "daily_loss_paused": False,
+            },
+            occurred_at="2026-12-05T12:00:00Z",
+        )
+        self.assertTrue(ledger.verify_integrity())
+
+        def tamper_state(payload):
+            payload["state"]["current_equity"] = "80"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-replay-threshold-state", tamper_state
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "emergency latch is inconsistent"
+        ):
+            ledger.verify_integrity()
+
     def test_risk_policy_is_idempotent_immutable_and_replay_verified(self):
         ledger = self.make_ledger("100")
         config = {
