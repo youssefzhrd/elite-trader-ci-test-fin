@@ -164,6 +164,11 @@ class OperatorDashboardBuilder:
         ledger_integrity = False
         journal_integrity = False
         reconciliation_required = True
+        ledger_head = "0" * 64
+        ledger_head_sequence = 0
+        journal_head = "0" * 64
+        journal_head_sequence = 0
+        events = ()
         accounting = {
             "account_id": self.ledger.account_id,
             "initial_balance": "0", "cash": "0", "equity": None,
@@ -172,16 +177,20 @@ class OperatorDashboardBuilder:
             "open_positions": [], "missing_mark_symbols": [], "accounting_complete": False,
         }
         try:
-            ledger_integrity = bool(self.ledger.verify_integrity())
-            accounting = self.ledger.snapshot(mark_prices or {})
+            ledger_view = self.ledger.read_consistent_snapshot(mark_prices or {})
+            ledger_integrity = bool(ledger_view["integrity"])
+            accounting = ledger_view["accounting"]
+            ledger_head = ledger_view["head_hash"]
+            ledger_head_sequence = ledger_view["head_sequence"]
         except Exception:
             ledger_integrity = False
         try:
-            journal_integrity = bool(self.journal.verify_integrity())
-            pending_requests = self.journal.unresolved_paper_execution_requests()
-            reconciliation_required = bool(pending_requests)
-            event_count = self.journal.event_count
-            events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
+            journal_view = self.journal.read_consistent_snapshot(recent_limit=10)
+            journal_integrity = bool(journal_view["integrity"])
+            reconciliation_required = bool(journal_view["pending_requests"])
+            events = journal_view["recent_events"]
+            journal_head = journal_view["head_hash"]
+            journal_head_sequence = journal_view["head_sequence"]
         except Exception:
             journal_integrity = False
             reconciliation_required = True
@@ -335,8 +344,10 @@ class OperatorDashboardBuilder:
         )
         snapshot_source = {
             "generated_at_ms": generated_at_ms,
-            "ledger_head": self.ledger.events()[-1]["event_hash"] if ledger_integrity and self.ledger.events() else "0" * 64,
-            "journal_head": events[-1].event_hash if events else "0" * 64,
+            "ledger_head_sequence": ledger_head_sequence,
+            "ledger_head": ledger_head,
+            "journal_head_sequence": journal_head_sequence,
+            "journal_head": journal_head,
             "pipeline_cycle_id": None if pipeline_result is None else pipeline_result.scan_cycle_id,
             "performance_report_id": None if performance_report is None else performance_report.report_id,
         }
