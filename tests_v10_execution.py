@@ -444,6 +444,17 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.unfilled_qty, Decimal("0.01"))
         self.assertEqual(fill.fills[0].quantity, Decimal("0.02"))
 
+    def test_symbol_rule_max_age_rejects_booleans_and_non_finite_values(self):
+        for invalid in (True, False, 0, -1, float("nan"), float("inf"), "nan", None):
+            with self.subTest(value=invalid), self.assertRaisesRegex(
+                ValueError, "max_symbol_rules_age_seconds must be finite and positive"
+            ):
+                ExecutionConfig(max_symbol_rules_age_seconds=invalid)
+        self.assertEqual(
+            ExecutionConfig(max_symbol_rules_age_seconds="60").max_symbol_rules_age_seconds,
+            60.0,
+        )
+
     def test_naive_timestamps_are_rejected(self):
         naive = datetime(2026, 12, 5, 12, 0)
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
