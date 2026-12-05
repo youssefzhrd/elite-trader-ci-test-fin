@@ -513,7 +513,7 @@ class PaperTradingEngine:
                     self.execution, book.symbol, book
                 ),
                 execution_context_fingerprint=_execution_context_fingerprint(
-                    self.execution, book.symbol
+                    self.execution, book.symbol, book
                 ),
                 requested_notional=requested_notional,
             )
@@ -686,7 +686,7 @@ class PaperTradingEngine:
                 ),
                 execution_order_fills=_serialize_order_fills(fill.order_fills),
                 execution_context=_execution_context_snapshot(
-                    self.execution, book.symbol
+                    self.execution, book.symbol, book
                 ),
                 execution_context_fingerprint=_execution_context_fingerprint(
                     self.execution, book.symbol
