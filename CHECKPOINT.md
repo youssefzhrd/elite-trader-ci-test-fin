@@ -1059,3 +1059,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Duplicate symbols are rejected after normalization. The output explicitly marks that it is not a shared-capital portfolio simulation; the job has no promotion or order-submission capability.
 - Added end-to-end integration tests using an offline fake public kline client across two symbols, validating provenance, replay outputs, combined validation groups, JSON serialization, and absence of order API use.
 - Next: verify full end-to-end CI, then assess replay assumptions against actual public historical data and build portfolio-aware replay with funding and correlated exposure safeguards.
+
+- End-to-end research-job verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571460876 completed successfully. Python 3.12 and Python 3.15 each passed all 463 tests; both 25/25 concurrency stress loops passed.
+- The end-to-end integration test fetches two symbol datasets through an offline public-kline client, replays each with the extensible strategy registry, aggregates the resulting trade evidence into one walk-forward/BH report, and verifies deterministic JSON artifact fields and no order endpoint usage.
+- Reproducible research-job commit: `1019fffd9f0c622875a59d7fc68ca4b0a2a143d9`.
