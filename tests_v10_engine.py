@@ -295,6 +295,90 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_partial_entry_close_funding_and_restart_reconcile_together(self):
+        ledger = self.make_ledger("100")
+        partial_execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                taker_fee_rate="0.0005",
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="0.01",
+            )
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), partial_execution)
+        entry = engine.open_position(
+            event_id="recovery-partial-entry",
+            position_id="recovery-position",
+            book=self.make_book(
+                bids=[("99.95", "1")],
+                asks=[("100.05", "1")],
+                captured_at=self.now - timedelta(milliseconds=100),
+            ),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        self.assertTrue(entry.accepted, entry.reason)
+        self.assertEqual(entry.fill.status, "PARTIAL")
+        partial_qty = entry.fill.filled_qty / Decimal("2")
+
+        partial_close_at = self.now + timedelta(seconds=1)
+        partial_close = engine.close_position(
+            event_id="recovery-partial-close",
+            position_id="recovery-position",
+            book=self.make_book(
+                bids=[("99.95", "1")],
+                asks=[("100.05", "1")],
+                captured_at=partial_close_at - timedelta(milliseconds=100),
+            ),
+            mark_prices={"BTCUSDT": "100"},
+            quantity=partial_qty,
+            at=partial_close_at,
+        )
+        self.assertTrue(partial_close.accepted, partial_close.reason)
+
+        funding_at = self.now + timedelta(seconds=2)
+        self.assertTrue(engine.apply_funding(
+            event_id="recovery-funding",
+            amount="0.05",
+            position_id="recovery-position",
+            mark_prices={"BTCUSDT": "100"},
+            at=funding_at,
+        ))
+
+        final_close_at = self.now + timedelta(seconds=3)
+        final_close = engine.close_position(
+            event_id="recovery-final-close",
+            position_id="recovery-position",
+            book=self.make_book(
+                bids=[("99.95", "1")],
+                asks=[("100.05", "1")],
+                captured_at=final_close_at - timedelta(milliseconds=100),
+            ),
+            mark_prices={"BTCUSDT": "100"},
+            at=final_close_at,
+        )
+        self.assertTrue(final_close.accepted, final_close.reason)
+        before_restart = ledger.snapshot({})
+        self.assertEqual(before_restart["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+        recovered = AccountingLedger(self.path, "paper-engine-account")
+        self.addCleanup(recovered.close)
+        recovered_engine = PaperTradingEngine(recovered, RiskGovernor(), partial_execution)
+        after_restart = recovered.snapshot({})
+        for field in ("cash", "realized_net_pnl", "total_fees", "equity", "total_pnl"):
+            self.assertEqual(after_restart[field], before_restart[field])
+        self.assertEqual(
+            recovered_engine.risk.state_dict(),
+            ledger.latest_risk_state(),
+        )
+        self.assertTrue(recovered.verify_integrity())
+
     def test_entry_retry_is_idempotent_and_does_not_duplicate_position(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
