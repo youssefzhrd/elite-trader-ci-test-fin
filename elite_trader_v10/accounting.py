@@ -50,8 +50,9 @@ def _validate_same_timestamp_risk_state(
     incoming: Mapping[str, Any],
     *,
     error_type: type[Exception],
+    operator_approved: bool = False,
 ) -> None:
-    """Prevent a same-timestamp ledger snapshot from improving shared risk state."""
+    """Prevent same-timestamp risk improvements except an explicit emergency reset."""
     if _decimal(incoming.get("current_equity"), "risk current_equity") > _decimal(
         previous.get("current_equity"), "previous risk current_equity"
     ):
@@ -68,6 +69,8 @@ def _validate_same_timestamp_risk_state(
         raise error_type("same-timestamp risk-state UTC day cannot change")
     for field in ("emergency_stop_latched", "daily_loss_paused"):
         if previous.get(field) is True and incoming.get(field) is not True:
+            if field == "emergency_stop_latched" and operator_approved:
+                continue
             raise error_type(f"same-timestamp risk-state {field} cannot be cleared")
 
 
@@ -1239,11 +1242,16 @@ class AccountingLedger:
         event_id: str,
         state: Mapping[str, Any],
         occurred_at: Optional[str] = None,
+        operator_approved: bool = False,
     ) -> bool:
-        """Append a durable risk-latch/equity-reference snapshot for restart recovery."""
+        """Append a durable risk snapshot; approval is recorded for emergency-latch resets."""
         if not isinstance(state, Mapping):
             raise LedgerValidationError("risk state must be a mapping")
+        if not isinstance(operator_approved, bool):
+            raise LedgerValidationError("operator_approved must be a boolean")
         payload = {"state": dict(state)}
+        if operator_approved:
+            payload["operator_approved"] = True
         state_payload = payload["state"]
         current_equity = _decimal(state_payload.get("current_equity"), "risk current_equity")
         peak_equity = _decimal(state_payload.get("peak_equity"), "risk peak_equity")
@@ -1353,6 +1361,7 @@ class AccountingLedger:
                                 _validate_same_timestamp_risk_state(
                                     latest_state, payload["state"],
                                     error_type=LedgerValidationError,
+                                    operator_approved=operator_approved,
                                 )
 
                 self._insert_event_locked(
@@ -2433,6 +2442,9 @@ class AccountingLedger:
                     state = payload.get("state")
                     if not isinstance(state, dict):
                         raise LedgerIntegrityError("Risk-state event payload is invalid")
+                    operator_approved = payload.get("operator_approved", False)
+                    if not isinstance(operator_approved, bool):
+                        raise LedgerIntegrityError("Risk-state operator approval flag is invalid")
                     current_equity = _decimal(state.get("current_equity"), "risk state current_equity")
                     peak_equity = _decimal(state.get("peak_equity"), "risk state peak_equity")
                     daily_start_equity = _decimal(
@@ -2485,6 +2497,7 @@ class AccountingLedger:
                             _validate_same_timestamp_risk_state(
                                 previous_risk_state, state,
                                 error_type=LedgerIntegrityError,
+                                operator_approved=operator_approved,
                             )
                         except LedgerValidationError as exc:
                             raise LedgerIntegrityError(
