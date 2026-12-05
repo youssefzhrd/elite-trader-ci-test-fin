@@ -202,11 +202,51 @@ def _normalize_execution_order_fills(
     return normalized
 
 
+def _normalize_execution_context(
+    value: Any,
+    error_type: type[Exception] = LedgerValidationError,
+) -> Optional[dict[str, Any]]:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or set(value.keys()) != {"config", "symbol_rules"}:
+        raise error_type("execution_context must contain config and symbol_rules")
+    config_fields = {
+        "taker_fee_rate", "max_spread_bps", "max_slippage_bps",
+        "max_book_age_ms", "assumed_latency_ms", "depth_participation_rate",
+        "require_symbol_rules", "allow_order_chunking",
+        "max_symbol_rules_age_seconds",
+    }
+    config = value.get("config")
+    if not isinstance(config, Mapping) or set(config.keys()) != config_fields:
+        raise error_type("execution_context config has unknown or missing fields")
+    rule_fields = {
+        "symbol", "status", "price_tick_size", "min_price", "max_price",
+        "market_min_qty", "market_max_qty", "market_step_size", "min_notional",
+    }
+    rules = value.get("symbol_rules")
+    if rules is not None and (
+        not isinstance(rules, Mapping) or set(rules.keys()) != rule_fields
+    ):
+        raise error_type("execution_context symbol_rules has unknown or missing fields")
+    normalized = {
+        "config": dict(config),
+        "symbol_rules": dict(rules) if rules is not None else None,
+    }
+    try:
+        _canonical(normalized)
+    except (TypeError, ValueError) as exc:
+        raise error_type("execution_context must be JSON-serializable") from exc
+    return normalized
+
+
 def _normalize_execution_context_fingerprint(
     value: Any,
+    context: Optional[Mapping[str, Any]],
     error_type: type[Exception] = LedgerValidationError,
 ) -> Optional[str]:
     if value is None:
+        if context is not None:
+            raise error_type("execution_context requires its SHA-256 fingerprint")
         return None
     if (
         not isinstance(value, str)
@@ -214,6 +254,11 @@ def _normalize_execution_context_fingerprint(
         or any(character not in "0123456789abcdef" for character in value)
     ):
         raise error_type("execution_context_fingerprint must be a lowercase SHA-256 hex digest")
+    if context is None:
+        raise error_type("execution_context_fingerprint requires execution_context")
+    expected = hashlib.sha256(_canonical(context).encode("utf-8")).hexdigest()
+    if value != expected:
+        raise error_type("execution_context_fingerprint does not match execution_context")
     return value
 
 
@@ -510,6 +555,7 @@ class AccountingLedger:
         executable_qty: Any | None = None,
         execution_chunks: Any | None = None,
         execution_order_fills: Any | None = None,
+        execution_context: Any | None = None,
         execution_context_fingerprint: Any | None = None,
         requested_notional: Any | None = None,
     ) -> bool:
@@ -531,8 +577,9 @@ class AccountingLedger:
         order_fills = _normalize_execution_order_fills(
             execution_order_fills, chunks, quantity, price, fee
         )
+        execution_context_data = _normalize_execution_context(execution_context)
         execution_context = _normalize_execution_context_fingerprint(
-            execution_context_fingerprint
+            execution_context_fingerprint, execution_context_data
         )
         if requested < quantity or executable < quantity or executable > requested:
             raise LedgerValidationError("executable_qty must be between qty and requested_qty")
@@ -557,6 +604,7 @@ class AccountingLedger:
             "executable_qty": _fmt(executable),
             "execution_chunks": [_fmt(chunk) for chunk in chunks],
             "execution_order_fills": order_fills,
+            "execution_context": execution_context_data,
             "execution_context_fingerprint": execution_context,
             "unfilled_qty": _fmt(requested - quantity),
             "requested_notional": _fmt(notional) if notional is not None else None,
@@ -578,6 +626,7 @@ class AccountingLedger:
                         "execution_chunks", [normalized_existing.get("executable_qty")]
                     )
                     normalized_existing.setdefault("execution_order_fills", None)
+                    normalized_existing.setdefault("execution_context", None)
                     normalized_existing.setdefault("execution_context_fingerprint", None)
                     normalized_existing.setdefault("unfilled_qty", "0")
                     normalized_existing.setdefault("requested_notional", None)
@@ -645,6 +694,7 @@ class AccountingLedger:
         executable_qty: Any | None = None,
         execution_chunks: Any | None = None,
         execution_order_fills: Any | None = None,
+        execution_context: Any | None = None,
         execution_context_fingerprint: Any | None = None,
         close_all: bool = False,
     ) -> bool:
@@ -660,8 +710,9 @@ class AccountingLedger:
         order_fills = _normalize_execution_order_fills(
             execution_order_fills, chunks, quantity, price, fee
         )
+        execution_context_data = _normalize_execution_context(execution_context)
         execution_context = _normalize_execution_context_fingerprint(
-            execution_context_fingerprint
+            execution_context_fingerprint, execution_context_data
         )
         if quantity <= 0 or requested < quantity or executable < quantity or executable > requested or price <= 0 or fee < 0:
             raise LedgerValidationError("executable_qty must be between qty and requested_qty; qty and exit_price positive; exit_fee non-negative")
@@ -680,6 +731,7 @@ class AccountingLedger:
                         "executable_qty": _fmt(executable),
                         "execution_chunks": [_fmt(chunk) for chunk in chunks],
                         "execution_order_fills": order_fills,
+                        "execution_context": execution_context_data,
                         "execution_context_fingerprint": execution_context,
                         "unfilled_qty": _fmt(requested - quantity),
                         "close_all": close_all,
@@ -695,6 +747,7 @@ class AccountingLedger:
                         "execution_chunks", [normalized_existing.get("executable_qty")]
                     )
                     normalized_existing.setdefault("execution_order_fills", None)
+                    normalized_existing.setdefault("execution_context", None)
                     normalized_existing.setdefault("execution_context_fingerprint", None)
                     if (existing_type in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
                             and all(normalized_existing.get(k) == v for k, v in duplicate_fields.items())):
@@ -774,6 +827,7 @@ class AccountingLedger:
                     "executable_qty": _fmt(executable),
                     "execution_chunks": [_fmt(chunk) for chunk in chunks],
                     "execution_order_fills": order_fills,
+                    "execution_context": execution_context_data,
                     "execution_context_fingerprint": execution_context,
                     "unfilled_qty": _fmt(requested - quantity),
                     "close_all": close_all,
@@ -1418,8 +1472,13 @@ class AccountingLedger:
                         fee,
                         LedgerIntegrityError,
                     )
+                    execution_context = _normalize_execution_context(
+                        payload.get("execution_context"), LedgerIntegrityError
+                    )
                     _normalize_execution_context_fingerprint(
-                        payload.get("execution_context_fingerprint"), LedgerIntegrityError
+                        payload.get("execution_context_fingerprint"),
+                        execution_context,
+                        LedgerIntegrityError,
                     )
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
@@ -1506,8 +1565,13 @@ class AccountingLedger:
                         exit_fee,
                         LedgerIntegrityError,
                     )
+                    execution_context = _normalize_execution_context(
+                        payload.get("execution_context"), LedgerIntegrityError
+                    )
                     _normalize_execution_context_fingerprint(
-                        payload.get("execution_context_fingerprint"), LedgerIntegrityError
+                        payload.get("execution_context_fingerprint"),
+                        execution_context,
+                        LedgerIntegrityError,
                     )
                     entry_fee_allocated = _decimal(
                         payload["entry_fee_allocated"], "entry_fee_allocated"
