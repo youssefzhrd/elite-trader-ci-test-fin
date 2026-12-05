@@ -433,6 +433,28 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "symbol must be a non-empty string"):
                     self.adapter.get_24h_ticker(invalid_symbol)
 
+    def test_order_book_rejects_explicit_null_symbol_but_allows_omitted_symbol(self):
+        self.client.futures_order_book = lambda symbol, limit: {
+            "symbol": None,
+            "lastUpdateId": 123,
+            "T": self.client.now_ms,
+            "bids": [["100.20", "5"]],
+            "asks": [["100.30", "6"]],
+        }
+        with self.assertRaisesRegex(
+            ValueError, "order-book response symbol must be a non-empty symbol string"
+        ):
+            self.adapter.get_order_book("BTCUSDT")
+
+        self.client.futures_order_book = lambda symbol, limit: {
+            "lastUpdateId": 123,
+            "T": self.client.now_ms,
+            "bids": [["100.20", "5"]],
+            "asks": [["100.30", "6"]],
+        }
+        book = self.adapter.get_order_book("BTCUSDT")
+        self.assertEqual(book.symbol, "BTCUSDT")
+
     def test_order_book_and_ticker_responses_must_match_requested_symbol(self):
         self.client.futures_order_book = lambda symbol, limit: {
             "symbol": "ETHUSDT",
