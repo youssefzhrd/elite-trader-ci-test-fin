@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+import math
 from typing import Any, Mapping, Optional
 
 
@@ -20,8 +21,8 @@ def _d(value: Any, field: str) -> Decimal:
 def _utc(value: Optional[datetime] = None) -> datetime:
     if value is None:
         return datetime.now(timezone.utc)
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp must be a timezone-aware datetime")
     return value.astimezone(timezone.utc)
 
 
@@ -209,7 +210,7 @@ class PaperExecutionSimulator:
                 (book.bids[0].price + book.asks[0].price) / 2,
                 Decimal("0"), 0,
             )
-        age_ms = int(age * 1000) + self.config.assumed_latency_ms
+        age_ms = math.ceil(age * 1000) + self.config.assumed_latency_ms
         best_bid = book.bids[0].price
         best_ask = book.asks[0].price
         mid = (best_bid + best_ask) / 2
