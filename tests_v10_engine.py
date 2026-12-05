@@ -3397,6 +3397,54 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(result.reason, "ORDER_BOOK_SYMBOL_MISMATCH")
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
 
+    def test_concurrent_entries_across_engine_instances_share_portfolio_risk_lock(self):
+        ledger = self.make_ledger("100")
+        config = RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.0035",
+            max_portfolio_stop_risk_pct="0.0035",
+            max_daily_loss_pct="0.50",
+            emergency_drawdown_pct="0.50",
+        )
+        engines = [
+            PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
+            for _ in range(2)
+        ]
+        start = threading.Barrier(2)
+
+        def submit(index):
+            start.wait()
+            return engines[index].open_position(
+                event_id=f"cross-engine-entry-{index}",
+                position_id=f"cross-engine-position-{index}",
+                book=self.make_book(),
+                side="LONG",
+                stop_price="98",
+                market_data_fresh=True,
+                requested_notional="100",
+                at=self.now,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(submit, range(2)))
+        accepted = [result for result in results if result.accepted]
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        total_stop_risk = sum(
+            (
+                Decimal(position["stop_risk_usdt"])
+                + Decimal(position["remaining_entry_fee"])
+                + Decimal(position["stop_price"])
+                * Decimal(position["remaining_qty"])
+                * self.execution.config.taker_fee_rate
+                for position in snapshot["open_positions"]
+            ),
+            Decimal("0"),
+        )
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertLessEqual(total_stop_risk, Decimal("0.35"))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_concurrent_entries_cannot_exceed_portfolio_stop_risk_budget(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
