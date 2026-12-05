@@ -164,7 +164,8 @@ class MarketDataHealth:
         "mark_price": 10.0,
         "order_book": 2.0,
         "klines": 60.0,
-        "funding": 900.0,
+        "funding": 8 * 3600.0 + 300.0,
+        "funding_info": 86400.0,
         "premium_index": 10.0,
         "open_interest": 30.0,
         "ticker_24h": 300.0,
@@ -353,6 +354,10 @@ class BinanceUsdMMarketData:
             client = Client(requests_params={"timeout": 10})
         self.client = client
         self.health = health or MarketDataHealth()
+        self._funding_info_cache: dict[str, dict[str, Any]] = {}
+        self._funding_info_loaded_at: Optional[datetime] = None
+        self._funding_info_lock = threading.RLock()
+        self._funding_info_cache_ttl_seconds = 900.0
 
     def get_all_symbol_rules(self) -> dict[str, SymbolTradingRules]:
         """Fetch and validate all active USD-M symbol filters as one snapshot."""
@@ -713,10 +718,75 @@ class BinanceUsdMMarketData:
             self.health.record_failure("premium_index", exc, symbol)
             raise
 
+    def get_funding_info(self) -> dict[str, dict[str, Any]]:
+        """Fetch funding interval/cap adjustments for symbols that have overrides."""
+        try:
+            response = self.client.futures_funding_info()
+            if not isinstance(response, list):
+                raise ValueError("funding-info response must be a list")
+            parsed: dict[str, dict[str, Any]] = {}
+            for item in response:
+                if not isinstance(item, Mapping):
+                    raise ValueError("funding-info item must be an object")
+                symbol = _normalize_response_symbol(
+                    item.get("symbol"), "funding-info response symbol"
+                )
+                if symbol in parsed:
+                    raise ValueError("funding-info response contains duplicate symbols")
+                interval_hours = _integer_value(
+                    item.get("fundingIntervalHours"), "funding interval hours"
+                )
+                if not 1 <= interval_hours <= 24:
+                    raise ValueError("funding interval hours must be from 1 to 24")
+                cap = _decimal(
+                    item.get("adjustedFundingRateCap"), "adjusted funding rate cap"
+                )
+                floor = _decimal(
+                    item.get("adjustedFundingRateFloor"), "adjusted funding rate floor"
+                )
+                if cap <= 0 or floor >= 0 or floor >= cap:
+                    raise ValueError("funding-info cap/floor bounds are invalid")
+                if "disclaimer" in item and not isinstance(item["disclaimer"], bool):
+                    raise ValueError("funding-info disclaimer must be boolean")
+                parsed[symbol] = {
+                    "symbol": symbol,
+                    "funding_interval_hours": interval_hours,
+                    "adjusted_funding_rate_cap": cap,
+                    "adjusted_funding_rate_floor": floor,
+                    "disclaimer": item.get("disclaimer", False),
+                }
+            received_at = datetime.now(timezone.utc)
+            with self._funding_info_lock:
+                self._funding_info_cache = parsed
+                self._funding_info_loaded_at = received_at
+            self.health.record_success(
+                "funding_info", data_at=received_at
+            )
+            return {symbol: dict(value) for symbol, value in parsed.items()}
+        except Exception as exc:
+            self.health.record_failure("funding_info", exc)
+            raise
+
+    def _funding_interval_hours_for(self, symbol: str) -> int:
+        now = datetime.now(timezone.utc)
+        with self._funding_info_lock:
+            loaded_at = self._funding_info_loaded_at
+            cache_is_fresh = (
+                loaded_at is not None
+                and (now - loaded_at).total_seconds() <= self._funding_info_cache_ttl_seconds
+            )
+        if not cache_is_fresh:
+            self.get_funding_info()
+        with self._funding_info_lock:
+            return self._funding_info_cache.get(
+                symbol, {"funding_interval_hours": 8}
+            )["funding_interval_hours"]
+
     def get_funding_rate(self, symbol: str) -> dict[str, Any]:
         """Return the most recent settled funding event from funding-rate history."""
         symbol = _normalize_symbol(symbol)
         try:
+            funding_interval_hours = self._funding_interval_hours_for(symbol)
             response = self.client.futures_funding_rate(symbol=symbol, limit=1)
             if not isinstance(response, list) or len(response) != 1:
                 raise ValueError("funding-rate response must contain exactly one record")
@@ -743,7 +813,10 @@ class BinanceUsdMMarketData:
                 "rate_type": rate_type,
                 "funding_time_ms": int(item["fundingTime"]),
             }
-            self.health.record_success("funding", symbol, data_at=funding_time)
+            self.health.record_success(
+                "funding", symbol, data_at=funding_time,
+                max_age_seconds=funding_interval_hours * 3600.0 + 300.0,
+            )
             return result
         except Exception as exc:
             self.health.record_failure("funding", exc, symbol)
@@ -772,6 +845,7 @@ class BinanceUsdMMarketData:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit must be an integer from 1 to 1000")
         try:
+            funding_interval_hours = self._funding_interval_hours_for(symbol)
             params: dict[str, Any] = {"symbol": symbol, "limit": limit}
             if start_time_ms is not None:
                 params["startTime"] = start_time_ms
@@ -817,6 +891,7 @@ class BinanceUsdMMarketData:
                     data_at=datetime.fromtimestamp(
                         events[-1]["funding_time_ms"] / 1000, tz=timezone.utc
                     ),
+                    max_age_seconds=funding_interval_hours * 3600.0 + 300.0,
                 )
             return events
         except Exception as exc:
