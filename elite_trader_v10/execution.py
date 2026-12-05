@@ -45,12 +45,16 @@ class BookLevel:
 
 
 @dataclass(frozen=True)
+MAX_MARK_BOOK_SKEW_MS = 2000
+
+
 class OrderBookSnapshot:
     symbol: str
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
     mark_price: Decimal
     captured_at: datetime
+    mark_price_at: Optional[datetime] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol.strip():
@@ -81,8 +85,15 @@ class OrderBookSnapshot:
         object.__setattr__(self, "symbol", self.symbol.strip().upper())
         object.__setattr__(self, "bids", bids)
         object.__setattr__(self, "asks", asks)
+        captured_at = _utc(self.captured_at)
+        mark_price_at = (
+            _utc(self.mark_price_at) if self.mark_price_at is not None else captured_at
+        )
+        if abs((mark_price_at - captured_at).total_seconds() * 1000) > MAX_MARK_BOOK_SKEW_MS:
+            raise ValueError("mark-price and order-book timestamps exceed allowed skew")
         object.__setattr__(self, "mark_price", mark)
-        object.__setattr__(self, "captured_at", _utc(self.captured_at))
+        object.__setattr__(self, "captured_at", captured_at)
+        object.__setattr__(self, "mark_price_at", mark_price_at)
 
     @classmethod
     def from_raw(
@@ -91,6 +102,7 @@ class OrderBookSnapshot:
         payload: Mapping[str, Any],
         mark_price: Any,
         captured_at: Optional[datetime] = None,
+        mark_price_at: Optional[datetime] = None,
     ) -> "OrderBookSnapshot":
         if not isinstance(payload, Mapping):
             raise ValueError("order-book payload must be an object")
@@ -114,6 +126,7 @@ class OrderBookSnapshot:
             asks=parse_levels("asks"),
             mark_price=_d(mark_price, "mark_price"),
             captured_at=_utc(captured_at),
+            mark_price_at=mark_price_at,
         )
 
 
