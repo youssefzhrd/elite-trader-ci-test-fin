@@ -1105,6 +1105,108 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(residual["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
         self.assertTrue(reopened_ledger.verify_integrity())
 
+    def test_public_market_data_adapter_to_rules_aware_paper_engine_pipeline(self):
+        class PublicMarketDataClient:
+            def __init__(self):
+                self.now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+            def futures_exchange_info(self):
+                return {
+                    "serverTime": self.now_ms,
+                    "symbols": [{
+                        "symbol": "BTCUSDT",
+                        "status": "TRADING",
+                        "filters": [
+                            {"filterType": "PRICE_FILTER", "minPrice": "0",
+                             "maxPrice": "0", "tickSize": "0.05"},
+                            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.01",
+                             "maxQty": "1000", "stepSize": "0.01"},
+                            {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                        ],
+                    }],
+                }
+
+            def futures_mark_price(self, symbol=None):
+                return {
+                    "symbol": symbol,
+                    "markPrice": "100",
+                    "indexPrice": "100",
+                    "lastFundingRate": "0",
+                    "nextFundingTime": self.now_ms + 8 * 60 * 60 * 1000,
+                    "time": self.now_ms,
+                }
+
+            def futures_order_book(self, symbol, limit):
+                return {
+                    "symbol": symbol,
+                    "lastUpdateId": self.now_ms,
+                    "E": self.now_ms,
+                    "T": self.now_ms,
+                    "bids": [["99.95", "20"], ["99.90", "20"]],
+                    "asks": [["100.05", "20"], ["100.10", "20"]],
+                }
+
+            def futures_klines(self, symbol, interval, limit):
+                current_open = self.now_ms - (self.now_ms % 300000)
+                return [[
+                    current_open - 300000,
+                    "100", "101", "99", "100", "10",
+                    current_open - 1,
+                    "1000", 20, "5", "500", "0",
+                ]]
+
+        client = PublicMarketDataClient()
+        health = MarketDataHealth()
+        adapter = BinanceUsdMMarketData(client, health)
+        execution = PaperExecutionSimulator.from_market_data(
+            adapter,
+            ExecutionConfig(
+                max_spread_bps="20", max_slippage_bps="50",
+                max_book_age_ms=2000, assumed_latency_ms=0,
+                require_symbol_rules=True, max_symbol_rules_age_seconds=60,
+                depth_participation_rate="1",
+            ),
+        )
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+
+        entry_at = datetime.now(timezone.utc)
+        client.now_ms = int(entry_at.timestamp() * 1000)
+        entry_book = adapter.get_order_book("BTCUSDT", limit=20)
+        adapter.get_klines(
+            "BTCUSDT", interval="5m", limit=1, closed_only=True, now=entry_at
+        )
+        self.assertTrue(health.can_open_new_entries("BTCUSDT", entry_at))
+        opened = engine.open_position(
+            event_id="adapter-pipeline-entry",
+            position_id="adapter-pipeline-position",
+            book=entry_book,
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=health.can_open_new_entries("BTCUSDT", entry_at),
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="10",
+            at=entry_at,
+        )
+        self.assertTrue(opened.accepted, opened.reason)
+        self.assertEqual(opened.fill.status, "FILLED")
+        self.assertTrue(health.can_manage_position("BTCUSDT", entry_at))
+
+        close_at = datetime.now(timezone.utc)
+        client.now_ms = int(close_at.timestamp() * 1000)
+        close_book = adapter.get_order_book("BTCUSDT", limit=20)
+        closed = engine.close_position(
+            event_id="adapter-pipeline-close",
+            position_id="adapter-pipeline-position",
+            book=close_book,
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        self.assertTrue(closed.accepted, closed.reason)
+        self.assertEqual(closed.fill.status, "FILLED")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
             def futures_exchange_info(self):
