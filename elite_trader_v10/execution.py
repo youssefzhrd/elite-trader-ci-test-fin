@@ -268,6 +268,8 @@ class PaperExecutionSimulator:
             normalized = str(symbol).upper()
             if normalized != rules.symbol:
                 raise ValueError("symbol_rules key must match the rules symbol")
+            if normalized in self.symbol_rules:
+                raise ValueError(f"duplicate symbol-rules key: {normalized}")
             self.symbol_rules[normalized] = rules
 
     @classmethod
@@ -297,12 +299,13 @@ class PaperExecutionSimulator:
             normalized = str(symbol).upper()
             if not isinstance(rules, SymbolTradingRules) or normalized != rules.symbol:
                 raise ValueError("exchange-info rules mapping contains an invalid symbol entry")
-            if self.config.require_symbol_rules:
-                if rules.fetched_at is None:
-                    raise ValueError(f"symbol rules timestamp missing for {normalized}")
-                age = (now - rules.fetched_at).total_seconds()
-                if age < 0 or age > self.config.max_symbol_rules_age_seconds:
-                    raise ValueError(f"symbol rules are not fresh for {normalized}")
+            if normalized in validated:
+                raise ValueError(f"duplicate exchange-info rules key: {normalized}")
+            if rules.fetched_at is None:
+                raise ValueError(f"symbol rules timestamp missing for {normalized}")
+            age = (now - rules.fetched_at).total_seconds()
+            if age < 0 or age > self.config.max_symbol_rules_age_seconds:
+                raise ValueError(f"symbol rules are not fresh for {normalized}")
             validated[normalized] = rules
         # Replace only after the complete new snapshot has passed validation.
         self.symbol_rules = validated
