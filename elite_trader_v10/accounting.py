@@ -1279,6 +1279,11 @@ class AccountingLedger:
             raise LedgerValidationError("funding mark_price must be positive")
         if rate_type not in ("Regular", "Special"):
             raise LedgerValidationError("funding rate_type must be Regular or Special")
+        expected_event_id = f"{normalized_symbol}:{funding_time_ms}"
+        if event_id != expected_event_id:
+            raise LedgerValidationError(
+                "funding observation event_id must match SYMBOL:fundingTime"
+            )
         timestamp = datetime.fromtimestamp(
             funding_time_ms / 1000, tz=timezone.utc
         ).isoformat(timespec="milliseconds")
@@ -1314,6 +1319,104 @@ class AccountingLedger:
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
+
+    def reconcile_funding_observations(
+        self,
+        *,
+        symbol: str,
+        start_time_ms: Optional[int] = None,
+        end_time_ms: Optional[int] = None,
+        expected_event_times_ms: Optional[list[int]] = None,
+    ) -> dict[str, Any]:
+        """Reconcile staged funding events in a window without applying cash flows.
+
+        Missing-event detection is only definitive when the caller supplies an
+        independently sourced expected timestamp list; funding intervals vary.
+        """
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise LedgerValidationError("funding reconciliation symbol must be non-empty")
+        normalized_symbol = symbol.strip().upper()
+        for field, value in (("start_time_ms", start_time_ms), ("end_time_ms", end_time_ms)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise LedgerValidationError(f"{field} must be a non-negative integer")
+        if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
+            raise LedgerValidationError("start_time_ms cannot exceed end_time_ms")
+        expected: Optional[list[int]] = None
+        if expected_event_times_ms is not None:
+            if not isinstance(expected_event_times_ms, list):
+                raise LedgerValidationError("expected_event_times_ms must be a list")
+            if any(
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+                for value in expected_event_times_ms
+            ):
+                raise LedgerValidationError("expected event timestamps must be non-negative integers")
+            if expected_event_times_ms != sorted(set(expected_event_times_ms)):
+                raise LedgerValidationError("expected event timestamps must be unique and ascending")
+            expected = list(expected_event_times_ms)
+            if any(
+                (start_time_ms is not None and value < start_time_ms)
+                or (end_time_ms is not None and value > end_time_ms)
+                for value in expected
+            ):
+                raise LedgerValidationError("expected event timestamp is outside the requested window")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT event_id, payload_json FROM ledger_events "
+                "WHERE event_type = 'FUNDING_EVENT_OBSERVED' ORDER BY occurred_at, sequence"
+            ).fetchall()
+        selected: list[tuple[str, dict[str, Any]]] = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            if payload.get("symbol") != normalized_symbol:
+                continue
+            event_time = payload.get("funding_time_ms")
+            if (
+                (start_time_ms is not None and event_time < start_time_ms)
+                or (end_time_ms is not None and event_time > end_time_ms)
+            ):
+                continue
+            selected.append((str(row["event_id"]), payload))
+        timestamp_counts: dict[int, int] = {}
+        for _, payload in selected:
+            event_time = int(payload["funding_time_ms"])
+            timestamp_counts[event_time] = timestamp_counts.get(event_time, 0) + 1
+        duplicates = sorted(
+            event_time for event_time, count in timestamp_counts.items() if count > 1
+        )
+        reports = [
+            self.reconcile_funding_observation(event_id)
+            for event_id, _ in selected
+        ]
+        missing = (
+            [value for value in expected if value not in timestamp_counts]
+            if expected is not None else None
+        )
+        ambiguous_count = sum(
+            1 for report in reports
+            for item in report["excluded_positions"]
+            if item["reason"] == "AMBIGUOUS_EVENT_TIMESTAMP"
+        )
+        eligible_count = sum(
+            len(report["eligible_positions"]) for report in reports
+        )
+        return {
+            "symbol": normalized_symbol,
+            "start_time_ms": start_time_ms,
+            "end_time_ms": end_time_ms,
+            "observed_event_count": len(reports),
+            "duplicate_source_timestamps_ms": duplicates,
+            "missing_expected_timestamps_ms": missing,
+            "gap_detection_supported": expected is not None,
+            "coverage_complete": (
+                not missing and not duplicates if expected is not None else None
+            ),
+            "eligible_position_allocations": eligible_count,
+            "ambiguous_position_boundaries": ambiguous_count,
+            "events": reports,
+            "accounting_changed": False,
+        }
 
     def reconcile_funding_observation(self, event_id: str) -> dict[str, Any]:
         """Return a read-only per-position funding allocation report for one observation."""
@@ -2064,6 +2167,10 @@ class AccountingLedger:
                     event_time_ms = payload.get("funding_time_ms")
                     if isinstance(event_time_ms, bool) or not isinstance(event_time_ms, int) or event_time_ms < 0:
                         raise LedgerIntegrityError("Funding observation timestamp is invalid")
+                    if str(row["event_id"]) != f"{symbol}:{event_time_ms}":
+                        raise LedgerIntegrityError(
+                            "Funding observation event_id does not match its source timestamp"
+                        )
                     rate = _decimal(payload.get("funding_rate"), "observed funding rate")
                     mark = _decimal(payload.get("mark_price"), "observed funding mark price")
                     if mark <= 0 or payload.get("rate_type") not in ("Regular", "Special"):
