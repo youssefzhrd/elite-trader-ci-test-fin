@@ -2775,7 +2775,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(first.fill.status, "PARTIAL")
         self.assertEqual(
             ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
-            "3",
+            "3.00",
         )
 
         reused = engine.close_position(
@@ -2788,7 +2788,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertIn("execution context was already used", reused.reason)
         self.assertEqual(
             ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
-            "3",
+            "3.00",
         )
 
         fresh_book = self.make_book(
@@ -2805,7 +2805,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(fresh.fill.status, "PARTIAL")
         self.assertEqual(
             ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
-            "2",
+            "2.00",
         )
         self.assertTrue(ledger.verify_integrity())
 
