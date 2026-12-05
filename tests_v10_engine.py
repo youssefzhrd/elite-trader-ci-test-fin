@@ -104,6 +104,14 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_payload["execution_chunks"],
             [str(value) for value in opened.fill.order_quantities],
         )
+        self.assertEqual(entry_payload["qty"], str(opened.fill.filled_qty))
+        self.assertEqual(entry_payload["entry_price"], str(opened.fill.average_price))
+        self.assertEqual(entry_payload["entry_fee"], str(opened.fill.fee_usdt))
+        self.assertEqual(Decimal(entry_payload["executable_qty"]), opened.fill.executable_qty)
+        self.assertEqual(
+            tuple(Decimal(value) for value in entry_payload["execution_chunks"]),
+            opened.fill.order_quantities,
+        )
         self.assertEqual(entry_payload["requested_notional"], "150")
         self.assertEqual(entry_payload["stop_price"], "98.00")
         recorded_entry = ledger.get_event("chunked-entry-event")
