@@ -1447,6 +1447,112 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_settled_funding_metadata_uses_historical_quantity_and_replays_after_restart(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        funding_at = "2026-12-05T12:00:10+00:00"
+        closed_at = "2026-12-05T12:00:20+00:00"
+        ledger.record_position_open(
+            event_id="settled-open", position_id="settled-position",
+            symbol="BTCUSDT", side="LONG", qty="3", entry_price="100",
+            entry_fee="0", occurred_at=opened_at,
+        )
+        ledger.record_position_close(
+            event_id="settled-partial-close", position_id="settled-position",
+            qty="1", exit_price="101", exit_fee="0", occurred_at=closed_at,
+        )
+        details = {
+            "funding_rate": "0.01",
+            "mark_price": "100",
+            "rate_type": "Regular",
+            "signed_position_qty": "3",
+            "cash_flow": "-3",
+        }
+        self.assertTrue(ledger.record_funding(
+            event_id="settled-funding-event", position_id="settled-position",
+            amount="-3", occurred_at=funding_at, settlement_details=details,
+        ))
+        self.assertFalse(ledger.record_funding(
+            event_id="settled-funding-event", position_id="settled-position",
+            amount="-3", occurred_at=funding_at, settlement_details=details,
+        ))
+        self.assertEqual(
+            ledger.get_event("settled-funding-event")["payload"]["settlement_details"],
+            details,
+        )
+        ledger.close()
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        self.assertTrue(recovered.verify_integrity())
+        snapshot = recovered.snapshot({"BTCUSDT": "100"})
+        position = snapshot["open_positions"][0]
+        self.assertEqual(position["remaining_qty"], "2")
+        self.assertEqual(position["funding_total"], "-3")
+        self.assertEqual(snapshot["cash"], "97")
+
+    def test_settled_funding_rejects_quantity_rate_mark_and_cashflow_mismatch(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="settled-validation-open", position_id="settled-validation-position",
+            symbol="BTCUSDT", side="SHORT", qty="2", entry_price="100",
+            entry_fee="0", occurred_at="2026-12-05T12:00:00+00:00",
+        )
+        base = {
+            "funding_rate": "0.01",
+            "mark_price": "100",
+            "rate_type": "Special",
+            "signed_position_qty": "-2",
+            "cash_flow": "2",
+        }
+        args = dict(
+            event_id="settled-validation-funding",
+            position_id="settled-validation-position",
+            amount="2",
+            occurred_at="2026-12-05T12:00:10+00:00",
+        )
+        self.assertTrue(ledger.record_funding(
+            **args, settlement_details=base
+        ))
+        for changed in (
+            {**base, "signed_position_qty": "-1"},
+            {**base, "funding_rate": "0.02"},
+            {**base, "mark_price": "0"},
+            {**base, "rate_type": "UNKNOWN"},
+            {**base, "cash_flow": "1"},
+        ):
+            with self.assertRaises(LedgerValidationError):
+                ledger.record_funding(
+                    event_id="settled-funding-invalid-" + str(len(str(changed))),
+                    position_id="settled-validation-position",
+                    amount="2", occurred_at="2026-12-05T12:00:10+00:00",
+                    settlement_details=changed,
+                )
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_settled_funding_retry_rejects_changed_metadata(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="settled-retry-open", position_id="settled-retry-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", occurred_at="2026-12-05T12:00:00+00:00",
+        )
+        details = {
+            "funding_rate": "0.01", "mark_price": "100",
+            "rate_type": "Regular", "signed_position_qty": "1",
+            "cash_flow": "-1",
+        }
+        args = dict(
+            event_id="settled-retry-funding", position_id="settled-retry-position",
+            amount="-1", occurred_at="2026-12-05T12:00:10+00:00",
+            settlement_details=details,
+        )
+        self.assertTrue(ledger.record_funding(**args))
+        with self.assertRaisesRegex(LedgerValidationError, "different event content"):
+            ledger.record_funding(
+                **{**args, "settlement_details": {**details, "rate_type": "Special"}}
+            )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_funding_is_reconciled_to_cash_and_realized_pnl(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
