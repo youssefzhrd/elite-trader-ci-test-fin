@@ -943,6 +943,45 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.is_fresh("funding", "BTCUSDT"))
         self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
 
+    def test_funding_info_adjusts_settled_event_freshness_by_symbol(self):
+        self.client.futures_funding_info = lambda: [{
+            "symbol": "ADJUSDT",
+            "adjustedFundingRateCap": "0.025",
+            "adjustedFundingRateFloor": "-0.025",
+            "fundingIntervalHours": 1,
+            "disclaimer": False,
+        }]
+        info = self.adapter.get_funding_info()
+        self.assertEqual(info["ADJUSDT"]["funding_interval_hours"], 1)
+        self.assertTrue(self.health.is_fresh("funding_info", now=self.now))
+
+        old_funding_time = self.client.now_ms - 2 * 60 * 60 * 1000
+        self.client.futures_funding_rate = lambda symbol, limit: [{
+            "symbol": symbol, "fundingRate": "0.0001",
+            "markPrice": "100.25", "rateType": "Regular",
+            "fundingTime": old_funding_time,
+        }]
+        self.adapter.get_funding_rate("ADJUSDT")
+        self.assertFalse(self.health.is_fresh("funding", "ADJUSDT", self.now))
+
+        self.adapter.get_funding_rate("DEFAULTUSDT")
+        self.assertTrue(self.health.is_fresh("funding", "DEFAULTUSDT", self.now))
+
+    def test_funding_info_rejects_duplicate_symbols_and_invalid_intervals(self):
+        valid = {
+            "symbol": "BTCUSDT",
+            "adjustedFundingRateCap": "0.025",
+            "adjustedFundingRateFloor": "-0.025",
+            "fundingIntervalHours": 8,
+            "disclaimer": False,
+        }
+        for response in ([valid, valid], [dict(valid, fundingIntervalHours=0)]):
+            self.client.futures_funding_info = lambda response=response: response
+            with self.subTest(response=response), self.assertRaises(ValueError):
+                self.adapter.get_funding_info()
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["funding_info"]
+        self.assertEqual(state["consecutive_failures"], 2)
+
     def test_funding_freshness_uses_exchange_funding_event_time(self):
         stale_ms = self.client.now_ms - 3600000
         self.client.futures_funding_rate = lambda symbol, limit: [{
