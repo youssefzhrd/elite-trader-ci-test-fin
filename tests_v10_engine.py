@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import json
 import os
 import tempfile
 import unittest
@@ -2502,20 +2503,25 @@ class PaperTradingEngineTests(unittest.TestCase):
         before = ledger.snapshot({})
 
         # Emulate ledger events written before per-order fill metadata existed.
-        legacy_events = []
-        for event_id in ("legacy-order-fill-entry", "legacy-order-fill-close"):
-            event = ledger.get_event(event_id)
-            payload = dict(event["payload"])
-            payload.pop("execution_order_fills", None)
-            legacy_events.append((event_id, event["event_type"], payload, event["occurred_at"]))
+        legacy_event_ids = {"legacy-order-fill-entry", "legacy-order-fill-close"}
         with ledger._lock:
+            rows = ledger._conn.execute(
+                "SELECT event_id, event_type, occurred_at, payload_json "
+                "FROM ledger_events ORDER BY sequence"
+            ).fetchall()
+            legacy_events = []
+            for row in rows:
+                payload = dict(json.loads(row["payload_json"]))
+                if row["event_id"] in legacy_event_ids:
+                    payload.pop("execution_order_fills", None)
+                legacy_events.append(
+                    (row["event_id"], row["event_type"], payload, row["occurred_at"])
+                )
             ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
             ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
             ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute("DELETE FROM ledger_events")
             for event_id, event_type, payload, occurred_at in legacy_events:
-                ledger._conn.execute(
-                    "DELETE FROM ledger_events WHERE event_id = ?", (event_id,)
-                )
                 ledger._insert_event_locked(event_id, event_type, payload, occurred_at)
             ledger._conn.execute("COMMIT")
         self.assertTrue(ledger.verify_integrity())
