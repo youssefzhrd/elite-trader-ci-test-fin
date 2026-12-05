@@ -69,13 +69,15 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest chunk-diagnostic regression-test commit: `3ffe66e00603c0d8110269a450106b0585a3cf71`.
 - Previous README execution-health chunk-plan documentation commit: `652c67414ae07cf4c114006e7f3a70ca0113af1f`.
 - Previous chunked protective-stop partial-close/restart regression-test commit: `3070a19f1112752839e14ba58822b1d286501ea4`.
-- Latest tampered execution-chunk replay regression-test commit: `575b2967ebf03d1af2c27564f82ff28868113727`.
-- Latest changed-filter idempotent retry regression-test commit: `c6cffa3fcbc81b2653258d235f727c062e345227`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47537930121
-- Run ID: `47537930121`
+- Previous tampered execution-chunk replay regression-test commit: `575b2967ebf03d1af2c27564f82ff28868113727`.
+- Previous changed-filter idempotent retry regression-test commit: `c6cffa3fcbc81b2653258d235f727c062e345227`.
+- Latest duplicate event-ID/different chunk-plan regression-test commit: `f336ae57db7b012b21d33fbf05de2d6edf629f26`.
+- Latest legacy no-chunk-metadata replay regression-test commit: `325fae8ad8964cdb663ac03f5c30f969dac165ee`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47538203372
+- Run ID: `47538203372`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 182 unit tests passed on each Python version.
+- 184 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -164,7 +166,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Ledger replay now rejects a tampered chunk array whose sum differs from `executable_qty`. An idempotent entry retry after `MARKET_LOT_SIZE.maxQty` changes is rejected as `EVENT_ID_CONFLICT` without mutating the ledger, because the recomputed chunk plan differs. Next test duplicate event-ID reuse with altered chunk plans at the ledger API and verify legacy events without `execution_chunks` still replay using the single-executable-quantity fallback.
+4. Ledger API rejects reuse of an entry or close event ID with a different chunk plan, replay rejects chunk sums that do not match executable quantity, and a historical open event with no `execution_chunks` replays through the single-chunk fallback. Next test legacy close-event replay and changed-filter close retries, including a partial close event, to ensure both entry and exit idempotency are symmetric.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
