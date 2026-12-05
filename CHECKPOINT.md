@@ -414,3 +414,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47551056430 — Python 3.12 and 3.15 each passed 246 tests and 25/25 concurrency stress repetitions.
 - Commits: engine application wrapper `23a79cff168708a102871b019cdd09399c80b344`; end-to-end integration test `936543e4859bb3dcad19c345876fd9ff76af56b7`; README `9edbb12a328b23f80dc53ea5eefa67295dafd8d9`.
 - Next: perform a final pass over the public funding API for timestamp edge cases (millisecond normalization, timezone equivalence, exact-boundary ambiguity), legacy replay compatibility, and no-live-order guard coverage. Fix only confirmed defects and checkpoint final verification.
+
+
+## Latest continuation checkpoint — final funding timestamp/compatibility audit — 2026-12-05
+- Final pass confirmed the funding history adapter and ledger agree on positive integer exchange millisecond timestamps. The ledger now rejects zero/negative/boolean timestamps and catches out-of-range timestamp conversion errors as ledger validation failures.
+- Added exact-millisecond persistence coverage (millisecond precision is normalized into the canonical UTC ledger timestamp) and timezone-equivalent retry coverage for legacy raw funding events (different ISO offsets normalize to the same UTC timestamp and remain idempotent).
+- Exact event-boundary ambiguity remains fail-closed for positions whose open/close timestamp ties the settlement timestamp. Historical quantity reconstruction, delayed funding after full close, and legacy amount-only funding replay remain covered by existing tests.
+- The end-to-end engine path is now exercised from staged observation through explicit engine-level application and restart. The CI suite also runs the static no-live-order guard; paper-only constraints remain intact.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47551245584 — Python 3.12 and 3.15 each passed 249 tests and 25/25 concurrency stress repetitions.
+- Commits: positive timestamp validation `81731053e841c2452999925384dca48d4a27e63d`; precision/timezone tests `d2bffb461e28495e3f374c8e9b885becd5970cd8`.
+- Funding path status: public history retrieval, deterministic observation staging, per-position read-only reconciliation, explicit source-linked application, replay integrity, audit reporting, restart behavior, mixed long/short accounting identities, and cross-connection close/application concurrency are implemented and tested. Automatic funding ingestion/booking remains disabled.
+- Next: checkpoint the verified funding workstream and move to the next independent v10 paper-core audit area; do not treat this isolated funding milestone as completion of the whole Elite Trader product.
