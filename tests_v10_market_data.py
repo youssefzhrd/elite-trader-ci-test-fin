@@ -105,6 +105,13 @@ class MarketDataHealthTests(unittest.TestCase):
         health.record_success("mark_price", at=self.now)
         self.assertTrue(health.is_fresh("mark_price", "BTCUSDT", self.now))
 
+    def test_health_rejects_naive_explicit_timestamps(self):
+        health = MarketDataHealth()
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            health.record_success(
+                "mark_price", "BTCUSDT", datetime(2026, 12, 5, 12, 0)
+            )
+
     def test_invalid_freshness_limits_are_rejected(self):
         with self.assertRaises(ValueError):
             MarketDataHealth({"mark_price": 0})
