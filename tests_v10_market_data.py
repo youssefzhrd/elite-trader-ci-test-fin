@@ -735,7 +735,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.can_manage_position("BTCUSDT"))
 
     def test_klines_can_include_current_candle_without_future_dating_freshness(self):
-        open_time = self.client.kline_now_ms - 300000
+        open_time = self.client.kline_now_ms
         close_time = open_time + 300000 - 1
         current = [
             open_time, "100", "101", "99", "100.5", "10",
