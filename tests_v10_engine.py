@@ -1568,6 +1568,134 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(positions[0]["symbol"], "BTCUSDT")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_engine_derives_daily_trade_limit_from_durable_open_events(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor(RiskConfig(
+            initial_balance="100", max_daily_trades=1,
+        ))
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        first = engine.open_position(
+            event_id="derived-daily-first", position_id="derived-daily-btc",
+            book=self.make_book(symbol="BTCUSDT"), side="LONG",
+            stop_price="98", market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"}, requested_notional="10",
+            daily_trade_count=0, at=self.now,
+        )
+        self.assertTrue(first.accepted, first.reason)
+        # The caller deliberately lies with zero; the ledger already contains
+        # one entry for this UTC day, so the second symbol must still be denied.
+        second = engine.open_position(
+            event_id="derived-daily-second", position_id="derived-daily-eth",
+            book=self.make_book(
+                symbol="ETHUSDT",
+                bids=[("49.95", "20")], asks=[("50.05", "20")],
+                captured_at=self.now + timedelta(milliseconds=100),
+            ),
+            side="LONG", stop_price="49", market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100", "ETHUSDT": "50"},
+            requested_notional="10", daily_trade_count=0,
+            at=self.now + timedelta(milliseconds=100),
+        )
+        self.assertFalse(second.accepted)
+        self.assertEqual(second.reason, "DAILY_TRADE_COUNT_LIMIT")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_engine_derives_same_symbol_limit_from_open_ledger_positions(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor(RiskConfig(
+            initial_balance="100", max_same_symbol=1,
+        ))
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        first = engine.open_position(
+            event_id="derived-symbol-first", position_id="derived-symbol-btc-a",
+            book=self.make_book(), side="LONG", stop_price="98",
+            market_data_fresh=True, mark_prices={"BTCUSDT": "100"},
+            requested_notional="10", same_symbol_open_count=0, at=self.now,
+        )
+        self.assertTrue(first.accepted, first.reason)
+        second = engine.open_position(
+            event_id="derived-symbol-second", position_id="derived-symbol-btc-b",
+            book=self.make_book(
+                captured_at=self.now + timedelta(milliseconds=100)
+            ),
+            side="LONG", stop_price="98", market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"}, requested_notional="10",
+            same_symbol_open_count=0,
+            at=self.now + timedelta(milliseconds=100),
+        )
+        self.assertFalse(second.accepted)
+        self.assertEqual(second.reason, "SAME_SYMBOL_POSITION_LIMIT")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_engine_derives_correlation_limit_from_operator_configured_groups(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor(RiskConfig(
+            initial_balance="100", correlation_limit=1,
+        ))
+        engine = PaperTradingEngine(
+            ledger, risk, self.execution,
+            correlation_groups={
+                "BTCUSDT": "MAJOR",
+                "ETHUSDT": "MAJOR",
+                "SOLUSDT": "ALT",
+            },
+        )
+        btc = engine.open_position(
+            event_id="derived-correlation-btc", position_id="derived-correlation-btc",
+            book=self.make_book(), side="LONG", stop_price="98",
+            market_data_fresh=True, mark_prices={"BTCUSDT": "100"},
+            requested_notional="10", correlated_open_count=0, at=self.now,
+        )
+        self.assertTrue(btc.accepted, btc.reason)
+        eth = engine.open_position(
+            event_id="derived-correlation-eth", position_id="derived-correlation-eth",
+            book=self.make_book(
+                symbol="ETHUSDT",
+                bids=[("49.95", "20")], asks=[("50.05", "20")],
+                captured_at=self.now + timedelta(milliseconds=100),
+            ),
+            side="LONG", stop_price="49", market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100", "ETHUSDT": "50"},
+            requested_notional="10", correlated_open_count=0,
+            at=self.now + timedelta(milliseconds=100),
+        )
+        self.assertFalse(eth.accepted)
+        self.assertEqual(eth.reason, "CORRELATION_POSITION_LIMIT")
+        sol = engine.open_position(
+            event_id="derived-correlation-sol", position_id="derived-correlation-sol",
+            book=self.make_book(
+                symbol="SOLUSDT",
+                bids=[("99.95", "20")], asks=[("100.05", "20")],
+                captured_at=self.now + timedelta(milliseconds=200),
+            ),
+            side="LONG", stop_price="98", market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100", "SOLUSDT": "100"},
+            requested_notional="10", correlated_open_count=0,
+            at=self.now + timedelta(milliseconds=200),
+        )
+        self.assertTrue(sol.accepted, sol.reason)
+        missing_group = PaperTradingEngine(
+            ledger, risk, self.execution,
+            correlation_groups={"BTCUSDT": "MAJOR", "SOLUSDT": "ALT"},
+        )
+        unknown = missing_group.open_position(
+            event_id="derived-correlation-xrp", position_id="derived-correlation-xrp",
+            book=self.make_book(
+                symbol="XRPUSDT",
+                bids=[("0.499", "1000")], asks=[("0.501", "1000")],
+                mark="0.5", captured_at=self.now + timedelta(milliseconds=300),
+            ),
+            side="LONG", stop_price="0.49", market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100", "SOLUSDT": "100", "XRPUSDT": "0.5"},
+            requested_notional="10", correlated_open_count=0,
+            at=self.now + timedelta(milliseconds=300),
+        )
+        self.assertFalse(unknown.accepted)
+        self.assertEqual(unknown.reason, "CORRELATION_GROUP_UNAVAILABLE")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
             def futures_exchange_info(self):
