@@ -163,6 +163,7 @@ class OperatorDashboardBuilder:
 
         ledger_integrity = False
         journal_integrity = False
+        reconciliation_required = True
         accounting = {
             "account_id": self.ledger.account_id,
             "initial_balance": "0", "cash": "0", "equity": None,
@@ -177,10 +178,13 @@ class OperatorDashboardBuilder:
             ledger_integrity = False
         try:
             journal_integrity = bool(self.journal.verify_integrity())
+            pending_requests = self.journal.unresolved_paper_execution_requests()
+            reconciliation_required = bool(pending_requests)
             event_count = self.journal.event_count
             events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
         except Exception:
             journal_integrity = False
+            reconciliation_required = True
             events = ()
 
         positions = tuple(
@@ -250,10 +254,6 @@ class OperatorDashboardBuilder:
                     validation_status=evaluation.validation_status,
                 ))
 
-        reconciliation_required = (
-            self.candidate_executor.reconciliation_required
-            if self.candidate_executor is not None else False
-        )
         market_map = {item.symbol: item for item in markets}
         candidates: list[DashboardCandidate] = []
         if pipeline_result is not None:
