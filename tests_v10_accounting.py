@@ -1638,6 +1638,83 @@ class AccountingLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "does not match its source timestamp"):
             ledger.verify_integrity()
 
+    def test_explicit_funding_observation_application_is_atomic_idempotent_and_replayed(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        partial_at = "2026-12-05T12:00:10+00:00"
+        funding_at = "2026-12-05T12:00:20+00:00"
+        ledger.record_position_open(
+            event_id="apply-source-open", position_id="apply-source-position",
+            symbol="BTCUSDT", side="LONG", qty="2", entry_price="100",
+            entry_fee="0", occurred_at=opened_at,
+        )
+        ledger.record_position_close(
+            event_id="apply-source-partial", position_id="apply-source-position",
+            qty="1", exit_price="100", exit_fee="0", occurred_at=partial_at,
+        )
+        funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Special",
+        )
+        self.assertTrue(ledger.apply_funding_observation(
+            event_id="apply-source-position-funding",
+            source_event_id=source_event_id,
+            position_id="apply-source-position",
+        ))
+        self.assertFalse(ledger.apply_funding_observation(
+            event_id="apply-source-position-funding",
+            source_event_id=source_event_id,
+            position_id="apply-source-position",
+        ))
+        with self.assertRaisesRegex(LedgerValidationError, "already applied"):
+            ledger.apply_funding_observation(
+                event_id="second-application-id",
+                source_event_id=source_event_id,
+                position_id="apply-source-position",
+            )
+        applied = ledger.get_event("apply-source-position-funding")
+        self.assertEqual(applied["payload"]["source_event_id"], source_event_id)
+        self.assertEqual(
+            applied["payload"]["settlement_details"]["signed_position_qty"], "1"
+        )
+        self.assertEqual(applied["payload"]["amount"], "-1.00")
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["cash"], "99")
+        self.assertEqual(snapshot["open_positions"][0]["funding_total"], "-1.00")
+        ledger.close()
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        self.assertTrue(recovered.verify_integrity())
+        self.assertEqual(recovered.snapshot({"BTCUSDT": "100"})["cash"], "99")
+
+    def test_explicit_funding_application_rejects_wrong_symbol_and_ineligible_position(self):
+        ledger = self.make_ledger("100")
+        funding_at = "2026-12-05T12:00:10+00:00"
+        funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+        ledger.record_position_open(
+            event_id="apply-wrong-symbol-open", position_id="apply-wrong-symbol",
+            symbol="ETHUSDT", side="LONG", qty="1", entry_price="100",
+            occurred_at="2026-12-05T12:00:00+00:00",
+        )
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "does not match the staged source event"):
+            ledger.apply_funding_observation(
+                event_id="apply-wrong-symbol-event",
+                source_event_id=source_event_id,
+                position_id="apply-wrong-symbol",
+            )
+        self.assertFalse(any(
+            event["event_type"] == "FUNDING_APPLIED" for event in ledger.events()
+        ))
+
     def test_settled_funding_metadata_uses_historical_quantity_and_replays_after_restart(self):
         ledger = self.make_ledger("100")
         opened_at = "2026-12-05T12:00:00+00:00"
