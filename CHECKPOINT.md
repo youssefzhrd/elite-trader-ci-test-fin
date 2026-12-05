@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest tested code commit: `8d9df25a71c53c8eec14028c8c264dc593233731`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47521434432
-- Run ID: `47521434432`
+- Latest tested code commit: `30f0e897955ad8fceff4f2802f9ae41990d5f668`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522023053
+- Run ID: `47522023053`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 131 unit tests passed on each Python version.
+- 133 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -45,6 +45,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Funding-channel freshness is based on Binance's exchange funding event timestamp, not local receive time; stale funding responses are therefore recognized.
 - Funding-rate requests explicitly ask for one record and now reject empty, non-list, or ambiguous multi-record responses instead of silently selecting the last item. Regression coverage verifies empty and multi-record responses fail closed.
 - Bulk mark-price responses now fail closed on a non-positive price for any symbol instead of silently skipping that symbol and returning a seemingly healthy partial universe. Regression coverage checks the invalid symbol does not become fresh.
+- 24-hour ticker responses validate symbol identity, unique symbols, exchange close time, finite percent change, positive last price, and non-negative quote volume. A bulk ticker batch is validated completely before any symbol's freshness is updated, preventing a malformed later item from leaving an earlier item marked as a successful batch. Tests cover malformed numeric fields, invalid prices/volumes, duplicate symbols, and stale exchange timestamps.
 - Future exchange timestamps are rejected before they can poison the freshness state and suppress later valid updates.
 - Raw order-book payload normalization validates bid/ask arrays and each two-field price/quantity level before constructing a snapshot.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
@@ -68,7 +69,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
 - Funding-rate timestamps and symbols are validated; ticker and order-book responses are checked for symbol identity when the response includes it.
 - 24-hour ticker freshness uses the exchange-provided close time instead of local receive time.
-- Bulk mark-price and ticker responses reject duplicate symbols.
+- Bulk mark-price and ticker responses reject duplicate symbols; bulk ticker validation is all-or-nothing before health freshness updates.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
 - Kline responses must be lists of exact 12-field rows; open/close times and trade counts must be integral; open/close times and close-time ordering must be valid.
@@ -83,9 +84,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 Continue from the current public `main` state. Keep changes small and evidence-led:
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
-3. Review bulk endpoint partial-response semantics and ensure one malformed symbol cannot be mistaken for a fully healthy market universe. Bulk mark-price validation now rejects non-positive entries; continue examining symbol coverage and stale timestamps.
-3. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
-4. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
-5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
+3. Review bulk endpoint partial-response semantics and ensure one malformed symbol cannot be mistaken for a fully healthy market universe. Bulk mark-price and ticker validation now fail closed; continue examining symbol coverage and stale timestamps.
+4. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
+5. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
+6. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
