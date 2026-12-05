@@ -13,7 +13,8 @@ from .market_data import (
     BinanceUsdMMarketData, _decimal, _expected_kline_close_time_ms,
     _integer_value, _normalize_symbol, _utc, _valid_kline_open_time,
 )
-from .replay import INTERVAL_MS
+from .replay import INTERVAL_MS, OHLCVReplayRunner, ReplayResearchReport, ReplayResearchRunner
+from .validation import WalkForwardValidator
 
 
 HISTORICAL_DATA_MODEL_VERSION = "binance-usdm-historical-klines-v1"
@@ -191,4 +192,167 @@ class HistoricalKlineFetcher:
             source=self.SOURCE,
             fingerprint=fingerprint,
             model_version=HISTORICAL_DATA_MODEL_VERSION,
+        )
+
+
+
+@dataclass(frozen=True)
+class HistoricalResearchReport:
+    job_id: str
+    generated_at_ms: int
+    datasets: tuple[HistoricalKlineDataset, ...]
+    replay_report: ReplayResearchReport
+    model_version: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "generated_at_ms": self.generated_at_ms,
+            "model_version": self.model_version,
+            "datasets": [
+                {
+                    "symbol": item.symbol,
+                    "timeframe": item.timeframe,
+                    "requested_start_ms": item.requested_start_ms,
+                    "requested_end_ms": item.requested_end_ms,
+                    "fetched_at_ms": item.fetched_at_ms,
+                    "candle_count": len(item.candles),
+                    "source": item.source,
+                    "fingerprint": item.fingerprint,
+                    "model_version": item.model_version,
+                }
+                for item in self.datasets
+            ],
+            "replay": {
+                "report_id": self.replay_report.report_id,
+                "combined_trade_count": self.replay_report.combined_trade_count,
+                "portfolio_simulated": self.replay_report.portfolio_simulated,
+                "limitations": list(self.replay_report.limitations),
+                "symbols": [
+                    {
+                        "symbol": result.symbol,
+                        "timeframe": result.timeframe,
+                        "report_id": result.report_id,
+                        "data_fingerprint": result.data_fingerprint,
+                        "trade_count": len(result.trades),
+                        "assumptions": dict(result.assumptions),
+                        "trades": [
+                            {
+                                "position_id": trade.evidence.position_id,
+                                "strategy_id": trade.evidence.strategy_id,
+                                "regime": trade.evidence.regime,
+                                "entry_time_ms": trade.entry_time_ms,
+                                "exit_time_ms": trade.exit_time_ms,
+                                "entry_price": format(trade.entry_price, "f"),
+                                "exit_price": format(trade.exit_price, "f"),
+                                "quantity": format(trade.quantity, "f"),
+                                "exit_reason": trade.exit_reason,
+                                "gross_pnl": format(trade.gross_pnl, "f"),
+                                "fees": format(trade.fees, "f"),
+                                "slippage_cost": format(trade.slippage_cost, "f"),
+                                "net_pnl": format(trade.evidence.net_pnl, "f"),
+                                "risk_amount": format(trade.evidence.risk_amount, "f"),
+                                "net_r": format(trade.evidence.net_r, "f"),
+                            }
+                            for trade in result.trades
+                        ],
+                    }
+                    for result in self.replay_report.replay_results
+                ],
+                "validation": {
+                    "report_id": self.replay_report.validation_report.report_id,
+                    "tested_group_count": self.replay_report.validation_report.tested_group_count,
+                    "eligible_for_review_count": self.replay_report.validation_report.eligible_for_review_count,
+                    "false_discovery_rate": format(
+                        self.replay_report.validation_report.false_discovery_rate, "f"
+                    ),
+                    "results": [
+                        {
+                            "strategy_id": result.strategy_id,
+                            "symbol": result.symbol,
+                            "timeframe": result.timeframe,
+                            "regime": result.regime,
+                            "sample_count": result.sample_count,
+                            "status": result.status,
+                            "raw_p_value": None if result.raw_p_value is None else format(result.raw_p_value, "f"),
+                            "adjusted_q_value": None if result.adjusted_q_value is None else format(result.adjusted_q_value, "f"),
+                            "rejection_reasons": list(result.rejection_reasons),
+                        }
+                        for result in self.replay_report.validation_report.results
+                    ],
+                },
+            },
+        }
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+
+
+class HistoricalResearchJob:
+    """One reproducible public-data -> replay -> walk-forward research operation."""
+
+    MODEL_VERSION = "historical-research-job-v1"
+
+    def __init__(
+        self,
+        fetcher: HistoricalKlineFetcher,
+        *,
+        replay_runner: Optional[OHLCVReplayRunner] = None,
+        validator: Optional[WalkForwardValidator] = None,
+    ) -> None:
+        if not isinstance(fetcher, HistoricalKlineFetcher):
+            raise TypeError("fetcher must be a HistoricalKlineFetcher")
+        self.fetcher = fetcher
+        self.replay_research = ReplayResearchRunner(
+            replay_runner=replay_runner,
+            validator=validator,
+        )
+
+    def run(
+        self,
+        symbols: Any,
+        timeframe: str,
+        *,
+        start_time_ms: int,
+        end_time_ms: int,
+        page_limit: int = 1500,
+        max_candles_per_symbol: int = 100_000,
+        now: Optional[datetime] = None,
+    ) -> HistoricalResearchReport:
+        if not isinstance(symbols, (list, tuple)) or not symbols:
+            raise HistoricalDataError("symbols must be a non-empty list or tuple")
+        normalized = tuple(_normalize_symbol(item) for item in symbols)
+        if len(set(normalized)) != len(normalized):
+            raise HistoricalDataError("symbols must be unique after normalization")
+        generated_at_ms = int(_utc(now).timestamp() * 1000)
+        datasets = tuple(
+            self.fetcher.fetch(
+                symbol, timeframe,
+                start_time_ms=start_time_ms,
+                end_time_ms=end_time_ms,
+                page_limit=page_limit,
+                max_candles=max_candles_per_symbol,
+                now=datetime.fromtimestamp(generated_at_ms / 1000, tz=timezone.utc),
+            )
+            for symbol in normalized
+        )
+        replay = self.replay_research.run_many(
+            {item.symbol: item.candles for item in datasets},
+            timeframe=timeframe,
+        )
+        payload = {
+            "model_version": self.MODEL_VERSION,
+            "generated_at_ms": generated_at_ms,
+            "datasets": [(item.symbol, item.fingerprint) for item in datasets],
+            "replay_report_id": replay.report_id,
+        }
+        job_id = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()[:32]
+        return HistoricalResearchReport(
+            job_id=job_id,
+            generated_at_ms=generated_at_ms,
+            datasets=datasets,
+            replay_report=replay,
+            model_version=self.MODEL_VERSION,
         )

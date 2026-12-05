@@ -3,7 +3,11 @@ from datetime import datetime, timezone
 import unittest
 
 from elite_trader_v10.market_data import BinanceUsdMMarketData
-from elite_trader_v10.historical_data import HistoricalDataError, HistoricalKlineFetcher
+from elite_trader_v10.historical_data import HistoricalDataError, HistoricalKlineFetcher, HistoricalResearchJob
+from elite_trader_v10.replay import OHLCVReplayRunner
+from elite_trader_v10.strategies import StrategyDefinition, StrategyRegistry
+from decimal import Decimal
+import json
 
 
 INTERVAL = 300_000
@@ -136,6 +140,59 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
             source.fetch(
                 "BTCUSDT", "5m", start_time_ms=START,
                 end_time_ms=START + 100 * INTERVAL, now=now,
+            )
+
+    def test_end_to_end_public_ingestion_replay_and_validation_report(self):
+        rows = raw_rows(65)
+        client = FakeClient(rows)
+        fetcher = HistoricalKlineFetcher(BinanceUsdMMarketData(client=client))
+
+        def always_long(context, regime):
+            return "LONG", Decimal("0.8"), ("TEST_RULE",)
+
+        registry = StrategyRegistry([
+            StrategyDefinition(
+                "historical_job_test", "1", always_long,
+                family="test", description="deterministic integration test",
+            )
+        ])
+        replay = OHLCVReplayRunner(registry=registry)
+        job = HistoricalResearchJob(fetcher, replay_runner=replay)
+        now = datetime.fromtimestamp((START + 100 * INTERVAL) / 1000, tz=timezone.utc)
+        report = job.run(
+            ["BTCUSDT", "ETHUSDT"], "5m",
+            start_time_ms=START,
+            end_time_ms=START + 65 * INTERVAL - 1,
+            page_limit=100,
+            max_candles_per_symbol=100,
+            now=now,
+        )
+        self.assertEqual(len(report.datasets), 2)
+        self.assertEqual(report.replay_report.combined_trade_count, 2)
+        self.assertFalse(report.replay_report.portfolio_simulated)
+        self.assertEqual(len(report.replay_report.validation_report.results), 2)
+        self.assertEqual(
+            {item.symbol for item in report.replay_report.validation_report.results},
+            {"BTCUSDT", "ETHUSDT"},
+        )
+        artifact = json.loads(report.to_json())
+        self.assertEqual(artifact["job_id"], report.job_id)
+        self.assertEqual(len(artifact["datasets"]), 2)
+        self.assertIn("fingerprint", artifact["datasets"][0])
+        self.assertEqual(artifact["replay"]["combined_trade_count"], 2)
+        self.assertTrue(client.calls)
+        self.assertFalse(hasattr(client, "futures_create_order"))
+
+    def test_historical_research_job_rejects_duplicate_symbols(self):
+        job = HistoricalResearchJob(
+            HistoricalKlineFetcher(BinanceUsdMMarketData(client=FakeClient(raw_rows(65))))
+        )
+        now = datetime.fromtimestamp((START + 100 * INTERVAL) / 1000, tz=timezone.utc)
+        with self.assertRaises(HistoricalDataError):
+            job.run(
+                ["BTCUSDT", "btcusdt"], "5m",
+                start_time_ms=START, end_time_ms=START + 65 * INTERVAL - 1,
+                now=now,
             )
 
     def test_dataset_candles_are_immutable(self):

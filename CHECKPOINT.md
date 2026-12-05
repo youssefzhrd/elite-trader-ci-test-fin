@@ -1051,3 +1051,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Public historical ingestion verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571286484 completed successfully. Python 3.12 and Python 3.15 each passed all 461 tests; both 25/25 concurrency stress loops passed.
 - Historical ingestion tests cover multi-page cursor progression, deterministic provenance fingerprints, immutable datasets, gap/duplicate detection, unfinished-candle rejection, strict requested end boundaries, page/total bounds, malformed exchange rows and OHLC, and future/invalid range rejection.
 - Historical fetcher implementation commit: `07aeed16cc1dabc0f132dc3c1a5ba8c5647abb33`.
+
+
+## Continuation checkpoint — reproducible ingestion-to-validation research job — 2026-12-05
+- Added `HistoricalResearchJob` to orchestrate public paginated candle ingestion, independent symbol replay, aggregate trade evidence, and a single chronological walk-forward/BH validation report.
+- Added a deterministic JSON artifact containing dataset provenance/fingerprints, requested time windows, replay model assumptions, per-trade fills/fees/slippage/net PnL/net R, and validation statuses and q-values.
+- Duplicate symbols are rejected after normalization. The output explicitly marks that it is not a shared-capital portfolio simulation; the job has no promotion or order-submission capability.
+- Added end-to-end integration tests using an offline fake public kline client across two symbols, validating provenance, replay outputs, combined validation groups, JSON serialization, and absence of order API use.
+- Next: verify full end-to-end CI, then assess replay assumptions against actual public historical data and build portfolio-aware replay with funding and correlated exposure safeguards.

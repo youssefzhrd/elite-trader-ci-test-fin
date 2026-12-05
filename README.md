@@ -221,3 +221,9 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Every row is checked for exact 12-field exchange shape, interval alignment and duration, closed status, chronological continuity, duplicate/gap rejection, OHLC consistency, non-negative volume, and taker-buy volume bounds.
 - The resulting immutable dataset records symbol, timeframe, requested range, fetch timestamp, public endpoint source label, model version, and SHA-256 fingerprint. It can be passed directly to `OHLCVReplayRunner` via `dataset.candles`.
 - This fetcher does not write accounting or trading state and does not invoke order APIs. It requires a Binance USD-M market-data adapter/client and only calls the public `futures_klines` read endpoint.
+
+
+### Reproducible end-to-end historical research job
+- `HistoricalResearchJob` performs the public historical fetch for each requested symbol, runs independent next-bar replays, aggregates all trades, and creates one chronological walk-forward/multiple-testing report.
+- The JSON report artifact includes per-symbol source fingerprints and requested time windows, replay assumptions, individual trade net PnL/fees/slippage/net R, and validation statuses/q-values. It is deterministic for identical inputs and a fixed generation timestamp.
+- The report explicitly identifies the simulation as independent symbol replay, not a shared-capital portfolio backtest. Insufficient samples remain insufficient; the job cannot promote strategies or submit orders.
