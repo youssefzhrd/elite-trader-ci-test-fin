@@ -75,13 +75,17 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous legacy open-event replay compatibility test commit: `325fae8ad8964cdb663ac03f5c30f969dac165ee`.
 - Latest legacy close-event replay compatibility test commit: `d4e09fd2dbafd7eacd21f215b9daf305f312f156`.
 - Latest changed-filter close-retry regression-test commit: `6774fbb127233af30a2ea381a6c8e9feb34e2a53`.
-- Latest per-order fill allocation implementation commit: `f2c35ca92e3a73191d94e85590030192fe994c18`.
-- Latest shared-depth per-order fill allocation regression-test commit: `19f0c2363687376fab9829051de0efd49415d6a4`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47538448776
-- Run ID: `47538448776`
+- Previous shared-depth per-order fill allocation implementation commit: `f2c35ca92e3a73191d94e85590030192fe994c18`.
+- Latest per-order ledger fill persistence/replay implementation commit: `3ec0c2ccd52d297101a11598bd15a1a04ec9d574`.
+- Latest engine per-order fill serialization/idempotency commit: `98fee3eaa7f64c846f217acbe46d7b7ec1faaf36`.
+- Latest per-order allocation/idempotency regression-test commit: `59d95ca4b1d376e4a66ca3a72d27bee6bd29faa9`.
+- Latest per-order ledger replay tamper regression-test commit: `256bcd0a0b6464c518985a4266719e0df5642692`.
+- Latest README per-order ledger documentation commit: `7377d3066c24f306c0ebf9c9eb0e6143bed12fc0`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47539034543
+- Run ID: `47539034543`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 186 unit tests passed on each Python version.
+- 188 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -170,7 +174,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. The simulator now allocates its single shared book-depth walk across individual planned chunks and returns `PaperFill.order_fills` with each order's requested, filled, unfilled quantity, VWAP, fee, status, and price-level fills. Tests prove partial-depth allocation does not multiply book depth and per-order fees sum to the aggregate fee. Next persist per-order fill allocations in ledger events/replay and include them in idempotent retry comparisons, so multi-chunk partial fills remain fully auditable after restart.
+4. Per-order fill allocations are now persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. Next add an engine integration test for partial visible depth across multiple chunks on both entry and exit, and reconcile remaining position quantity, fees, and ledger PnL.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
