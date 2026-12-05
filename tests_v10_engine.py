@@ -2624,6 +2624,29 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(opened.accepted, opened.reason)
         original_payload = ledger.get_event("symbol-filter-context-entry")["payload"]
 
+        refreshed_rules = SymbolTradingRules(
+            symbol="BTCUSDT",
+            status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"),
+            max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"),
+            market_max_qty=Decimal("10"),
+            market_step_size=Decimal("0.1"),
+            min_notional=Decimal("5"),
+            fetched_at=self.now,
+        )
+        refreshed_execution = PaperExecutionSimulator(
+            original_execution.config,
+            symbol_rules={"BTCUSDT": refreshed_rules},
+        )
+        refreshed_engine = PaperTradingEngine(
+            ledger, RiskGovernor(risk_config), refreshed_execution
+        )
+        refresh_retry = refreshed_engine.open_position(**entry_args)
+        self.assertTrue(refresh_retry.accepted, refresh_retry.reason)
+        self.assertEqual(refresh_retry.reason, "ALREADY_RECORDED")
+
         changed_rules = SymbolTradingRules(
             symbol="BTCUSDT",
             status="TRADING",
