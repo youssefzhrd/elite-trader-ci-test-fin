@@ -455,6 +455,17 @@ class PaperExecutionTests(unittest.TestCase):
             60.0,
         )
 
+    def test_simulator_rejects_invalid_config_and_symbol_rules_container_types(self):
+        with self.assertRaisesRegex(TypeError, "config must be an ExecutionConfig"):
+            PaperExecutionSimulator({})
+        with self.assertRaisesRegex(TypeError, "config must be an ExecutionConfig"):
+            PaperExecutionSimulator(False)
+        with self.assertRaisesRegex(TypeError, "symbol_rules must be a mapping"):
+            PaperExecutionSimulator(symbol_rules=[])
+        with self.assertRaisesRegex(TypeError, "config must be an ExecutionConfig"):
+            PaperExecutionSimulator.from_market_data(object(), {})
+        self.assertIsInstance(PaperExecutionSimulator().config, ExecutionConfig)
+
     def test_naive_timestamps_are_rejected(self):
         naive = datetime(2026, 12, 5, 12, 0)
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
