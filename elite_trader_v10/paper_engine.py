@@ -364,6 +364,9 @@ class PaperTradingEngine:
             recorded_execution_context = (
                 payload.get("execution_context_fingerprint") if same_entry else None
             )
+            recorded_execution_context_data = (
+                payload.get("execution_context") if same_entry else None
+            )
             retry_side = "BUY" if side == "LONG" else "SELL"
             retry_fill = (
                 self.execution.simulate_market_order(
@@ -382,7 +385,12 @@ class PaperTradingEngine:
                 and (
                     recorded_execution_context is None
                     or recorded_execution_context
-                    == _execution_context_fingerprint(self.execution, book.symbol, book)
+                    == _execution_context_fingerprint(
+                        self.execution,
+                        book.symbol,
+                        book if isinstance(recorded_execution_context_data, Mapping)
+                        and "market_snapshot" in recorded_execution_context_data else None,
+                    )
                 )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("entry_price"), "recorded entry price")
@@ -578,6 +586,9 @@ class PaperTradingEngine:
             recorded_execution_context = (
                 payload.get("execution_context_fingerprint") if same_close else None
             )
+            recorded_execution_context_data = (
+                payload.get("execution_context") if same_close else None
+            )
             same_quantity = (
                 payload.get("close_all", False) == (quantity is None)
                 and (quantity is None or _decimal(quantity, "close quantity") == recorded_requested_qty)
@@ -611,7 +622,12 @@ class PaperTradingEngine:
                 and (
                     recorded_execution_context is None
                     or recorded_execution_context
-                    == _execution_context_fingerprint(self.execution, book.symbol, book)
+                    == _execution_context_fingerprint(
+                        self.execution,
+                        book.symbol,
+                        book if isinstance(recorded_execution_context_data, Mapping)
+                        and "market_snapshot" in recorded_execution_context_data else None,
+                    )
                 )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("exit_price"), "recorded exit price")
