@@ -251,6 +251,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Regression tests cover successful parsing, metadata preservation, zero/non-finite mark-price rejection, and missing/unknown rate-type rejection.
 - Premium-index and settled funding history remain separate freshness channels and semantic data products; the code does not book premium-index rates as realized funding.
 - README records the distinction and the requirements for future position-specific funding accounting.
-- CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47547578284
-- Both Python 3.12 and Python 3.15 passed 218 tests; both passed 25/25 concurrency stress repetitions.
+- Latest code-and-documentation CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47547633109
+- Checkpoint commit CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47547641895
+- Both runs passed on Python 3.12 and Python 3.15: 218 tests per job and 25/25 concurrency stress repetitions per job.
+- Accounting audit: `AccountingLedger.record_funding` already applies signed cash flow to cash/realized PnL and a position's funding total, enforces the funding timestamp against open/close bounds, and rejects duplicate event-ID content changes. `PaperTradingEngine.apply_funding` currently accepts a caller-computed amount; it does not yet derive or independently reconcile that amount from exchange rate/mark/quantity metadata. For future automatic application, reconstruct the position quantity at the settlement timestamp (not merely current remaining quantity), calculate signed cash flow from the settlement mark/rate, preserve `rateType`, and make the event replay-verifiable. Delayed funding must remain supported only when its actual settlement timestamp falls within the position's open interval.
 - Next: add funding-info interval ingestion only when the strategy/portfolio forecast needs it; then implement/review position-specific funding-event application, duplicate-event protection, and restart/accounting reconciliation. Continue with cash/PnL/fee/funding mixed scenarios. Keep paper-only.
