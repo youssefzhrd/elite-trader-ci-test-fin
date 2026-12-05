@@ -1616,6 +1616,21 @@ class AccountingLedger:
         with self._lock:
             nested_transaction = self._begin_write_locked("risk_state_write")
             try:
+                policy_row = self._conn.execute(
+                    "SELECT payload_json FROM ledger_events "
+                    "WHERE event_type = 'RISK_POLICY_CONFIGURED' LIMIT 1"
+                ).fetchone()
+                if policy_row is not None:
+                    policy_payload = json.loads(policy_row["payload_json"])
+                    policy_config = policy_payload.get("config")
+                    if isinstance(policy_config, Mapping):
+                        _validate_risk_state_against_policy(
+                            state_payload, policy_config, LedgerValidationError
+                        )
+                    else:
+                        raise LedgerIntegrityError(
+                            "durable risk policy configuration is malformed"
+                        )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
