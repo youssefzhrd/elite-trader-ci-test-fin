@@ -217,6 +217,20 @@ class PaperExecutionTests(unittest.TestCase):
                 asks=[("100.05", "1"), ("100.05", "2")],
             )
 
+    def test_raw_order_book_rejects_malformed_depth_shapes(self):
+        malformed_payloads = (
+            {"bids": "99.95", "asks": [["100.05", "1"]]},
+            {"bids": [["99.95"]], "asks": [["100.05", "1"]]},
+            {"bids": [["99.95", "1", "extra"]], "asks": [["100.05", "1"]]},
+            {"bids": [], "asks": [["100.05", "1"]]},
+            {"bids": [["99.95", "1"]], "asks": None},
+        )
+        for payload in malformed_payloads:
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                OrderBookSnapshot.from_raw(
+                    "BTCUSDT", payload, mark_price="100", captured_at=self.now
+                )
+
     def test_raw_exchange_book_can_be_normalized(self):
         book = OrderBookSnapshot.from_raw(
             "BTCUSDT",
