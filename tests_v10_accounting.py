@@ -1635,7 +1635,7 @@ class AccountingLedgerTests(unittest.TestCase):
                 event_id, "FUNDING_EVENT_OBSERVED", payload, event["occurred_at"]
             )
             ledger._conn.execute("COMMIT")
-        with self.assertRaisesRegex(LedgerIntegrityError, "does not match funding_time_ms"):
+        with self.assertRaisesRegex(LedgerIntegrityError, "does not match its source timestamp"):
             ledger.verify_integrity()
 
     def test_settled_funding_metadata_uses_historical_quantity_and_replays_after_restart(self):
