@@ -518,6 +518,79 @@ class PaperTradingEngine:
         )
 
     @_engine_serialized
+    def execution_health(
+        self,
+        mark_prices: Optional[Mapping[str, Any]] = None,
+        now: Optional[datetime] = None,
+    ) -> dict[str, Any]:
+        """Summarize whether each persisted position remains executable under current rules."""
+        snapshot = self.ledger.snapshot(mark_prices or {})
+        positions: list[dict[str, Any]] = []
+        for position in snapshot["open_positions"]:
+            symbol = position["symbol"]
+            remaining = _decimal(position["remaining_qty"], "remaining quantity")
+            mark_value = position.get("mark_price")
+            mark = None if mark_value is None else _decimal(mark_value, "position mark")
+            rule_status = self.execution.symbol_rules_status(symbol, now)
+            rules = self.execution.symbol_rules.get(symbol)
+            closeable: Optional[Decimal] = None
+            residual: Optional[Decimal] = None
+            block_reason = rule_status["reason"]
+            operator_action = False
+            notional_check_available = mark is not None
+
+            if rules is not None and rule_status["fresh"]:
+                closeable, quantity_error = rules.executable_market_quantity(remaining, mark)
+                if quantity_error:
+                    closeable = Decimal("0")
+                    residual = remaining
+                    block_reason = quantity_error
+                    operator_action = quantity_error in {
+                        "BELOW_MINIMUM_QUANTITY",
+                        "BELOW_MINIMUM_NOTIONAL",
+                        "ABOVE_MAXIMUM_QUANTITY",
+                    }
+                else:
+                    residual = remaining - closeable
+                    block_reason = None
+                    if residual > 0:
+                        _, residual_error = rules.executable_market_quantity(residual, mark)
+                        if residual_error:
+                            block_reason = f"RESIDUAL_{residual_error}"
+                            operator_action = residual_error in {
+                                "BELOW_MINIMUM_QUANTITY",
+                                "BELOW_MINIMUM_NOTIONAL",
+                                "ABOVE_MAXIMUM_QUANTITY",
+                            }
+            elif self.execution.config.require_symbol_rules:
+                operator_action = rule_status["reason"] in {
+                    "SYMBOL_RULES_UNAVAILABLE",
+                    "SYMBOL_RULES_TIMESTAMP_MISSING",
+                    "SYMBOL_RULES_TIMESTAMP_IN_FUTURE",
+                }
+
+            positions.append({
+                "position_id": position["position_id"],
+                "symbol": symbol,
+                "remaining_qty": _fmt(remaining),
+                "mark_price": None if mark is None else _fmt(mark),
+                "stop_reason": position.get("stop_reason"),
+                "symbol_rules": rule_status,
+                "executable_close_qty": None if closeable is None else _fmt(closeable),
+                "residual_qty": None if residual is None else _fmt(residual),
+                "notional_check_available": notional_check_available,
+                "operator_action_required": operator_action,
+                "close_block_reason": block_reason,
+            })
+
+        return {
+            "open_position_count": len(positions),
+            "operator_action_count": sum(
+                1 for position in positions if position["operator_action_required"]
+            ),
+            "positions": positions,
+        }
+
     def update_stop(
         self,
         *,
