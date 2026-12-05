@@ -238,17 +238,19 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
 
         close_at = self.now + timedelta(seconds=1)
-        closed = engine.close_position(
+        close_book = self.make_book(
+            bids=[("99.95", "4")],
+            asks=[("100.05", "10")],
+            captured_at=close_at - timedelta(milliseconds=100),
+        )
+        close_args = dict(
             event_id="multi-chunk-partial-exit",
             position_id="multi-chunk-partial-position",
-            book=self.make_book(
-                bids=[("99.95", "4")],
-                asks=[("100.05", "10")],
-                captured_at=close_at - timedelta(milliseconds=100),
-            ),
+            book=close_book,
             mark_prices={"BTCUSDT": "100"},
             at=close_at,
         )
+        closed = engine.close_position(**close_args)
         self.assertTrue(closed.accepted, closed.reason)
         self.assertEqual(closed.fill.executable_qty, Decimal("2.4"))
         self.assertEqual(closed.fill.filled_qty, Decimal("1.0"))
@@ -295,6 +297,40 @@ class PaperTradingEngineTests(unittest.TestCase):
             Decimal(snapshot["initial_balance"]) + Decimal(snapshot["total_pnl"]),
         )
         self.assertTrue(ledger.verify_integrity())
+
+        entry_order_fills_before_restart = ledger.get_event(
+            "multi-chunk-partial-entry"
+        )["payload"]["execution_order_fills"]
+        close_order_fills_before_restart = ledger.get_event(
+            "multi-chunk-partial-exit"
+        )["payload"]["execution_order_fills"]
+        recovered = AccountingLedger(self.path, "paper-engine-account")
+        self.addCleanup(recovered.close)
+        recovered_engine = PaperTradingEngine(
+            recovered, RiskGovernor(risk_config), execution
+        )
+        self.assertEqual(
+            recovered.get_event("multi-chunk-partial-entry")["payload"]["execution_order_fills"],
+            entry_order_fills_before_restart,
+        )
+        self.assertEqual(
+            recovered.get_event("multi-chunk-partial-exit")["payload"]["execution_order_fills"],
+            close_order_fills_before_restart,
+        )
+
+        close_retry = recovered_engine.close_position(**close_args)
+        self.assertTrue(close_retry.accepted, close_retry.reason)
+        self.assertEqual(close_retry.reason, "ALREADY_RECORDED")
+        recovered_snapshot = recovered.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(
+            recovered_snapshot["open_positions"][0]["remaining_qty"], "1.4"
+        )
+        for field in (
+            "cash", "realized_net_pnl", "unrealized_net_pnl",
+            "total_fees", "equity", "total_pnl",
+        ):
+            self.assertEqual(recovered_snapshot[field], snapshot[field])
+        self.assertTrue(recovered.verify_integrity())
 
     def test_same_aggregate_fill_with_different_per_order_allocation_conflicts(self):
         rules = SymbolTradingRules(
