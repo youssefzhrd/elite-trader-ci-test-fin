@@ -156,10 +156,11 @@ class RiskGovernor:
         with self._lock:
             if self._utc_day is None:
                 self._utc_day = now.date()
-            elif now.date() != self._utc_day:
+            elif now.date() > self._utc_day:
                 self._utc_day = now.date()
                 self.daily_start_equity = value
                 self.daily_loss_paused = False
+            # Older timestamps must never roll the risk day backward and clear a loss pause.
 
             self.current_equity = value
             if value > self.peak_equity:
