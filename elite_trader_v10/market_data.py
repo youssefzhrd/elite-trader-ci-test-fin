@@ -77,6 +77,7 @@ class MarketDataHealth:
         "order_book": 2.0,
         "klines": 60.0,
         "funding": 900.0,
+        "premium_index": 10.0,
         "open_interest": 30.0,
         "ticker_24h": 300.0,
     }
@@ -417,6 +418,45 @@ class BinanceUsdMMarketData:
             return rows
         except Exception as exc:
             self.health.record_failure("klines", exc, symbol)
+            raise
+
+    def get_premium_index(self, symbol: str) -> dict[str, Any]:
+        """Return the current mark/index and latest funding snapshot from premiumIndex."""
+        symbol = symbol.upper()
+        try:
+            response = self.client.futures_mark_price(symbol=symbol)
+            if not isinstance(response, Mapping):
+                raise ValueError("premium-index response must be an object")
+            response_symbol = str(response.get("symbol", "")).upper()
+            if response_symbol != symbol:
+                raise ValueError("premium-index response symbol does not match request")
+            mark_price = _decimal(response["markPrice"], "premium-index markPrice")
+            index_price = _decimal(response["indexPrice"], "premium-index indexPrice")
+            last_funding_rate = _decimal(
+                response["lastFundingRate"], "premium-index lastFundingRate"
+            )
+            if mark_price <= 0 or index_price <= 0:
+                raise ValueError("premium-index prices must be positive")
+            snapshot_at = _exchange_timestamp(response.get("time"), "premium-index time")
+            next_funding_time = _integer_value(
+                response.get("nextFundingTime"), "next funding time"
+            )
+            if next_funding_time <= 0:
+                raise ValueError("next funding time must be positive")
+            result = {
+                "symbol": symbol,
+                "mark_price": mark_price,
+                "index_price": index_price,
+                "last_funding_rate": last_funding_rate,
+                "next_funding_time_ms": next_funding_time,
+                "time_ms": int(response["time"]),
+            }
+            self.health.record_success(
+                "premium_index", symbol, data_at=snapshot_at
+            )
+            return result
+        except Exception as exc:
+            self.health.record_failure("premium_index", exc, symbol)
             raise
 
     def get_funding_rate(self, symbol: str) -> dict[str, Any]:
