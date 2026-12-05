@@ -1638,6 +1638,89 @@ class AccountingLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "does not match its source timestamp"):
             ledger.verify_integrity()
 
+    def test_funding_application_audit_reports_applied_and_unapplied_positions_after_restart(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        funding_at = "2026-12-05T12:00:10+00:00"
+        for position_id in ("audit-position-a", "audit-position-b"):
+            ledger.record_position_open(
+                event_id=f"{position_id}-open", position_id=position_id,
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", occurred_at=opened_at,
+            )
+        funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        ledger.apply_funding_observation(
+            event_id="audit-application-a",
+            source_event_id=source_event_id,
+            position_id="audit-position-a",
+        )
+        before_audit = ledger.snapshot()
+        report = ledger.audit_funding_observation_applications(source_event_id)
+        self.assertEqual(report["eligible_position_count"], 2)
+        self.assertEqual(report["applied_position_count"], 1)
+        self.assertEqual(report["unapplied_position_count"], 1)
+        self.assertEqual(report["applied_cash_flow_total"], "-1.00")
+        self.assertEqual(report["unapplied_expected_cash_flow_total"], "-1.00")
+        self.assertEqual(report["unapplied"], [{
+            "position_id": "audit-position-b", "expected_cash_flow": "-1.00"
+        }])
+        self.assertFalse(report["accounting_changed"])
+        self.assertEqual(ledger.snapshot()["cash"], before_audit["cash"])
+
+        ledger.close()
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        self.assertTrue(recovered.verify_integrity())
+        after_restart = recovered.audit_funding_observation_applications(source_event_id)
+        self.assertEqual(after_restart, report)
+        recovered.apply_funding_observation(
+            event_id="audit-application-b",
+            source_event_id=source_event_id,
+            position_id="audit-position-b",
+        )
+        complete = recovered.audit_funding_observation_applications(source_event_id)
+        self.assertEqual(complete["applied_position_count"], 2)
+        self.assertEqual(complete["unapplied_position_count"], 0)
+        self.assertEqual(complete["applied_cash_flow_total"], "-2.00")
+        self.assertEqual(complete["unapplied_expected_cash_flow_total"], "0")
+        self.assertTrue(recovered.verify_integrity())
+
+    def test_funding_application_audit_flags_legacy_unlinked_cashflow(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        funding_at = "2026-12-05T12:00:10+00:00"
+        ledger.record_position_open(
+            event_id="audit-unlinked-open", position_id="audit-unlinked-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", occurred_at=opened_at,
+        )
+        funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        ledger.record_funding(
+            event_id="audit-unlinked-legacy",
+            amount="-1", position_id="audit-unlinked-position",
+            occurred_at=funding_at,
+        )
+        report = ledger.audit_funding_observation_applications(source_event_id)
+        self.assertEqual(report["applied_position_count"], 0)
+        self.assertEqual(report["unapplied_position_count"], 0)
+        self.assertEqual(report["unlinked_applications"], [{
+            "position_id": "audit-unlinked-position",
+            "event_id": "audit-unlinked-legacy",
+            "reason": "APPLICATION_MISSING_SOURCE_LINK",
+        }])
+
     def test_explicit_funding_observation_application_is_atomic_idempotent_and_replayed(self):
         ledger = self.make_ledger("100")
         opened_at = "2026-12-05T12:00:00+00:00"
