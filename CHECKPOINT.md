@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest tested code commit: `dec69bc1101fb0c2f24d3f7718a36d64212a81d0`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522379807
-- Run ID: `47522379807`
+- Latest tested code commit: `fb4d52135f12a12e68d4cca1c89566f0ae9e3871`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522447939
+- Run ID: `47522447939`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 136 unit tests passed on each Python version.
+- 137 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -44,7 +44,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Risk-state writes validate the complete schema, reject backwards/unknown timestamps, and require UTC-day consistency.
 - Funding-channel freshness is based on Binance's exchange funding event timestamp, not local receive time; stale funding responses are therefore recognized.
 - Funding-rate history requests explicitly ask for one record and reject empty, non-list, or ambiguous multi-record responses instead of silently selecting the last item. The method is documented as settled funding history, not a live/predicted funding quote.
-- A separate `get_premium_index` method reads Binance's current premium-index snapshot, validates symbol, positive mark/index prices, finite latest funding rate, next funding timestamp, and exchange snapshot time. It returns `last_funding_rate` and `next_funding_time_ms` explicitly and tracks freshness on a separate `premium_index` channel (10-second default), avoiding confusion with the older settled-funding history channel. Tests verify the two channels remain distinct and malformed premium-index data fails closed.
+- A separate `get_premium_index` method reads Binance's current premium-index snapshot, validates symbol, positive mark/index prices, finite latest funding rate, next funding timestamp, and exchange snapshot time. It rejects a next-funding timestamp that is already expired. It returns `last_funding_rate` and `next_funding_time_ms` explicitly and tracks freshness on a separate `premium_index` channel (10-second default), avoiding confusion with the older settled-funding history channel. Tests verify the two channels remain distinct and malformed/expired premium-index data fails closed.
 - Bulk mark-price responses now fail closed on a non-positive price for any symbol instead of silently skipping that symbol and returning a seemingly healthy partial universe. Regression coverage checks the invalid symbol does not become fresh.
 - 24-hour ticker responses validate symbol identity, unique symbols, exchange close time, finite percent change, positive last price, and non-negative quote volume. A bulk ticker batch is validated completely before any symbol's freshness is updated, preventing a malformed later item from leaving an earlier item marked as a successful batch. Tests cover malformed numeric fields, invalid prices/volumes, duplicate symbols, and stale exchange timestamps.
 - Future exchange timestamps are rejected before they can poison the freshness state and suppress later valid updates.
@@ -67,6 +67,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - The paper simulator is synchronous and does not maintain resting/pending orders. Unfilled remainder is audited but is not an open position or persistent risk reservation.
 - Protective-stop trigger latches are durable: a stop can trigger while no executable exit book is available, remain latched in the ledger, survive engine reconstruction/restart, and continue closing after a fresh book arrives even if the mark price has rebounded. A regression test verifies the restart path and ledger integrity.
 - Fixed a fail-closed recovery deadlock: previously, `process_protective_stops` returned immediately whenever the global market-data freshness flag was false, which prevented an already-latched protective exit from continuing even when a fresh executable order book was available. It now skips *new trigger detection* without fresh mark data but continues already-latched exits against fresh books. Regression coverage now restarts the engine, removes the mark feed, supplies a fresh book, and verifies the position closes and ledger integrity holds.
+- Premium-index snapshots now reject an expired `nextFundingTime` instead of treating an invalid funding schedule as healthy; freshness is not updated on rejection.
 
 ### Public market-data integrity
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
