@@ -405,3 +405,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550938356 — Python 3.12 and 3.15 each passed 246 tests and 25/25 concurrency stress repetitions.
 - Test commit: `820e209109e0dab353d1c173b5311ea88782ee2b`; README `fa734937535d745b495c6d4206d4c0f5b0b5b8a1`.
 - Next: review whether the new funding APIs are sufficiently discoverable and consistently exposed from the package, add concise public exports/documentation where appropriate, and run a final end-to-end funding-path audit from adapter response through staging, reconciliation, explicit application, restart, and read-only audit. Do not enable automatic booking.
+
+
+## Latest continuation checkpoint — public engine API and end-to-end funding path — 2026-12-05
+- Added `PaperTradingEngine.apply_funding_observation(...)` as the discoverable engine-level entry point for explicit per-position funding application. It delegates to the ledger's source-linked transaction and optionally refreshes the caller-supplied mark-to-market snapshot only after successful application.
+- Updated the existing partial-entry/partial-close/restart engine integration test to stage an exchange-style observation and apply it through the new engine method, rather than calling the lower-level ledger method directly.
+- The public path is now represented end-to-end in tests: validated exchange-history records -> engine staging -> append-only observation -> per-position reconciliation -> explicit application -> source-linked ledger event -> restart replay -> read-only application audit. Automatic booking remains disabled.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47551056430 — Python 3.12 and 3.15 each passed 246 tests and 25/25 concurrency stress repetitions.
+- Commits: engine application wrapper `23a79cff168708a102871b019cdd09399c80b344`; end-to-end integration test `936543e4859bb3dcad19c345876fd9ff76af56b7`; README `9edbb12a328b23f80dc53ea5eefa67295dafd8d9`.
+- Next: perform a final pass over the public funding API for timestamp edge cases (millisecond normalization, timezone equivalence, exact-boundary ambiguity), legacy replay compatibility, and no-live-order guard coverage. Fix only confirmed defects and checkpoint final verification.
