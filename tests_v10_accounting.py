@@ -582,6 +582,67 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_replay_rejects_execution_context_snapshot_fingerprint_mismatch(self):
+        path = os.path.join(self.temp.name, "context-mismatch.sqlite3")
+        ledger = AccountingLedger(path, "context-mismatch-account", "100")
+        self.addCleanup(ledger.close)
+        context = {
+            "config": {
+                "taker_fee_rate": "0.0005",
+                "max_spread_bps": "25",
+                "max_slippage_bps": "50",
+                "max_book_age_ms": 2000,
+                "assumed_latency_ms": 150,
+                "depth_participation_rate": "0.25",
+                "require_symbol_rules": False,
+                "allow_order_chunking": False,
+                "max_symbol_rules_age_seconds": "86400",
+            },
+            "symbol_rules": None,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(context, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        ledger.record_position_open(
+            event_id="context-mismatch-open",
+            position_id="context-mismatch-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            execution_context=context,
+            execution_context_fingerprint=fingerprint,
+        )
+        event = ledger.get_event("context-mismatch-open")
+        invalid_payload = dict(event["payload"])
+        changed_context = dict(invalid_payload["execution_context"])
+        changed_config = dict(changed_context["config"])
+        changed_config["max_spread_bps"] = "30"
+        changed_context["config"] = changed_config
+        invalid_payload["execution_context"] = changed_context
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("context-mismatch-open",),
+            )
+            ledger._insert_event_locked(
+                "context-mismatch-open",
+                "POSITION_OPENED",
+                invalid_payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError,
+            "execution_context_fingerprint does not match execution_context",
+        ):
+            ledger.verify_integrity()
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
