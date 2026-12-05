@@ -237,7 +237,7 @@ class PaperTradingEngine:
             state.get("daily_loss_paused"),
         )
 
-    def _persist_risk_state_if_changed(self) -> None:
+    def _persist_risk_state_if_changed(self, *, operator_approved: bool = False) -> None:
         state = self.risk.state_dict()
         durable = self._durable_risk_fields(state)
         if durable == self._last_persisted_risk:
@@ -245,6 +245,7 @@ class PaperTradingEngine:
         self.ledger.record_risk_state(
             event_id=f"risk-state:{uuid.uuid4().hex}",
             state=state,
+            operator_approved=operator_approved,
         )
         self._last_persisted_risk = durable
 
@@ -297,7 +298,7 @@ class PaperTradingEngine:
         previous_state = self.risk.state_dict()
         try:
             self.risk.reset_emergency_stop(operator_approved=operator_approved)
-            self._persist_risk_state_if_changed()
+            self._persist_risk_state_if_changed(operator_approved=operator_approved)
         except Exception:
             # Never leave this process trading on an unpersisted latch reset.
             self.risk.restore_state(previous_state)
