@@ -1096,3 +1096,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - JSON artifacts include funding source fingerprints, coverage, event counts, and per-trade funding cash flows. Replay still rejects settlement timestamps that cannot be aligned exactly to a candle open.
 - Added tests for funding pagination, deterministic fingerprints, duplicate/wrong-symbol/invalid-rate rejection, empty/future windows, and automatic funding ingestion by the research job.
 - Next: run CI, then continue toward synchronized portfolio-aware replay and actual operator application UI.
+
+- Public funding ingestion verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47572480259 completed successfully. Python 3.12 and Python 3.15 each passed all 471 tests; both 25/25 concurrency stress loops passed.
+- Tests verify paginated funding history, stable fingerprints, actual coverage boundaries, empty history, future-range rejection, duplicate/wrong-symbol/invalid-rate rejection, and automatic funding retrieval/provenance in the research job.
+- Historical funding ingestion implementation commit: `6682391fcb40b06ea10f843063d8b44c0ee79b1d`.
