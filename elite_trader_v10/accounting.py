@@ -335,6 +335,8 @@ class AccountingLedger:
         entry_fee: Any = "0",
         stop_price: Any | None = None,
         occurred_at: Optional[str] = None,
+        requested_qty: Any | None = None,
+        requested_notional: Any | None = None,
     ) -> bool:
         """Record a new paper position. Returns False for a duplicate event_id."""
         if not isinstance(position_id, str) or not position_id.strip():
@@ -345,8 +347,12 @@ class AccountingLedger:
         if side not in ("LONG", "SHORT"):
             raise LedgerValidationError("side must be LONG or SHORT")
         quantity = _decimal(qty, "qty")
+        requested = quantity if requested_qty is None else _decimal(requested_qty, "requested_qty")
+        notional = None if requested_notional is None else _decimal(requested_notional, "requested_notional")
         price = _decimal(entry_price, "entry_price")
         fee = _decimal(entry_fee, "entry_fee")
+        if requested < quantity or (notional is not None and notional <= 0):
+            raise LedgerValidationError("requested_qty must be at least qty and requested_notional must be positive")
         if quantity <= 0 or price <= 0 or fee < 0:
             raise LedgerValidationError("qty and entry_price must be positive; entry_fee non-negative")
         stop = None if stop_price is None else _decimal(stop_price, "stop_price")
@@ -362,6 +368,9 @@ class AccountingLedger:
             "symbol": symbol.strip().upper(),
             "side": side,
             "qty": _fmt(quantity),
+            "requested_qty": _fmt(requested),
+            "unfilled_qty": _fmt(requested - quantity),
+            "requested_notional": _fmt(notional) if notional is not None else None,
             "entry_price": _fmt(price),
             "entry_fee": _fmt(fee),
             "cash_delta": _fmt(-fee),
@@ -373,7 +382,11 @@ class AccountingLedger:
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
-                    if existing_type == "POSITION_OPENED" and existing_payload == payload:
+                    normalized_existing = dict(existing_payload)
+                    normalized_existing.setdefault("requested_qty", existing_payload.get("qty"))
+                    normalized_existing.setdefault("unfilled_qty", "0")
+                    normalized_existing.setdefault("requested_notional", None)
+                    if existing_type == "POSITION_OPENED" and normalized_existing == payload:
                         if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
                             raise LedgerValidationError(
                                 "event_id was reused with a different entry timestamp"
@@ -1050,6 +1063,18 @@ class AccountingLedger:
                         raise LedgerIntegrityError("Duplicate position-open event")
                     fee = _decimal(payload["entry_fee"], "entry_fee")
                     quantity = _decimal(payload["qty"], "qty")
+                    requested_quantity = _decimal(
+                        payload.get("requested_qty", payload["qty"]), "requested entry qty"
+                    )
+                    unfilled_quantity = _decimal(
+                        payload.get("unfilled_qty", requested_quantity - quantity),
+                        "unfilled entry qty",
+                    )
+                    if requested_quantity < quantity or unfilled_quantity != requested_quantity - quantity:
+                        raise LedgerIntegrityError("Entry-event requested and filled quantities do not reconcile")
+                    raw_requested_notional = payload.get("requested_notional")
+                    if raw_requested_notional is not None and _decimal(raw_requested_notional, "requested_notional") <= 0:
+                        raise LedgerIntegrityError("Entry-event requested notional is invalid")
                     entry_price = _decimal(payload["entry_price"], "entry_price")
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
