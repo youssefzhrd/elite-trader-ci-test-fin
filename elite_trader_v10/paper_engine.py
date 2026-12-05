@@ -245,6 +245,12 @@ class PaperTradingEngine:
             return PaperEngineResult(False, "MARKET_DATA_STALE", position_id=position_id)
         if not book_is_fresh:
             return PaperEngineResult(False, freshness_reason, position_id=position_id)
+        rules_error = self.execution.symbol_rules_error(book.symbol, now=at)
+        if rules_error:
+            return PaperEngineResult(False, rules_error, position_id=position_id)
+        stop_price_error = self.execution.price_filter_reason(book.symbol, stop_price)
+        if stop_price_error:
+            return PaperEngineResult(False, stop_price_error, position_id=position_id)
         before = self.ledger.snapshot(marks)
         if not before["accounting_complete"]:
             return PaperEngineResult(
@@ -496,6 +502,21 @@ class PaperTradingEngine:
         reason: str,
         at=None,
     ) -> bool:
+        snapshot = self.ledger.snapshot({})
+        position = next(
+            (item for item in snapshot["open_positions"]
+             if item["position_id"] == position_id),
+            None,
+        )
+        if position is not None:
+            rules_error = self.execution.symbol_rules_error(position["symbol"], now=at)
+            if rules_error:
+                raise LedgerValidationError(rules_error)
+            price_error = self.execution.price_filter_reason(
+                position["symbol"], new_stop_price
+            )
+            if price_error:
+                raise LedgerValidationError(price_error)
         return self.ledger.record_position_stop_update(
             event_id=event_id,
             position_id=position_id,
