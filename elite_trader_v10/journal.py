@@ -214,8 +214,10 @@ class DecisionJournal:
             raise JournalValidationError("event_id must be non-empty")
         if not isinstance(item.event_type, str) or item.event_type not in VALID_EVENT_TYPES:
             raise JournalValidationError("unsupported event_type")
-        if not isinstance(item.payload, Mapping):
-            raise JournalValidationError("event payload must be a mapping")
+        if not isinstance(item.payload, Mapping) and not (
+            is_dataclass(item.payload) and not isinstance(item.payload, type)
+        ):
+            raise JournalValidationError("event payload must be a mapping or dataclass record")
         payload_json = _canonical_json(item.payload)
         if item.occurred_at_ms is None:
             occurred_at_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
