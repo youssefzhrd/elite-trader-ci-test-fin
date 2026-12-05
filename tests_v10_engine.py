@@ -105,7 +105,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             [str(value) for value in opened.fill.order_quantities],
         )
         self.assertEqual(entry_payload["requested_notional"], "150")
-        self.assertEqual(entry_payload["stop_price"], "98")
+        self.assertEqual(entry_payload["stop_price"], "98.00")
         replay_fill = execution.simulate_market_order(
             book=entry_book,
             side="BUY",
