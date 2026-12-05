@@ -22,13 +22,15 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest implementation commit: `d59c168325e57bf09bb941906e5fee08f83239bd`.
-- Latest regression-test commit: `8f49849a9e6d898736c76d6a25f4917f74e45f2b`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47532976194
-- Run ID: `47532976194`
+- Previous verified batch-timestamp implementation commit: `d59c168325e57bf09bb941906e5fee08f83239bd`.
+- Previous regression-test commit: `8f49849a9e6d898736c76d6a25f4917f74e45f2b`.
+- Latest order-book freshness implementation commit: `90f62d9b40291e1d1e06cf4dd31c3155d4037824`.
+- Latest order-book regression-test commit: `f041ed6fe6a84c999b5a06bd6333e482f6c4b2a0`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533050992
+- Run ID: `47533050992`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 141 unit tests passed on each Python version.
+- 144 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -52,7 +54,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - 24-hour ticker responses validate symbol identity, unique symbols, exchange close time, finite percent change, positive last price, and non-negative quote volume. A bulk ticker batch is validated completely before any symbol's freshness is updated, preventing a malformed later item from leaving an earlier item marked as a successful batch. Tests cover malformed numeric fields, invalid prices/volumes, duplicate symbols, and stale exchange timestamps.
 - Future exchange timestamps are rejected before they can poison the freshness state and suppress later valid updates.
 - Raw order-book payload normalization validates bid/ask arrays and each two-field price/quantity level before constructing a snapshot.
-- Next audit finding to investigate: the adapter currently timestamps an order-book snapshot using local receive time even though Binance USD-M REST depth responses expose exchange transaction time `T` and message output time `E`. Determine and enforce the correct exchange-time freshness semantics; add malformed/missing/future/stale timestamp tests and update fixtures before accepting order books as fresh.
+- Order-book freshness now uses Binance exchange transaction time `T` as the snapshot timestamp; local receive time is retained separately in the health record. The adapter requires a valid transaction timestamp, rejects future transaction/event timestamps and event times earlier than transaction time, and marks old books stale rather than fresh based on network receipt. Tests cover missing, stale, and future timestamps. Binance's USD-M REST depth response documents `E` as message output time and `T` as transaction time.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
 - Append-only hash-chain and projection replay integrity checks pass.
 
@@ -82,6 +84,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Funding-rate timestamps and symbols are validated; ticker and order-book responses are checked for symbol identity when the response includes it. Current premium-index snapshots and settled funding history are separate data paths with separate freshness semantics.
 - 24-hour ticker freshness uses the exchange-provided close time instead of local receive time.
 - Bulk mark-price and ticker responses reject duplicate symbols; bulk ticker validation is all-or-nothing before health freshness updates.
+- Bulk mark-price and 24-hour ticker timestamps are checked against one captured receive-time before any per-symbol freshness update; future-dated later items cannot partially mark earlier symbols fresh.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
 - Kline responses must be lists of exact 12-field rows; open/close times and trade counts must be integral; open/close times and close-time ordering must be valid.
@@ -97,7 +100,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Review bulk endpoint partial-response semantics and ensure one malformed symbol cannot be mistaken for a fully healthy market universe. Bulk mark-price and ticker validation now fail closed; freshness updates validate the entire batch including future timestamps before writing per-symbol success. The isolated mirror has no configured symbol-universe definition, so do not impose a fixed response count.
+4. Continue auditing order-book depth, exchange timestamp semantics, slippage, and malformed market-data edge cases. Exchange transaction-time freshness is now enforced for depth snapshots; next check snapshot sequence/depth integrity and whether a returned depth book is sufficient for the intended paper execution assumptions.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
