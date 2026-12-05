@@ -26,6 +26,39 @@ class AccountingLedgerTests(unittest.TestCase):
         self.addCleanup(ledger.close)
         return ledger
 
+    def _symbol_execution_context(self, symbol):
+        return {
+            "model_version": "paper-depth-v1",
+            "config": {
+                "taker_fee_rate": "0.0005",
+                "max_spread_bps": "25",
+                "max_slippage_bps": "50",
+                "max_book_age_ms": 2000,
+                "assumed_latency_ms": 150,
+                "depth_participation_rate": "0.25",
+                "require_symbol_rules": True,
+                "allow_order_chunking": False,
+                "max_symbol_rules_age_seconds": "86400",
+            },
+            "symbol_rules": {
+                "symbol": symbol,
+                "status": "TRADING",
+                "price_tick_size": "0.05",
+                "min_price": "0",
+                "max_price": "0",
+                "market_min_qty": "0.1",
+                "market_max_qty": "10",
+                "market_step_size": "0.1",
+                "min_notional": "5",
+            },
+        }
+
+    @staticmethod
+    def _context_fingerprint(context):
+        return hashlib.sha256(
+            json.dumps(context, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
     def test_executable_quantities_are_persisted_and_replayed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
@@ -642,6 +675,144 @@ class AccountingLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(
             LedgerIntegrityError,
             "execution_context_fingerprint does not match execution_context",
+        ):
+            ledger.verify_integrity()
+
+    def test_execution_context_symbol_rules_must_match_open_and_close_position_symbols(self):
+        ledger = self.make_ledger("100")
+        eth_context = self._symbol_execution_context("ETHUSDT")
+        with self.assertRaisesRegex(
+            LedgerValidationError, "symbol rules do not match event symbol"
+        ):
+            ledger.record_position_open(
+                event_id="context-open-symbol-mismatch",
+                position_id="context-open-symbol-mismatch-position",
+                symbol="BTCUSDT",
+                side="LONG",
+                qty="1",
+                entry_price="100",
+                entry_fee="0",
+                stop_price="98",
+                execution_context=eth_context,
+                execution_context_fingerprint=self._context_fingerprint(eth_context),
+            )
+
+        ledger.record_position_open(
+            event_id="context-close-symbol-source",
+            position_id="context-close-symbol-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+        )
+        with self.assertRaisesRegex(
+            LedgerValidationError, "symbol rules do not match event symbol"
+        ):
+            ledger.record_position_close(
+                event_id="context-close-symbol-mismatch",
+                position_id="context-close-symbol-position",
+                qty="1",
+                exit_price="101",
+                exit_fee="0",
+                execution_context=eth_context,
+                execution_context_fingerprint=self._context_fingerprint(eth_context),
+                close_all=True,
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_replay_rejects_entry_execution_context_symbol_mismatch_even_with_valid_fingerprint(self):
+        ledger = self.make_ledger("100")
+        context = self._symbol_execution_context("BTCUSDT")
+        ledger.record_position_open(
+            event_id="context-entry-symbol-replay",
+            position_id="context-entry-symbol-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            execution_context=context,
+            execution_context_fingerprint=self._context_fingerprint(context),
+        )
+        event = ledger.get_event("context-entry-symbol-replay")
+        payload = dict(event["payload"])
+        changed_context = dict(payload["execution_context"])
+        changed_rules = dict(changed_context["symbol_rules"])
+        changed_rules["symbol"] = "ETHUSDT"
+        changed_context["symbol_rules"] = changed_rules
+        payload["execution_context"] = changed_context
+        payload["execution_context_fingerprint"] = self._context_fingerprint(changed_context)
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("context-entry-symbol-replay",),
+            )
+            ledger._insert_event_locked(
+                "context-entry-symbol-replay",
+                "POSITION_OPENED",
+                payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "symbol rules do not match event symbol"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_close_execution_context_symbol_mismatch_even_with_valid_fingerprint(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="context-close-symbol-replay-open",
+            position_id="context-close-symbol-replay-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+        )
+        context = self._symbol_execution_context("BTCUSDT")
+        ledger.record_position_close(
+            event_id="context-close-symbol-replay-close",
+            position_id="context-close-symbol-replay-position",
+            qty="1",
+            exit_price="101",
+            exit_fee="0",
+            execution_context=context,
+            execution_context_fingerprint=self._context_fingerprint(context),
+            close_all=True,
+        )
+        event = ledger.get_event("context-close-symbol-replay-close")
+        payload = dict(event["payload"])
+        changed_context = dict(payload["execution_context"])
+        changed_rules = dict(changed_context["symbol_rules"])
+        changed_rules["symbol"] = "ETHUSDT"
+        changed_context["symbol_rules"] = changed_rules
+        payload["execution_context"] = changed_context
+        payload["execution_context_fingerprint"] = self._context_fingerprint(changed_context)
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("context-close-symbol-replay-close",),
+            )
+            ledger._insert_event_locked(
+                "context-close-symbol-replay-close",
+                "POSITION_CLOSED",
+                payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "symbol rules do not match event symbol"
         ):
             ledger.verify_integrity()
 
