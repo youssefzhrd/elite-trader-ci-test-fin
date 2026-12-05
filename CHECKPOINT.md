@@ -753,3 +753,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47563182789 — Python 3.12 and 3.15 each passed 306 tests and 25/25 concurrent-entry stress repetitions.
 - Commit: per-symbol stale-data/rules isolation test `3cbb0fbde508492de55bba746c5204116675a93e`.
 - Next: audit whether the core scan caller can accidentally pass incorrect daily/same-symbol/correlation counts; decide whether counts should be derived from durable ledger state inside the engine rather than trusted as caller-provided inputs. This is a risk-control boundary and should be resolved before connecting a live scanner.
+
+
+## Latest continuation checkpoint — durable risk-count derivation at the engine boundary — 2026-12-05
+- Closed a critical trust gap: when count-based hard limits are enabled, `PaperTradingEngine.open_position` no longer trusts caller-supplied counts as the authoritative values.
+- Daily trade count is derived from durable `POSITION_OPENED` ledger events for the current UTC day, including trades that have since closed. Same-symbol count is derived from the current durable open-position snapshot. Optional caller-supplied values are accepted only as conservative upper bounds (`max(caller, derived))); they can increase restriction but cannot lower the ledger-derived count.
+- Correlation count is derived from an operator-configured symbol-to-group mapping supplied to the engine constructor. When `correlation_limit > 0`, the candidate symbol and every currently open symbol must have a group; otherwise the engine rejects with `CORRELATION_GROUP_UNAVAILABLE`. The normalized mapping is immutable at runtime. Caller-supplied correlated counts can only raise the derived count.
+- Added tests proving that lying with zero daily/same-symbol/correlation counts cannot bypass enabled limits, unrelated correlation groups can still open, missing group metadata fails closed, and the mapping cannot be mutated at runtime.
+- README documents the new trust boundary and configuration requirement.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47563504469 — Python 3.12 and 3.15 each passed 309 tests and 25/25 concurrency stress repetitions.
+- Commits: ledger-derived count implementation `e106fa4c3b8b317ca07b294aa2a36ebb709444ac`; count tests `506f46b6bc0b32d029ae66f0f06019fce599b487`; README `f7bbffe5c94d5a4e498bdffbad074705834869dc`; immutable mapping `717cedfe5226929e539f0a43376bbe8a2eda6dc1`; immutability test `57719090e482418d2bd4c828cba74eedec47828b`.
+- Next: audit restart/configuration consistency for correlation groups and verify that hard limits remain enforceable after engine reconstruction with existing open positions; add a durable configuration fingerprint or fail-closed validation if mappings change across restarts.
