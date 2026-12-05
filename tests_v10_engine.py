@@ -91,6 +91,51 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_actual_slippage_cannot_exceed_portfolio_leverage_cap(self):
+        config = RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.5",
+            max_portfolio_stop_risk_pct="0.8",
+            max_daily_loss_pct="0.9",
+            emergency_drawdown_pct="0.9",
+            max_leverage="3",
+            min_notional="5",
+        )
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-large-exposure-slippage",
+            position_id="existing-large-position-slippage",
+            symbol="ETHUSDT",
+            side="LONG",
+            qty="2.5",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="99",
+        )
+        engine = PaperTradingEngine(RiskGovernor(config), ledger, self.execution)
+        result = engine.open_position(
+            event_id="entry-slippage-over-cap",
+            position_id="new-btc-slippage-position",
+            book=self.make_book(
+                symbol="BTCUSDT",
+                bids=[("99.95", "20")],
+                asks=[("100.05", "0.1"), ("100.55", "20")],
+                mark="100",
+            ),
+            side="LONG",
+            stop_price="99",
+            market_data_fresh=True,
+            mark_prices={"ETHUSDT": "100"},
+            requested_notional="100",
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "ACTUAL_FILL_EXCEEDS_PORTFOLIO_LEVERAGE_CAP")
+        snapshot = ledger.snapshot({"ETHUSDT": "100", "BTCUSDT": "100"})
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(snapshot["open_positions"][0]["position_id"], "existing-large-position-slippage")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_engine_rejects_mismatched_ledger_and_risk_initial_balances(self):
         ledger = self.make_ledger("100")
         with self.assertRaises(ValueError):
