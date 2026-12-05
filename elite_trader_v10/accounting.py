@@ -1133,7 +1133,10 @@ class AccountingLedger:
         daily_start_equity = _decimal(
             state_payload.get("daily_start_equity"), "risk daily_start_equity"
         )
-        if peak_equity < current_equity or peak_equity <= 0 or daily_start_equity <= 0:
+        if (
+            peak_equity < current_equity or peak_equity <= 0
+            or daily_start_equity <= 0 or daily_start_equity > peak_equity
+        ):
             raise LedgerValidationError("risk-state equity references are invalid")
         if (not isinstance(state_payload.get("emergency_stop_latched"), bool)
                 or not isinstance(state_payload.get("daily_loss_paused"), bool)):
@@ -2307,8 +2310,16 @@ class AccountingLedger:
                     state = payload.get("state")
                     if not isinstance(state, dict):
                         raise LedgerIntegrityError("Risk-state event payload is invalid")
-                    for field in ("current_equity", "peak_equity", "daily_start_equity"):
-                        _decimal(state.get(field), f"risk state {field}")
+                    current_equity = _decimal(state.get("current_equity"), "risk state current_equity")
+                    peak_equity = _decimal(state.get("peak_equity"), "risk state peak_equity")
+                    daily_start_equity = _decimal(
+                        state.get("daily_start_equity"), "risk state daily_start_equity"
+                    )
+                    if (
+                        peak_equity < current_equity or peak_equity <= 0
+                        or daily_start_equity <= 0 or daily_start_equity > peak_equity
+                    ):
+                        raise LedgerIntegrityError("Risk-state equity references are invalid")
                     if (not isinstance(state.get("emergency_stop_latched"), bool)
                             or not isinstance(state.get("daily_loss_paused"), bool)):
                         raise LedgerIntegrityError("Risk-state latch values are invalid")
