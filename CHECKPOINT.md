@@ -58,13 +58,14 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous persisted-position execution-health implementation commit: `1202c6a0c3dd345f9883dd1a366843969daab863`.
 - Latest strict refresh/diagnostic edge-case implementation commit: `f5817f59ca353e7c37963ffdcccbd8c71ce9077e`.
 - Latest diagnostic and strict-refresh regression-test commit: `29757e8ff82b5a48d3b85569f61808cec104e272`.
-- Latest diagnostic missing-mark/missing-rules regression-test commit: `30e8d3dd000f42df4f2b975af3c26fa011ddb251`.
-- Latest README operator-action/max-quantity clarification commit: `971385f5a7560207042d472369578a0552dbb641`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47536066990
-- Run ID: `47536066990`
+- Previous diagnostic missing-mark/missing-rules regression-test commit: `30e8d3dd000f42df4f2b975af3c26fa011ddb251`.
+- Latest shared-depth order-chunking implementation commit: `33a3c488074ba486a1b0cb80a696c1bc84b777bf`.
+- Latest chunking regression-test commit: `efa764f87e943773ee0bdb1259d72bd2a7682129`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47536227394
+- Run ID: `47536227394`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 173 unit tests passed on each Python version.
+- 176 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -153,7 +154,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Diagnostics now explicitly report when minimum-notional assessment is incomplete because no current mark was supplied, and flag missing required rules. The README clarifies that oversized closes are not auto-split. Next review whether safe max-quantity chunking can be modeled without double-counting a single static order-book snapshot; keep operator-action blocking unless shared depth consumption and per-chunk audit semantics can be proven.
+4. Safe max-quantity chunk planning is now available behind `ExecutionConfig(allow_order_chunking=True)`. The simulator balances chunks within min/max/step/notional filters, walks the captured book once for the entire batch (so depth participation is not multiplied), and reports `PaperFill.order_quantities`. Tests cover full batches, shared-depth partial fills, and an unavoidable minimum-residual case. Next persist the per-order chunk plan in ledger events/replay and include it in idempotent retry validation.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
