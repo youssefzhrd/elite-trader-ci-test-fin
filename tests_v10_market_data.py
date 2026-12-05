@@ -953,7 +953,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         }]
         info = self.adapter.get_funding_info()
         self.assertEqual(info["ADJUSDT"]["funding_interval_hours"], 1)
-        self.assertTrue(self.health.is_fresh("funding_info", now=self.now))
+        self.assertTrue(self.health.is_fresh("funding_info", now=datetime.now(timezone.utc)))
 
         old_funding_time = self.client.now_ms - 2 * 60 * 60 * 1000
         self.client.futures_funding_rate = lambda symbol, limit: [{
