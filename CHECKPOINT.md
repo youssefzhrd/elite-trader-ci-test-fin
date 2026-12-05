@@ -22,13 +22,15 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest tested code commit: `2b8533ecf2b80829f37fa1efe89e8f9bd11178bc`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522518035
-- Run ID: `47522518035`
+- Latest code change commit: `255ccb0bd3d28673510fa0a5e771de8e05abef8f` (reject missing intervals between closed klines).
+- Latest regression-test commit: `7eb8726dad0f7d1fa16e149cb89ceab65863fc4a`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47532503797
+- Run ID: `47532503797`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 137 unit tests passed on each Python version.
+- 139 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
+- The preceding implementation-only commit CI run `47532500655` also completed successfully on both Python versions.
 
 ## Completed engineering work
 ### Accounting, fills, and restart
@@ -68,6 +70,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Protective-stop trigger latches are durable: a stop can trigger while no executable exit book is available, remain latched in the ledger, survive engine reconstruction/restart, and continue closing after a fresh book arrives even if the mark price has rebounded. A regression test verifies the restart path and ledger integrity.
 - Fixed a fail-closed recovery deadlock: previously, `process_protective_stops` returned immediately whenever the global market-data freshness flag was false, which prevented an already-latched protective exit from continuing even when a fresh executable order book was available. It now skips *new trigger detection* without fresh mark data but continues already-latched exits against fresh books. Regression coverage now restarts the engine, removes the mark feed, first supplies a stale book (which must not execute), then supplies a fresh book and verifies the position closes and ledger integrity holds.
 - Premium-index snapshots now reject an expired `nextFundingTime` instead of treating an invalid funding schedule as healthy; freshness is not updated on rejection.
+
+### Kline continuity
+- Closed kline rows must be strictly chronological and contiguous: each candle's open timestamp must equal the prior candle's close timestamp plus one millisecond. A missing interval now fails the whole request and does not mark the kline channel fresh.
+- Regression tests verify both a missing interval is rejected without a healthy freshness update and contiguous candles remain accepted.
 
 ### Public market-data integrity
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
