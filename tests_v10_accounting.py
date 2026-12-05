@@ -645,6 +645,86 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_execution_context_rejects_invalid_config_and_symbol_rule_values(self):
+        ledger = self.make_ledger("100")
+        config = {
+            "taker_fee_rate": "0.0005",
+            "max_spread_bps": "25",
+            "max_slippage_bps": "50",
+            "max_book_age_ms": 2000,
+            "assumed_latency_ms": 150,
+            "depth_participation_rate": "0.25",
+            "require_symbol_rules": False,
+            "allow_order_chunking": False,
+            "max_symbol_rules_age_seconds": "86400",
+        }
+        base_args = dict(
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+        )
+        invalid_integer_context = {
+            "model_version": "paper-depth-v1",
+            "config": {**config, "max_book_age_ms": True},
+            "symbol_rules": None,
+        }
+        with self.assertRaisesRegex(
+            LedgerValidationError,
+            "execution_context config max_book_age_ms has an invalid integer value",
+        ):
+            ledger.record_position_open(
+                event_id="invalid-context-integer",
+                position_id="invalid-context-integer-position",
+                **base_args,
+                execution_context=invalid_integer_context,
+            )
+
+        rules = {
+            "symbol": "BTCUSDT",
+            "status": "TRADING",
+            "price_tick_size": "0.05",
+            "min_price": "0",
+            "max_price": "0",
+            "market_min_qty": "0.1",
+            "market_max_qty": "10",
+            "market_step_size": "0",
+            "min_notional": "5",
+        }
+        invalid_rules_context = {
+            "model_version": "paper-depth-v1",
+            "config": config,
+            "symbol_rules": rules,
+        }
+        with self.assertRaisesRegex(
+            LedgerValidationError,
+            "execution_context symbol tick and market step must be positive",
+        ):
+            ledger.record_position_open(
+                event_id="invalid-context-rules",
+                position_id="invalid-context-rules-position",
+                **base_args,
+                execution_context=invalid_rules_context,
+            )
+
+        required_rules_context = {
+            "model_version": "paper-depth-v1",
+            "config": {**config, "require_symbol_rules": True},
+            "symbol_rules": None,
+        }
+        with self.assertRaisesRegex(
+            LedgerValidationError,
+            "execution_context requires symbol rules but none are recorded",
+        ):
+            ledger.record_position_open(
+                event_id="missing-context-rules",
+                position_id="missing-context-rules-position",
+                **base_args,
+                execution_context=required_rules_context,
+            )
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
