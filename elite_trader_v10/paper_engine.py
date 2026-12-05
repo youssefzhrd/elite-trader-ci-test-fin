@@ -830,6 +830,7 @@ class PaperTradingEngine:
         amount: Any,
         position_id: Optional[str] = None,
         mark_prices: Optional[Mapping[str, Any]] = None,
+        settlement_details: Optional[Mapping[str, Any]] = None,
         at=None,
     ) -> bool:
         applied = self.ledger.record_funding(
@@ -837,6 +838,7 @@ class PaperTradingEngine:
             amount=amount,
             position_id=position_id,
             occurred_at=at.isoformat() if at is not None else None,
+            settlement_details=settlement_details,
         )
         if applied and mark_prices is not None:
             self.mark_to_market(mark_prices, market_data_fresh=True, at=at)
