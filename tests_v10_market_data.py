@@ -796,6 +796,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         )
         self.assertEqual(len(rows), 1)
         self.assertEqual(str(rows[0]["close"]), "100.5")
+        self.assertTrue(rows[0]["is_closed"])
         self.assertTrue(self.health.is_fresh("klines", "BTCUSDT", self.now))
 
     def test_invalid_kline_ohlc_and_volume_are_rejected(self):
