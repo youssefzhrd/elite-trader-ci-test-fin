@@ -4,7 +4,7 @@ This is a **public, isolated CI test mirror**, not a release or runnable trading
 
 ## Scope
 - Contains only the v10 paper-accounting, risk, execution-simulation, public market-data adapter, paper-engine source, and their automated tests.
-- No exchange API credentials, account data, trade history, live configuration, backups, or original repository history are included.
+- No exchange API credentials, account data, trade history, live configuration, backups, or original repository history are included. CI's static paper-only guard rejects exchange order-submission methods/endpoints, direct or dynamic imports of network-capable clients (including socket/websocket/process-launch paths), and dynamic attribute lookup of known order methods.
 - The engine is paper-only. The execution simulator has no exchange order-submission interface.
 
 ## Paper execution model and limitations
