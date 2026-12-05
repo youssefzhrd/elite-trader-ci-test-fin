@@ -175,6 +175,68 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertTrue(reopened.verify_integrity())
 
+    def test_same_aggregate_fill_with_different_per_order_allocation_conflicts(self):
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        ledger = self.make_ledger("1000")
+        engine = PaperTradingEngine(
+            ledger, RiskGovernor(RiskConfig(initial_balance="1000")), execution
+        )
+        original_book = self.make_book(
+            bids=[("99.95", "10")],
+            asks=[("100.05", "0.7"), ("100.15", "0.7")],
+            captured_at=self.now - timedelta(milliseconds=100),
+        )
+        entry_args = dict(
+            event_id="per-order-allocation-retry",
+            position_id="per-order-allocation-position",
+            book=original_book,
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="150",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+        self.assertEqual(opened.fill.average_price, Decimal("100.1"))
+        self.assertEqual(
+            [order.average_price for order in opened.fill.order_fills],
+            [Decimal("100.05"), Decimal("100.15")],
+        )
+        event_count = len(ledger.events())
+
+        retry_book = self.make_book(
+            bids=[("100.0", "10")],
+            asks=[("100.1", "1.4")],
+            captured_at=self.now - timedelta(milliseconds=100),
+        )
+        retry = engine.open_position(**{**entry_args, "book": retry_book})
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(len(ledger.events()), event_count)
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_filter_change_between_close_and_retry_conflicts_on_chunk_plan(self):
         initial_rules = SymbolTradingRules(
             symbol="BTCUSDT", status="TRADING",
@@ -377,6 +439,21 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_payload["execution_chunks"],
             [str(value) for value in opened.fill.order_quantities],
         )
+        self.assertEqual(len(entry_payload["execution_order_fills"]), 2)
+        self.assertEqual(
+            sum(
+                Decimal(order["filled_qty"])
+                for order in entry_payload["execution_order_fills"]
+            ),
+            opened.fill.filled_qty,
+        )
+        self.assertEqual(
+            sum(
+                Decimal(order["fee_usdt"])
+                for order in entry_payload["execution_order_fills"]
+            ),
+            opened.fill.fee_usdt,
+        )
         self.assertEqual(entry_payload["qty"], str(opened.fill.filled_qty))
         self.assertEqual(entry_payload["entry_price"], str(opened.fill.average_price))
         self.assertEqual(entry_payload["entry_fee"], str(opened.fill.fee_usdt))
@@ -431,6 +508,21 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(
             close_payload["execution_chunks"],
             [str(value) for value in closed.fill.order_quantities],
+        )
+        self.assertEqual(len(close_payload["execution_order_fills"]), 2)
+        self.assertEqual(
+            sum(
+                Decimal(order["filled_qty"])
+                for order in close_payload["execution_order_fills"]
+            ),
+            closed.fill.filled_qty,
+        )
+        self.assertEqual(
+            sum(
+                Decimal(order["fee_usdt"])
+                for order in close_payload["execution_order_fills"]
+            ),
+            closed.fill.fee_usdt,
         )
         retry_close = engine.close_position(**close_args)
         self.assertTrue(retry_close.accepted)
