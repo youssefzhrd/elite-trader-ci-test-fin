@@ -365,7 +365,12 @@ class PaperTradingEngine:
         quantity: Any | None = None,
         at=None,
     ) -> PaperEngineResult:
-        marks = self._marks_with_book(mark_prices, book)
+        book_is_fresh, freshness_reason, _ = self.execution.book_freshness(
+            book, now=at
+        )
+        marks = self._marks_with_book(mark_prices)
+        if book_is_fresh:
+            marks = self._marks_with_book(marks, book)
         existing_event = self.ledger.get_event(event_id)
         if existing_event is not None:
             payload = existing_event["payload"]
@@ -432,6 +437,10 @@ class PaperTradingEngine:
             return PaperEngineResult(
                 False, "ORDER_BOOK_SYMBOL_MISMATCH",
                 position_id=position_id, snapshot=before,
+            )
+        if not book_is_fresh:
+            return PaperEngineResult(
+                False, freshness_reason, position_id=position_id, snapshot=before
             )
         remaining = _decimal(position["remaining_qty"], "remaining_qty")
         requested = remaining if quantity is None else _decimal(quantity, "close quantity")
