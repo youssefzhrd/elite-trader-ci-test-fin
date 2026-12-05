@@ -1,0 +1,98 @@
+"""Tests for versioned, credential-safe dashboard JSON serialization."""
+import json
+import unittest
+
+from elite_trader_v10.operator_api import (
+    DASHBOARD_API_SCHEMA_VERSION,
+    DashboardSerializationError,
+    snapshot_to_dict,
+    snapshot_to_json,
+)
+from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
+from elite_trader_v10.handoff import PaperCandidateExecutor
+
+
+class OperatorDashboardSerializationTests(unittest.TestCase):
+    def setUp(self):
+        self.base = OperatorDashboardBuilderTestsFixture()
+
+    def tearDown(self):
+        self.base.close()
+
+    def test_json_contract_contains_expected_sections_and_schema_version(self):
+        snapshot = self.base.builder.build(
+            pipeline_result=self.base.pipeline_result,
+            market_data_health={"status": "HEALTHY", "source": "public"},
+            generated_at_ms=1800000000100,
+        )
+        data = snapshot_to_dict(snapshot)
+        self.assertEqual(data["api_schema_version"], DASHBOARD_API_SCHEMA_VERSION)
+        self.assertIn("account", data)
+        self.assertIn("positions", data)
+        self.assertIn("markets", data)
+        self.assertIn("strategies", data)
+        self.assertIn("candidates", data)
+        self.assertIn("recent_events", data)
+        self.assertIn("health", data)
+        self.assertFalse(data["health"]["live_trading_enabled"])
+        self.assertEqual(json.loads(snapshot_to_json(snapshot)), data)
+
+    def test_unknown_health_fields_and_credentials_are_never_serialized(self):
+        snapshot = self.base.builder.build(
+            market_data_health={
+                "status": "HEALTHY",
+                "source": "public_market_data",
+                "api_key": "DO_NOT_LEAK_API_KEY",
+                "secret": "DO_NOT_LEAK_SECRET",
+                "password": "DO_NOT_LEAK_PASSWORD",
+                "token": "DO_NOT_LEAK_TOKEN",
+            },
+            generated_at_ms=1800000000101,
+        )
+        serialized = snapshot_to_json(snapshot)
+        self.assertNotIn("DO_NOT_LEAK", serialized)
+        self.assertNotIn("api_key", serialized)
+        self.assertNotIn("secret", serialized)
+        self.assertEqual(
+            snapshot_to_dict(snapshot)["health"]["market_data_health"],
+            {"status": "HEALTHY", "source": "public_market_data"},
+        )
+
+    def test_non_finite_safe_health_values_are_rejected(self):
+        snapshot = self.base.builder.build(
+            market_data_health={"status": "HEALTHY", "age_seconds": float("nan")},
+            generated_at_ms=1800000000102,
+        )
+        with self.assertRaises(DashboardSerializationError):
+            snapshot_to_json(snapshot)
+
+    def test_wrong_snapshot_type_is_rejected(self):
+        with self.assertRaises(TypeError):
+            snapshot_to_dict({"snapshot_id": "not-a-snapshot"})
+
+
+class OperatorDashboardBuilderTestsFixture:
+    def __init__(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from elite_trader_v10.accounting import AccountingLedger
+        from elite_trader_v10.journal import DecisionJournal
+        from elite_trader_v10.pipeline import DecisionPipeline
+        from tests_v10_intelligence import make_cycle
+
+        self.temp = TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.ledger = AccountingLedger(root / "ledger.sqlite3", "api-account", "100")
+        self.journal = DecisionJournal(root / "journal.sqlite3")
+        self.cycle, _ = make_cycle("BTCUSDT", kind="bull")
+        self.pipeline_result = DecisionPipeline(journal=self.journal).run(self.cycle)
+        self.builder = OperatorDashboardBuilder(self.ledger, self.journal)
+
+    def close(self):
+        self.journal.close()
+        self.ledger.close()
+        self.temp.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

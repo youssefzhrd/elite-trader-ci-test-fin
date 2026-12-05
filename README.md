@@ -255,3 +255,10 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - `HistoricalResearchJob.run(include_portfolio=True)` adds an optional synchronized shared-capital portfolio simulation alongside the independent per-strategy/symbol replay and walk-forward report.
 - The portfolio report includes shared ending equity, peak equity, maximum drawdown, approved/rejected entries, open-position high-water mark, per-trade fees/funding/slippage/net R, and risk-gate rejection reasons.
 - Portfolio replay is opt-in because symbols must have identical candle timestamps. If listing dates, missing candles, or data gaps prevent synchronization, the portfolio job fails closed instead of silently aligning or filling missing bars.
+
+
+## Dashboard JSON contract for desktop/mobile clients
+- `snapshot_to_dict` and `snapshot_to_json` serialize the read-only operator dashboard into a versioned JSON schema for future Windows and iPhone clients.
+- The serializer explicitly enumerates account, positions, markets, strategies, candidates, audit events, and health fields. It does not serialize arbitrary objects or unknown market-health keys.
+- Market-health serialization uses an allowlist; API keys, secrets, passwords, tokens, and unrecognized fields are excluded. Non-finite numbers and naive datetimes are rejected.
+- This is a data/API contract only. It does not yet include a running HTTP server, authentication/session management, frontend screens, desktop installer, iOS package, QR distribution, or device verification.

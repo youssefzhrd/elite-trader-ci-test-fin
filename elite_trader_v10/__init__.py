@@ -58,3 +58,6 @@ __all__ += ["HistoricalDataError", "HistoricalKlineDataset", "HistoricalKlineFet
 
 from .portfolio_replay import PortfolioReplayResult, PortfolioReplayRunner
 __all__ += ["PortfolioReplayResult", "PortfolioReplayRunner"]
+
+from .operator_api import DASHBOARD_API_SCHEMA_VERSION, DashboardSerializationError, snapshot_to_dict, snapshot_to_json
+__all__ += ["DASHBOARD_API_SCHEMA_VERSION", "DashboardSerializationError", "snapshot_to_dict", "snapshot_to_json"]

@@ -1126,3 +1126,10 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Portfolio-in-research-job verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47573228945 completed successfully. Python 3.12 and Python 3.15 each passed all 478 tests; both 25/25 concurrency stress loops passed.
 - End-to-end coverage now verifies public candle + funding ingestion, independent replay and walk-forward reporting, and optional synchronized shared-risk portfolio replay in the same JSON artifact.
 - Portfolio research integration commit: `c90896251a07924aa477a6aa99916cb8428ccb34`.
+
+
+## Continuation checkpoint — versioned dashboard JSON API contract
+- Added `snapshot_to_dict` and `snapshot_to_json` for a stable `operator-dashboard-api-v1` schema covering account, positions, markets/regimes, strategies/performance, ranked candidates, audit events, and health.
+- Serialization is explicit and allowlisted. Unknown market-health keys, API keys, secrets, passwords, and tokens are not serialized; unsupported value types and non-finite numbers fail closed.
+- Added tests for schema sections/version, JSON round-trip, secret-field exclusion, non-finite values, and type validation.
+- This is not yet an HTTP server or finished Windows/iPhone UI. The next product layer is a read-only local API boundary and responsive frontend, followed by packaging/security/device tests.
