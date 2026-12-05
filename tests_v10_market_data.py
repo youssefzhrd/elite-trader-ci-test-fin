@@ -214,6 +214,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
 
     def test_exchange_info_parses_active_symbol_rules_and_ignores_inactive_symbols(self):
         self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms,
             "symbols": [
                 self._exchange_info_symbol("BTCUSDT"),
                 self._exchange_info_symbol("OLDUSDT", status="SETTLING", include_filters=False),
@@ -234,6 +235,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
     def test_exchange_info_rejects_duplicate_symbols_and_filters_atomically(self):
         valid = self._exchange_info_symbol("BTCUSDT")
         self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms,
             "symbols": [valid, self._exchange_info_symbol("BTCUSDT")]
         }
         with self.assertRaisesRegex(ValueError, "duplicate exchange-info symbol"):
@@ -241,6 +243,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertFalse(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
 
         self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms,
             "symbols": [
                 self._exchange_info_symbol("BTCUSDT"),
                 self._exchange_info_symbol("ETHUSDT", include_filters=False),
@@ -253,6 +256,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
 
     def test_exchange_info_rejects_invalid_market_steps_and_unknown_symbols(self):
         self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms,
             "symbols": [self._exchange_info_symbol("BTCUSDT", step="0")]
         }
         with self.assertRaisesRegex(ValueError, "market step size must be positive"):
@@ -260,6 +264,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertFalse(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
 
         self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms,
             "symbols": [self._exchange_info_symbol("BTCUSDT")]
         }
         with self.assertRaisesRegex(ValueError, "no active USD-M trading rules for OLDUSDT"):
@@ -372,7 +377,8 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             invalid_exchange_info = self._exchange_info_symbol("BTCUSDT")
             invalid_exchange_info["symbol"] = invalid_symbol
             self.client.futures_exchange_info = lambda value=invalid_exchange_info: {
-                "symbols": [value]
+                "serverTime": self.client.now_ms,
+            "symbols": [value]
             }
             with self.subTest(endpoint="exchange-info", symbol=invalid_symbol):
                 with self.assertRaisesRegex(
