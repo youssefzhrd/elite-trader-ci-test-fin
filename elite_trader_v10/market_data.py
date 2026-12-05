@@ -504,12 +504,12 @@ class BinanceUsdMMarketData:
             received_at = datetime.now(timezone.utc)
             if not isinstance(raw, Mapping):
                 raise ValueError("order-book response must be an object")
-            raw_symbol = raw.get("symbol")
-            if (
-                raw_symbol is not None
-                and _normalize_response_symbol(raw_symbol, "order-book response symbol") != symbol
-            ):
-                raise ValueError("order-book response symbol does not match request")
+            if "symbol" in raw:
+                raw_symbol = _normalize_response_symbol(
+                    raw.get("symbol"), "order-book response symbol"
+                )
+                if raw_symbol != symbol:
+                    raise ValueError("order-book response symbol does not match request")
             update_id = _integer_value(raw.get("lastUpdateId"), "order-book lastUpdateId")
             if update_id <= 0:
                 raise ValueError("order-book lastUpdateId must be positive")
