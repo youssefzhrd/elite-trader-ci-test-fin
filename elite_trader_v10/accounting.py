@@ -71,6 +71,122 @@ def _normalize_execution_chunks(
     return chunks
 
 
+def _normalize_execution_order_fills(
+    value: Any,
+    execution_chunks: tuple[Decimal, ...],
+    aggregate_qty: Decimal,
+    aggregate_price: Decimal,
+    aggregate_fee: Decimal,
+    error_type: type[Exception] = LedgerValidationError,
+) -> Optional[list[dict[str, Any]]]:
+    if value is None:
+        return None
+    if isinstance(value, (str, bytes)):
+        raise error_type("execution_order_fills must be a sequence of order-fill records")
+    try:
+        records = tuple(value)
+    except TypeError as exc:
+        raise error_type("execution_order_fills must be a sequence of order-fill records") from exc
+    if len(records) != len(execution_chunks):
+        raise error_type("execution_order_fills count must match execution_chunks")
+
+    normalized: list[dict[str, Any]] = []
+    total_filled = Decimal("0")
+    total_notional = Decimal("0")
+    total_fee = Decimal("0")
+
+    def close_enough(left: Decimal, right: Decimal) -> bool:
+        tolerance = max(
+            Decimal("1e-18"),
+            max(abs(left), abs(right)) * Decimal("1e-18"),
+        )
+        return abs(left - right) <= tolerance
+
+    for index, (record, expected_requested) in enumerate(zip(records, execution_chunks)):
+        if not isinstance(record, Mapping):
+            raise error_type("execution_order_fills entries must be mappings")
+        try:
+            requested = _decimal(record.get("requested_qty"), "order requested_qty")
+            filled = _decimal(record.get("filled_qty"), "order filled_qty")
+            unfilled = _decimal(record.get("unfilled_qty"), "order unfilled_qty")
+            notional = _decimal(record.get("notional_usdt"), "order notional_usdt")
+            fee = _decimal(record.get("fee_usdt"), "order fee_usdt")
+        except LedgerValidationError as exc:
+            raise error_type(f"execution_order_fills entry {index} has invalid quantities") from exc
+
+        if requested != expected_requested:
+            raise error_type("execution_order_fills requested quantities must match execution_chunks")
+        if requested <= 0 or filled < 0 or unfilled < 0 or filled + unfilled != requested:
+            raise error_type("execution_order_fills quantities do not reconcile")
+        if notional < 0 or fee < 0:
+            raise error_type("execution_order_fills notional and fee must be non-negative")
+
+        raw_fills = record.get("fills")
+        if isinstance(raw_fills, (str, bytes)) or not isinstance(raw_fills, (list, tuple)):
+            raise error_type("execution_order_fills fills must be a sequence")
+        fills: list[dict[str, str]] = []
+        slice_qty = Decimal("0")
+        slice_notional = Decimal("0")
+        for fill_slice in raw_fills:
+            if not isinstance(fill_slice, Mapping):
+                raise error_type("execution_order_fills fill slices must be mappings")
+            try:
+                slice_price = _decimal(fill_slice.get("price"), "order fill price")
+                slice_quantity = _decimal(fill_slice.get("quantity"), "order fill quantity")
+            except LedgerValidationError as exc:
+                raise error_type(f"execution_order_fills entry {index} has invalid fill slices") from exc
+            if slice_price <= 0 or slice_quantity <= 0:
+                raise error_type("execution_order_fills fill prices and quantities must be positive")
+            fills.append({
+                "price": _fmt(slice_price),
+                "quantity": _fmt(slice_quantity),
+            })
+            slice_qty += slice_quantity
+            slice_notional += slice_price * slice_quantity
+
+        if slice_qty != filled or not close_enough(slice_notional, notional):
+            raise error_type("execution_order_fills slices do not reconcile with order totals")
+
+        raw_average = record.get("average_price")
+        if filled > 0:
+            try:
+                average = _decimal(raw_average, "order average_price")
+            except LedgerValidationError as exc:
+                raise error_type(f"execution_order_fills entry {index} is missing average_price") from exc
+            if average <= 0 or not close_enough(average * filled, notional):
+                raise error_type("execution_order_fills average price does not reconcile")
+            expected_status = "FILLED" if unfilled == 0 else "PARTIAL"
+            average_value: Optional[str] = _fmt(average)
+        else:
+            if raw_average is not None or notional != 0 or fee != 0 or fills:
+                raise error_type("unfilled order chunks cannot contain price, notional, fee, or fills")
+            expected_status = "UNFILLED"
+            average_value = None
+
+        if record.get("status") != expected_status:
+            raise error_type("execution_order_fills status does not match filled quantities")
+
+        normalized.append({
+            "requested_qty": _fmt(requested),
+            "filled_qty": _fmt(filled),
+            "unfilled_qty": _fmt(unfilled),
+            "average_price": average_value,
+            "notional_usdt": _fmt(notional),
+            "fee_usdt": _fmt(fee),
+            "status": expected_status,
+            "fills": fills,
+        })
+        total_filled += filled
+        total_notional += notional
+        total_fee += fee
+
+    if total_filled != aggregate_qty or total_fee != aggregate_fee:
+        raise error_type("execution_order_fills do not reconcile with aggregate quantity and fee")
+    if not close_enough(total_notional, aggregate_qty * aggregate_price):
+        raise error_type("execution_order_fills notional does not reconcile with aggregate price")
+    return normalized
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -363,6 +479,7 @@ class AccountingLedger:
         requested_qty: Any | None = None,
         executable_qty: Any | None = None,
         execution_chunks: Any | None = None,
+        execution_order_fills: Any | None = None,
         requested_notional: Any | None = None,
     ) -> bool:
         """Record a new paper position. Returns False for a duplicate event_id."""
@@ -380,6 +497,9 @@ class AccountingLedger:
         notional = None if requested_notional is None else _decimal(requested_notional, "requested_notional")
         price = _decimal(entry_price, "entry_price")
         fee = _decimal(entry_fee, "entry_fee")
+        order_fills = _normalize_execution_order_fills(
+            execution_order_fills, chunks, quantity, price, fee
+        )
         if requested < quantity or executable < quantity or executable > requested:
             raise LedgerValidationError("executable_qty must be between qty and requested_qty")
         if notional is not None and notional <= 0:
@@ -402,6 +522,7 @@ class AccountingLedger:
             "requested_qty": _fmt(requested),
             "executable_qty": _fmt(executable),
             "execution_chunks": [_fmt(chunk) for chunk in chunks],
+            "execution_order_fills": order_fills,
             "unfilled_qty": _fmt(requested - quantity),
             "requested_notional": _fmt(notional) if notional is not None else None,
             "entry_price": _fmt(price),
@@ -421,6 +542,7 @@ class AccountingLedger:
                     normalized_existing.setdefault(
                         "execution_chunks", [normalized_existing.get("executable_qty")]
                     )
+                    normalized_existing.setdefault("execution_order_fills", None)
                     normalized_existing.setdefault("unfilled_qty", "0")
                     normalized_existing.setdefault("requested_notional", None)
                     if existing_type == "POSITION_OPENED" and normalized_existing == payload:
@@ -486,6 +608,7 @@ class AccountingLedger:
         requested_qty: Any | None = None,
         executable_qty: Any | None = None,
         execution_chunks: Any | None = None,
+        execution_order_fills: Any | None = None,
         close_all: bool = False,
     ) -> bool:
         """Record a partial or final close; entry fees are allocated pro-rata."""
@@ -497,6 +620,9 @@ class AccountingLedger:
             raise LedgerValidationError("close_all must be a boolean")
         price = _decimal(exit_price, "exit_price")
         fee = _decimal(exit_fee, "exit_fee")
+        order_fills = _normalize_execution_order_fills(
+            execution_order_fills, chunks, quantity, price, fee
+        )
         if quantity <= 0 or requested < quantity or executable < quantity or executable > requested or price <= 0 or fee < 0:
             raise LedgerValidationError("executable_qty must be between qty and requested_qty; qty and exit_price positive; exit_fee non-negative")
         timestamp = _utc_iso(occurred_at)
@@ -513,6 +639,7 @@ class AccountingLedger:
                         "requested_qty": _fmt(requested),
                         "executable_qty": _fmt(executable),
                         "execution_chunks": [_fmt(chunk) for chunk in chunks],
+                        "execution_order_fills": order_fills,
                         "unfilled_qty": _fmt(requested - quantity),
                         "close_all": close_all,
                         "exit_price": _fmt(price),
@@ -526,6 +653,7 @@ class AccountingLedger:
                     normalized_existing.setdefault(
                         "execution_chunks", [normalized_existing.get("executable_qty")]
                     )
+                    normalized_existing.setdefault("execution_order_fills", None)
                     if (existing_type in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
                             and all(normalized_existing.get(k) == v for k, v in duplicate_fields.items())):
                         if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
@@ -603,6 +731,7 @@ class AccountingLedger:
                     "requested_qty": _fmt(requested),
                     "executable_qty": _fmt(executable),
                     "execution_chunks": [_fmt(chunk) for chunk in chunks],
+                    "execution_order_fills": order_fills,
                     "unfilled_qty": _fmt(requested - quantity),
                     "close_all": close_all,
                     "exit_price": _fmt(price),
@@ -1224,7 +1353,7 @@ class AccountingLedger:
                         payload.get("unfilled_qty", requested_quantity - quantity),
                         "unfilled entry qty",
                     )
-                    _normalize_execution_chunks(
+                    chunks = _normalize_execution_chunks(
                         payload.get("execution_chunks"), executable_quantity, LedgerIntegrityError
                     )
                     if (
@@ -1238,6 +1367,14 @@ class AccountingLedger:
                     if raw_requested_notional is not None and _decimal(raw_requested_notional, "requested_notional") <= 0:
                         raise LedgerIntegrityError("Entry-event requested notional is invalid")
                     entry_price = _decimal(payload["entry_price"], "entry_price")
+                    _normalize_execution_order_fills(
+                        payload.get("execution_order_fills"),
+                        chunks,
+                        quantity,
+                        entry_price,
+                        fee,
+                        LedgerIntegrityError,
+                    )
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
@@ -1303,7 +1440,7 @@ class AccountingLedger:
                     close_all = payload.get("close_all", False)
                     if not isinstance(close_all, bool):
                         raise LedgerIntegrityError("Close-event close_all flag is invalid")
-                    _normalize_execution_chunks(
+                    chunks = _normalize_execution_chunks(
                         payload.get("execution_chunks"), executable_quantity, LedgerIntegrityError
                     )
                     if (
@@ -1315,6 +1452,14 @@ class AccountingLedger:
                         raise LedgerIntegrityError("Close-event requested, executable, and filled quantities do not reconcile")
                     exit_price = _decimal(payload["exit_price"], "exit_price")
                     exit_fee = _decimal(payload["exit_fee"], "exit_fee")
+                    _normalize_execution_order_fills(
+                        payload.get("execution_order_fills"),
+                        chunks,
+                        quantity,
+                        exit_price,
+                        exit_fee,
+                        LedgerIntegrityError,
+                    )
                     entry_fee_allocated = _decimal(
                         payload["entry_fee_allocated"], "entry_fee_allocated"
                     )
