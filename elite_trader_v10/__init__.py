@@ -23,3 +23,6 @@ __all__ = [
 
 from .strategies import (StrategyDefinition, StrategyEvaluation, StrategyEvaluator, StrategyRegistry, StrategyHypothesis, StrategyDiscoveryQueue, INITIAL_STRATEGY_IDS, STRATEGY_IDS)
 __all__ += ["StrategyDefinition", "StrategyEvaluation", "StrategyEvaluator", "StrategyRegistry", "StrategyHypothesis", "StrategyDiscoveryQueue", "INITIAL_STRATEGY_IDS", "STRATEGY_IDS"]
+
+from .candidates import CandidateBatch, CandidateRanker, CandidateRecord
+__all__ += ["CandidateBatch", "CandidateRanker", "CandidateRecord"]

@@ -870,6 +870,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Remaining major work: candidate aggregation/ranking; audited per-strategy evidence store; feature expansion; reproducible backtest and walk-forward validation; multiple-testing/overfitting controls; promotion/retirement governance; autonomous research agents; full product orchestration and apps.
 - Next engineering task: candidate aggregation across the extensible registry, with deduplication, correlation-aware ranking, explicit rejection records, and no risk approval bypass.
 
-- Extensible-registry verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567117841 completed successfully. Python 3.12 and Python 3.15 each passed all 355 unit tests; both 25/25 concurrency stress repetitions passed.
-- The six initial strategy entries are explicitly documented as examples, while registry acceptance of new IDs/families, per-family lookup, catalog fingerprinting, hypothesis-only discovery, and non-execution behavior are regression tested.
-- Implementation commit: `fbf4b92243d648b67bba5f5146d1ec341c4eba5b`.
+
+## Continuation checkpoint — correlation-aware candidate aggregation — 2026-12-05
+- Added `CandidateRanker`, `CandidateRecord`, and `CandidateBatch` as a downstream proposal-only layer after the extensible strategy registry.
+- Preserves every strategy output, including no-signal and insufficient-evidence outcomes. Negative/unsupported validation states and malformed proposals are blocked with explicit reasons.
+- Deduplicates identical symbol/timeframe/direction proposals deterministically and retains each losing strategy as a linked duplicate record.
+- Ranks with transparent configurable costs, evidence-quality penalties, and correlation-group concentration penalties; supports configurable overall and per-group caps.
+- Correlation metadata is an explicit caller input. If no measured group is supplied, symbol-level grouping is used; this is not represented as a measured correlation estimate.
+- Selected candidates have no quantity and cannot approve risk, alter portfolio/accounting state, or execute orders. Existing independent risk/engine gates remain authoritative.
+- Added tests for no-signal retention, validation blocks, deduplication, opposing directions, correlation caps, evidence penalties, candidate caps, deterministic ordering, malformed inputs, and proposal-only boundaries.
+- Next: implement a decision journal that records every scan/evaluation/candidate outcome append-only, including rejected and no-signal decisions, before wiring candidate selection to the independent risk gate.

@@ -105,3 +105,13 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Missing history is `UNVALIDATED`; positive expectancy remains `EVIDENCE_REVIEW_REQUIRED`; negative expectancy is explicitly surfaced. All strategies remain proposals only and cannot set quantity, change portfolio state, approve risk, or invoke the paper engine.
 - The starter rules are deterministic research baselines, not evidence of profitability. Historical evidence must come from audited completed paper trades before validation claims.
 - Run strategy tests with `python -m unittest -v tests_v10_strategies`.
+
+
+## Correlation-aware candidate aggregation
+- `CandidateRanker` accepts outputs from every registered strategy, preserves `NO_SIGNAL` and `INSUFFICIENT_EVIDENCE` records, and blocks negative/unsupported validation states.
+- Duplicate proposals for the same symbol, timeframe, and direction are deterministically deduplicated; the losing strategy's record remains with the winner ID.
+- Ranking applies explicit, configurable penalties for estimated round-trip fees/spread, unvalidated evidence, review-required evidence, and repeated exposure to an explicitly supplied correlation group.
+- Candidate-count and per-correlation-group limits are configurable. Every proposal is retained as selected, duplicate, correlation-limited, or ranked out; no silent drops.
+- A selected candidate is still only a proposal. It has no quantity and cannot approve risk, mutate the ledger, or execute. Independent paper-engine risk approval remains mandatory.
+- Correlation groups must be supplied from a separately validated source; absent groups default to symbol-level grouping and must not be mistaken for measured statistical correlations.
+- Run tests with `python -m unittest -v tests_v10_candidates`.
