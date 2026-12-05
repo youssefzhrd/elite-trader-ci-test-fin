@@ -142,6 +142,49 @@ class AccountingLedgerTests(unittest.TestCase):
             ledger._conn.execute("COMMIT")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_legacy_close_event_without_execution_chunks_replays_as_single_chunk(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="legacy-close-source-open",
+            position_id="legacy-close-source-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+        )
+        ledger.record_position_close(
+            event_id="legacy-close-source-close",
+            position_id="legacy-close-source-position",
+            qty="1",
+            exit_price="101",
+            exit_fee="0",
+            requested_qty="1",
+            executable_qty="1",
+            close_all=True,
+        )
+        event = ledger.get_event("legacy-close-source-close")
+        legacy_payload = dict(event["payload"])
+        legacy_payload.pop("execution_chunks", None)
+        with ledger._lock:
+            # Simulate a historical pre-chunk-metadata database for this migration test.
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("legacy-close-source-close",),
+            )
+            ledger._insert_event_locked(
+                "legacy-close-source-close",
+                "POSITION_CLOSED",
+                legacy_payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
