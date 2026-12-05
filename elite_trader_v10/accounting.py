@@ -683,6 +683,14 @@ class AccountingLedger:
                         "cash_delta": _fmt(funding),
                     }
                     if existing_type == "FUNDING_APPLIED" and existing_payload == duplicate_payload:
+                        existing_timestamp = self._conn.execute(
+                            "SELECT occurred_at FROM ledger_events WHERE event_id = ?",
+                            (event_id,),
+                        ).fetchone()["occurred_at"]
+                        if str(existing_timestamp) != timestamp:
+                            raise LedgerValidationError(
+                                "event_id was reused with a different funding timestamp"
+                            )
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
