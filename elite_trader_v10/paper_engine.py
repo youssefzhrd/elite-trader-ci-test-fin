@@ -33,6 +33,33 @@ def _fmt(value: Decimal) -> str:
     return format(normalized, "f")
 
 
+def _serialize_order_fills(order_fills: Any) -> Optional[list[dict[str, Any]]]:
+    if not order_fills:
+        return None
+
+    def exact(value: Decimal) -> str:
+        return format(value, "f")
+
+    return [
+        {
+            "requested_qty": exact(order.requested_qty),
+            "filled_qty": exact(order.filled_qty),
+            "unfilled_qty": exact(order.unfilled_qty),
+            "average_price": (
+                exact(order.average_price) if order.average_price is not None else None
+            ),
+            "notional_usdt": exact(order.notional_usdt),
+            "fee_usdt": exact(order.fee_usdt),
+            "status": order.status,
+            "fills": [
+                {"price": exact(item.price), "quantity": exact(item.quantity)}
+                for item in order.fills
+            ],
+        }
+        for order in order_fills
+    ]
+
+
 def _engine_serialized(method):
     """Serialize state-changing engine operations around shared ledger/risk snapshots."""
     @wraps(method)
@@ -227,6 +254,7 @@ class PaperTradingEngine:
                 _decimal(value, "recorded entry execution chunk")
                 for value in payload.get("execution_chunks", [recorded_executable_qty])
             ) if same_entry else None
+            recorded_order_fills = payload.get("execution_order_fills") if same_entry else None
             retry_side = "BUY" if side == "LONG" else "SELL"
             retry_fill = (
                 self.execution.simulate_market_order(
@@ -238,6 +266,10 @@ class PaperTradingEngine:
                 retry_fill and retry_fill.accepted
                 and retry_fill.executable_qty == recorded_executable_qty
                 and retry_fill.order_quantities == recorded_chunks
+                and (
+                    recorded_order_fills is None
+                    or _serialize_order_fills(retry_fill.order_fills) == recorded_order_fills
+                )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("entry_price"), "recorded entry price")
                 and retry_fill.fee_usdt == _decimal(payload.get("entry_fee"), "recorded entry fee")
@@ -362,6 +394,7 @@ class PaperTradingEngine:
                 execution_chunks=fill.order_quantities or (
                     fill.executable_qty if fill.executable_qty is not None else decision.quantity,
                 ),
+                execution_order_fills=_serialize_order_fills(fill.order_fills),
                 requested_notional=requested_notional,
             )
         except LedgerValidationError as exc:
@@ -421,6 +454,7 @@ class PaperTradingEngine:
                 _decimal(value, "recorded close execution chunk")
                 for value in payload.get("execution_chunks", [recorded_executable_qty])
             ) if same_close else None
+            recorded_order_fills = payload.get("execution_order_fills") if same_close else None
             same_quantity = (
                 payload.get("close_all", False) == (quantity is None)
                 and (quantity is None or _decimal(quantity, "close quantity") == recorded_requested_qty)
@@ -447,6 +481,10 @@ class PaperTradingEngine:
                 retry_fill and retry_fill.accepted
                 and retry_fill.executable_qty == recorded_executable_qty
                 and retry_fill.order_quantities == recorded_chunks
+                and (
+                    recorded_order_fills is None
+                    or _serialize_order_fills(retry_fill.order_fills) == recorded_order_fills
+                )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("exit_price"), "recorded exit price")
                 and retry_fill.fee_usdt == _decimal(payload.get("exit_fee"), "recorded exit fee")
@@ -518,6 +556,7 @@ class PaperTradingEngine:
                 execution_chunks=fill.order_quantities or (
                     fill.executable_qty if fill.executable_qty is not None else requested,
                 ),
+                execution_order_fills=_serialize_order_fills(fill.order_fills),
                 close_all=quantity is None,
             )
         except LedgerValidationError as exc:
