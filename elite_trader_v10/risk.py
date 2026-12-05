@@ -225,7 +225,7 @@ class RiskGovernor:
     def reset_emergency_stop(self, *, operator_approved: bool = False) -> None:
         """Require explicit operator approval and recovery above the latch threshold."""
         with self._lock:
-            if not operator_approved:
+            if operator_approved is not True:
                 raise PermissionError("Emergency-stop reset requires explicit operator approval")
             if self.drawdown_pct >= self.config.emergency_drawdown_pct:
                 raise RuntimeError("Equity has not recovered above the emergency threshold")
