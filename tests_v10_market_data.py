@@ -204,7 +204,9 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(rules["BTCUSDT"].market_step_size, Decimal("0.001"))
         self.assertEqual(rules["BTCUSDT"].min_notional, Decimal("5"))
         self.assertEqual(self.adapter.get_symbol_rules("ETHUSDT").market_step_size, Decimal("0.01"))
-        self.assertTrue(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
+        self.assertTrue(
+            self.health.is_fresh("symbol_rules", "BTCUSDT", datetime.now(timezone.utc))
+        )
 
     def test_exchange_info_rejects_duplicate_symbols_and_filters_atomically(self):
         valid = self._exchange_info_symbol("BTCUSDT")
