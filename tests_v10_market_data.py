@@ -699,6 +699,17 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertIsNone(state["last_success"])
         self.assertFalse(self.health.is_fresh("order_book", "BTCUSDT", self.now))
 
+    def test_order_book_rejects_mark_price_timestamp_skew(self):
+        self.client.futures_mark_price = lambda symbol: {
+            "symbol": symbol,
+            "markPrice": "100.25",
+            "time": self.client.now_ms - 3000,
+        }
+        with self.assertRaisesRegex(ValueError, "timestamps exceed allowed skew"):
+            self.adapter.get_order_book("BTCUSDT")
+        self.assertTrue(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("order_book", "BTCUSDT", self.now))
+
     def test_order_book_freshness_uses_exchange_transaction_time(self):
         stale_ms = self.client.now_ms - 5000
         self.client.futures_order_book = lambda symbol, limit: {
@@ -728,6 +739,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         book = self.adapter.get_order_book("btcusdt", limit=20)
         self.assertEqual(book.symbol, "BTCUSDT")
         self.assertEqual(str(book.mark_price), "100.25")
+        self.assertEqual(book.mark_price_at, book.captured_at)
         self.assertEqual(str(book.bids[0].price), "100.20")
         self.assertEqual(str(book.asks[0].price), "100.30")
         state = self.health.snapshot("BTCUSDT")["channels"]["order_book"]
