@@ -17,6 +17,15 @@ FORBIDDEN_ORDER_PATHS = (
     "/sapi/v1/margin/order",
 )
 
+FORBIDDEN_HTTP_CLIENT_MODULES = {
+    "requests",
+    "httpx",
+    "aiohttp",
+    "urllib.request",
+    "urllib3",
+    "http.client",
+}
+
 FORBIDDEN_ORDER_CALLS = {
     "futures_create_order",
     "futures_create_test_order",
@@ -65,6 +74,16 @@ def _find_violations(source, relative="<test>"):
     violations = []
     tree = ast.parse(source, filename=relative)
     for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in FORBIDDEN_HTTP_CLIENT_MODULES:
+                    violations.append(
+                        f"{relative}:{node.lineno}: direct HTTP client import {alias.name}"
+                    )
+        if isinstance(node, ast.ImportFrom) and node.module in FORBIDDEN_HTTP_CLIENT_MODULES:
+            violations.append(
+                f"{relative}:{node.lineno}: direct HTTP client import {node.module}"
+            )
         if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                 and any(path_fragment in node.value for path_fragment in FORBIDDEN_ORDER_PATHS)):
             violations.append(f"{relative}:{node.lineno}: Binance order endpoint path")
@@ -108,6 +127,16 @@ requests.post('https://fapi.binance.com/fapi/v1/order')
 """
         violations = _find_violations(source, "sample_runtime.py")
         self.assertEqual(len(violations), 4)
+
+    def test_guard_rejects_direct_http_client_imports(self):
+        source = """
+import requests as req
+from urllib.request import urlopen
+import httpx
+"""
+        violations = _find_violations(source, "sample_runtime.py")
+        self.assertEqual(len(violations), 3)
+        self.assertTrue(all("direct HTTP client import" in item for item in violations))
 
     def test_runtime_source_has_no_exchange_order_submission_calls(self):
         test_runtime_source_has_no_exchange_order_submission_calls()
