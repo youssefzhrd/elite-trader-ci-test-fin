@@ -689,7 +689,7 @@ class PaperTradingEngine:
                     self.execution, book.symbol, book
                 ),
                 execution_context_fingerprint=_execution_context_fingerprint(
-                    self.execution, book.symbol
+                    self.execution, book.symbol, book
                 ),
                 close_all=quantity is None,
             )
