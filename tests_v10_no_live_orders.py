@@ -118,6 +118,16 @@ def _find_violations(source, relative="<test>"):
                     )
             elif (
                 isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"__getattr__", "__getattribute__"}
+                and len(node.args) >= 1
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value in FORBIDDEN_ORDER_CALLS
+            ):
+                violations.append(
+                    f"{relative}:{node.lineno}: dynamic order-method lookup {node.args[0].value}"
+                )
+            elif (
+                isinstance(node.func, ast.Attribute)
                 and node.func.attr == "import_module"
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "importlib"
@@ -168,7 +178,7 @@ getattr(client, 'futures_create_order')
 client.__getattribute__('create_order')
 """
         violations = _find_violations(source, "dynamic_runtime.py")
-        self.assertEqual(len(violations), 6)
+        self.assertEqual(len(violations), 5)
         self.assertTrue(any("dynamic network import requests" in item for item in violations))
         self.assertTrue(any("importlib dynamic network import socket" in item for item in violations))
         self.assertTrue(any("dynamic order-method lookup futures_create_order" in item for item in violations))
