@@ -2773,6 +2773,38 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["equity"], "264.71")
         self.assertEqual(snapshot["total_pnl"], "14.71")
 
+    def test_consistent_dashboard_snapshot_keeps_account_and_ledger_head_on_one_read_view(self):
+        ledger = self.make_ledger("1000")
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        captured = threading.Event()
+        release = threading.Event()
+        original_snapshot = ledger.snapshot
+
+        def paused_snapshot(mark_prices=None):
+            result = original_snapshot(mark_prices)
+            captured.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test did not release consistent ledger snapshot")
+            return result
+
+        ledger.snapshot = paused_snapshot
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(ledger.read_consistent_snapshot, {})
+            self.assertTrue(captured.wait(timeout=5))
+            writer.record_funding(event_id="funding-during-dashboard-read", amount="1")
+            release.set()
+            view = future.result(timeout=5)
+
+        self.assertTrue(view["integrity"])
+        self.assertEqual(view["accounting"]["cash"], "1000")
+        self.assertEqual(view["head_sequence"], 1)
+        self.assertEqual(view["head_hash"], ledger.events()[0]["event_hash"])
+        after = ledger.read_consistent_snapshot({})
+        self.assertEqual(after["accounting"]["cash"], "1001")
+        self.assertEqual(after["head_sequence"], 2)
+        self.assertTrue(after["integrity"])
+
     def test_risk_latch_snapshot_is_durable_and_idempotent(self):
         ledger = self.make_ledger("100")
         governor = RiskGovernor()
