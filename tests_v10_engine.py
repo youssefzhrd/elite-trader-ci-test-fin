@@ -7,7 +7,9 @@ import tempfile
 import unittest
 
 from elite_trader_v10.accounting import AccountingLedger, LedgerValidationError
-from elite_trader_v10.execution import ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator
+from elite_trader_v10.execution import (
+    ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator, SymbolTradingRules,
+)
 from elite_trader_v10.paper_engine import PaperTradingEngine
 from elite_trader_v10.risk import RiskConfig, RiskGovernor
 
@@ -49,6 +51,64 @@ class PaperTradingEngineTests(unittest.TestCase):
             mark_price=mark,
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
+
+    def test_required_symbol_rules_fail_before_entry_risk_state_mutation(self):
+        ledger = self.make_ledger("100")
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                require_symbol_rules=True,
+            )
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        result = engine.open_position(
+            event_id="entry-without-symbol-rules",
+            position_id="entry-without-symbol-rules-position",
+            book=self.make_book(),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="50",
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "SYMBOL_RULES_UNAVAILABLE")
+        self.assertIsNone(ledger.latest_risk_state())
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+
+    def test_entry_stop_price_must_obey_exchange_tick_size(self):
+        ledger = self.make_ledger("100")
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.01"), market_max_qty=Decimal("100"),
+            market_step_size=Decimal("0.01"), min_notional=Decimal("1"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                require_symbol_rules=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        result = engine.open_position(
+            event_id="entry-with-off-tick-stop",
+            position_id="entry-with-off-tick-stop-position",
+            book=self.make_book(),
+            side="LONG",
+            stop_price="98.01",
+            market_data_fresh=True,
+            requested_notional="50",
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "PRICE_TICK_SIZE_VIOLATION")
+        self.assertIsNone(ledger.latest_risk_state())
 
     def test_stale_entry_book_cannot_mutate_persisted_risk_state(self):
         ledger = self.make_ledger("100")
