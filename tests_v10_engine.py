@@ -112,7 +112,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_fee="0",
             stop_price="99",
         )
-        engine = PaperTradingEngine(RiskGovernor(config), ledger, self.execution)
+        engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
         result = engine.open_position(
             event_id="entry-slippage-over-cap",
             position_id="new-btc-slippage-position",
