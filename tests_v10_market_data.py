@@ -166,7 +166,7 @@ class MarketDataHealthTests(unittest.TestCase):
 
 class BinanceUsdMMarketDataTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
         self.client = FakeBinanceClient(int(self.now.timestamp() * 1000))
         self.health = MarketDataHealth()
         self.adapter = BinanceUsdMMarketData(self.client, self.health)
