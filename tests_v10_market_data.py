@@ -236,7 +236,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(
             datetime.fromisoformat(state["last_success"]), book.captured_at
         )
-        self.assertTrue(self.health.can_manage_position("BTCUSDT", self.now))
+        self.assertTrue(self.health.can_manage_position("BTCUSDT"))
 
     def test_klines_exclude_the_current_unclosed_candle(self):
         rows = self.adapter.get_klines(
