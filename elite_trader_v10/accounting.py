@@ -620,6 +620,17 @@ class AccountingLedger:
                     raise LedgerValidationError("stop update position is missing or not open")
                 if timestamp < str(row["opened_at"]):
                     raise LedgerValidationError("stop-update timestamp predates position open")
+                prior_stop_updates = self._conn.execute(
+                    "SELECT occurred_at, payload_json FROM ledger_events "
+                    "WHERE event_type = 'POSITION_STOP_UPDATED'"
+                ).fetchall()
+                for prior_stop_event in prior_stop_updates:
+                    prior_payload = json.loads(prior_stop_event["payload_json"])
+                    if (prior_payload.get("position_id") == position_id
+                            and str(prior_stop_event["occurred_at"]) > timestamp):
+                        raise LedgerValidationError(
+                            "stop-update timestamp predates a previously recorded stop update"
+                        )
                 if row["stop_reason"] == "PROTECTIVE_STOP_TRIGGERED":
                     raise LedgerValidationError("protective stop is triggered; position must be closed")
                 entry = _decimal(row["entry_price"], "entry_price")
@@ -1160,6 +1171,9 @@ class AccountingLedger:
                     position["stop_price"] = new_stop
                     position["stop_reason"] = reason
                     previous_stop_update_at = position["last_stop_update_at"]
+                    if (previous_stop_update_at is not None
+                            and stop_update_at < previous_stop_update_at):
+                        raise LedgerIntegrityError("Stop-update timestamps moved backwards")
                     if (previous_stop_update_at is None
                             or stop_update_at > previous_stop_update_at):
                         position["last_stop_update_at"] = stop_update_at
