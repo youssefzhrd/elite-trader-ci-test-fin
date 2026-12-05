@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `b27c0d9d6ffe61adbff2ba671f678bf1f671059d`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478048843
-- Run ID: `47478048843`
+- HEAD commit: `96b5720e6ca03fa83b6fc6c8f3516c99a1e1bc3c`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478330684
+- Run ID: `47478330684`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 98 unit tests passed on each Python version.
+- 102 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -53,8 +53,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous sizing capped each new position against equity × max leverage but ignored notional already held in open positions.
 - Risk inputs now include each open position's current marked notional.
 - New entries are capped by remaining portfolio leverage capacity: equity × max leverage minus marked open notional.
-- Missing marked notional fails closed through the risk input contract.
-- Unit and engine integration tests prove existing marked exposure reduces new-entry capacity.
+- Open-position iterables are materialized once so generator inputs cannot lose their notional on the second risk pass.
+- Actual simulated fill notional is checked again after slippage; a fill that would breach the portfolio cap is rejected before it is recorded in the paper ledger.
+- Mark-price changes and partial closes recalculate available leverage capacity from current marked exposure and remaining quantity.
+- Unit and engine integration tests cover aggregate exposure, generator inputs, slippage overrun, mark-to-market changes, and partial-close capacity release.
 
 ## Existing paper-core safeguards
 - Exchange-provided mark-price/open-interest timestamps are used for freshness checks; stale exchange data blocks entries.
@@ -67,7 +69,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit how portfolio leverage capacity behaves when mark prices move, positions partially close, and the ledger is reopened.
+1. Audit restart/replay of partial entry and partial exit events, including fees, unfilled quantities, marked notional, and funding.
 2. Verify risk sizing and exposure use only actual filled quantities and current marks, with no stale or phantom reservation for unfilled immediate-order remainder.
 3. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, marked exposure, and open-position projections through mixed partial-entry/partial-close/restart scenarios.
 4. Audit duplicate fill/event IDs and conflicting payload reuse across entry, exit, and funding paths.
