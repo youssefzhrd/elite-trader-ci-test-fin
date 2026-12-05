@@ -177,6 +177,34 @@ class PaperExecutionTests(unittest.TestCase):
                 asks=[("99.9", "1")],
             )
 
+    def test_spread_and_slippage_limits_accept_exact_boundaries(self):
+        config = ExecutionConfig(
+            max_spread_bps="20",
+            max_slippage_bps="50",
+            max_book_age_ms=1000,
+            assumed_latency_ms=0,
+            depth_participation_rate="1",
+        )
+        spread_boundary_book = self.make_book(
+            bids=[("99.90", "10")],
+            asks=[("100.10", "10")],
+        )
+        spread_fill = PaperExecutionSimulator(config).simulate_market_order(
+            book=spread_boundary_book, side="BUY", quantity="1", now=self.now
+        )
+        self.assertTrue(spread_fill.accepted, spread_fill.reason)
+        self.assertEqual(spread_fill.spread_bps, Decimal("20"))
+
+        slippage_boundary_book = self.make_book(
+            bids=[("99.95", "10")],
+            asks=[("100.05", "0.1"), ("100.55", "1")],
+        )
+        slippage_fill = PaperExecutionSimulator(config).simulate_market_order(
+            book=slippage_boundary_book, side="BUY", quantity="1", now=self.now
+        )
+        self.assertTrue(slippage_fill.accepted, slippage_fill.reason)
+        self.assertEqual(slippage_fill.slippage_bps, Decimal("50"))
+
     def test_duplicate_price_levels_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "bid price levels must be unique"):
             self.make_book(
