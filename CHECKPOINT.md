@@ -27,9 +27,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous order-book freshness implementation commit: `90f62d9b40291e1d1e06cf4dd31c3155d4037824`.
 - Previous order-book timestamp regression-test commit: `f041ed6fe6a84c999b5a06bd6333e482f6c4b2a0`.
 - Latest order-book snapshot integrity implementation commit: `16dd90701aa50b09c591abaa4973171f095ed4c8`.
-- Latest order-book integrity regression-test commit: `f42c6f82ff10727612bef7f79b63a48c25a5d161`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533108083
-- Run ID: `47533108083`
+- Latest order-book integration regression-test commit: `bc2632791b5707f2205bca9bb3d05e49d690ebdc`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533174463
+- Run ID: `47533174463`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 146 unit tests passed on each Python version.
@@ -58,6 +58,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Raw order-book payload normalization validates bid/ask arrays and each two-field price/quantity level before constructing a snapshot.
 - Order-book freshness now uses Binance exchange transaction time `T` as the snapshot timestamp; local receive time is retained separately in the health record. The adapter requires a valid transaction timestamp, rejects future transaction/event timestamps and event times earlier than transaction time, and marks old books stale rather than fresh based on network receipt. Tests cover missing, stale, and future timestamps. Binance's USD-M REST depth response documents `E` as message output time and `T` as transaction time.
 - Order-book snapshots also require a positive integral `lastUpdateId` and reject bid/ask arrays longer than the requested depth limit; regressions cover missing/invalid update IDs and oversized depth.
+- Integration regression confirms a book that is stale according to exchange transaction time is rejected by the paper execution simulator as `STALE_ORDER_BOOK`, not merely flagged stale in market health.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
 - Append-only hash-chain and projection replay integrity checks pass.
 
@@ -103,7 +104,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Continue auditing order-book depth and paper-fill assumptions: inspect partial-depth fill accounting, depth participation, price-level walking, spread/slippage boundaries, and whether book freshness is enforced consistently at engine entry/exit boundaries.
+4. Continue auditing paper-fill assumptions and engine boundaries: inspect partial-depth fill accounting, level walking, spread/slippage constraints, and ensure stale/future books cannot be accepted through idempotent retry or protective-stop paths.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
