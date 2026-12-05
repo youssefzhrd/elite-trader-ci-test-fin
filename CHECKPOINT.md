@@ -425,3 +425,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Commits: positive timestamp validation `81731053e841c2452999925384dca48d4a27e63d`; precision/timezone tests `d2bffb461e28495e3f374c8e9b885becd5970cd8`.
 - Funding path status: public history retrieval, deterministic observation staging, per-position read-only reconciliation, explicit source-linked application, replay integrity, audit reporting, restart behavior, mixed long/short accounting identities, and cross-connection close/application concurrency are implemented and tested. Automatic funding ingestion/booking remains disabled.
 - Next: checkpoint the verified funding workstream and move to the next independent v10 paper-core audit area; do not treat this isolated funding milestone as completion of the whole Elite Trader product.
+
+
+## Latest continuation checkpoint — independent risk-state audit — 2026-12-05
+- Reviewed the independent risk governor and found two confirmed fail-open edge cases:
+  1. A higher equity snapshot with the exact same timestamp could overwrite a lower accepted value, improving sizing headroom without a newer market/account observation.
+  2. Restored/persisted risk state could set `daily_start_equity` above lifetime `peak_equity`, making the computed daily loss negative/zero and potentially suppressing the daily-loss pause.
+- Fixed same-timestamp handling conservatively: equal-time snapshots may lower the accepted equity but cannot raise it; improvements require a newer timestamp. Updated the emergency-stop recovery test to use a genuinely newer timestamp.
+- Enforced `0 < daily_start_equity <= peak_equity` and `current_equity <= peak_equity` in `RiskGovernor.restore_state`, ledger risk-state writes, and ledger integrity replay.
+- Added tests for same-timestamp equity improvement rejection, accepting a same-time decrease, risk-state restore rejection, ledger write rejection, and tampered risk-state replay rejection after rebuilding the hash chain.
+- README documents the risk-state invariants.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47551688892 — Python 3.12 and 3.15 each passed 252 tests and 25/25 concurrency stress repetitions.
+- Commits: risk governor fix `da6bd57007be4a5c46727944c16e46ea1ac97755`; ledger write/replay fix `2f4fd6b760aa5c11f8e0c50d70b335250bf250de`; risk tests `27bae29a1fa2a071a9d02c31edf2a5db19105145`, `edaa4303dc8aa001e4b9b90d4a9d2887c5eb9a84`, `e6568c523f1abc68ac92bc61a49d6628bcc449ca`; ledger tamper test `5c3d62d7e871ac4538107744adc1166f6575c4a6`; README `8da09613831d85247963a624a4d94b48d6e49bb2`.
+- Next: audit risk-governor input handling and decision invariants for non-finite/negative requested notional, fee estimates, position risk/notional aggregation, malformed open-position collections, and count-limit behavior. Verify every approved decision remains within per-trade risk, portfolio stop-risk, and leverage budgets under boundary values.
