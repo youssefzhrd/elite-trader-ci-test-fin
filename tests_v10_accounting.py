@@ -1447,6 +1447,99 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_funding_observation_reconciliation_maps_historical_positions_read_only(self):
+        ledger = self.make_ledger("100")
+        t0 = "2026-12-05T12:00:00+00:00"
+        t5 = "2026-12-05T12:00:05+00:00"
+        t10 = "2026-12-05T12:00:10+00:00"
+        t15 = "2026-12-05T12:00:15+00:00"
+        t20 = "2026-12-05T12:00:20+00:00"
+        t30 = "2026-12-05T12:00:30+00:00"
+        ledger.record_position_open(
+            event_id="recon-long-open", position_id="recon-long",
+            symbol="BTCUSDT", side="LONG", qty="3", entry_price="100",
+            occurred_at=t0,
+        )
+        ledger.record_position_close(
+            event_id="recon-long-partial", position_id="recon-long",
+            qty="1", exit_price="101", occurred_at=t10,
+        )
+        ledger.record_position_open(
+            event_id="recon-short-open", position_id="recon-short",
+            symbol="BTCUSDT", side="SHORT", qty="4", entry_price="100",
+            occurred_at=t15,
+        )
+        ledger.record_position_open(
+            event_id="recon-closed-open", position_id="recon-closed",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            occurred_at=t0,
+        )
+        ledger.record_position_close(
+            event_id="recon-closed-close", position_id="recon-closed",
+            qty="1", exit_price="99", occurred_at=t5,
+        )
+        ledger.record_position_open(
+            event_id="recon-future-open", position_id="recon-future",
+            symbol="BTCUSDT", side="LONG", qty="2", entry_price="100",
+            occurred_at=t30,
+        )
+        funding_ms = int(datetime.fromisoformat(t20).timestamp() * 1000)
+        ledger.record_funding_observation(
+            event_id=f"BTCUSDT:{funding_ms}", symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        before = ledger.snapshot()
+        report = ledger.reconcile_funding_observation(f"BTCUSDT:{funding_ms}")
+        self.assertEqual(
+            report["eligible_positions"],
+            [
+                {
+                    "position_id": "recon-long", "side": "LONG",
+                    "signed_position_qty": "2",
+                    "expected_cash_flow": "-2.00",
+                },
+                {
+                    "position_id": "recon-short", "side": "SHORT",
+                    "signed_position_qty": "-4",
+                    "expected_cash_flow": "4.00",
+                },
+            ],
+        )
+        self.assertEqual(
+            {item["position_id"]: item["reason"] for item in report["excluded_positions"]},
+            {
+                "recon-closed": "NOT_OPEN_AT_EVENT",
+                "recon-future": "NOT_OPEN_YET",
+            },
+        )
+        self.assertFalse(report["accounting_changed"])
+        after = ledger.snapshot()
+        self.assertEqual(after["cash"], before["cash"])
+        self.assertEqual(after["realized_net_pnl"], before["realized_net_pnl"])
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_funding_observation_reconciliation_reports_ambiguous_position_boundary(self):
+        ledger = self.make_ledger("100")
+        event_at = "2026-12-05T12:00:10+00:00"
+        funding_ms = int(datetime.fromisoformat(event_at).timestamp() * 1000)
+        ledger.record_position_open(
+            event_id="recon-tie-open", position_id="recon-tie",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            occurred_at=event_at,
+        )
+        ledger.record_funding_observation(
+            event_id=f"BTCUSDT:{funding_ms}", symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        report = ledger.reconcile_funding_observation(f"BTCUSDT:{funding_ms}")
+        self.assertEqual(report["eligible_positions"], [])
+        self.assertEqual(
+            report["excluded_positions"],
+            [{"position_id": "recon-tie", "reason": "AMBIGUOUS_EVENT_TIMESTAMP"}],
+        )
+
     def test_funding_observation_is_idempotent_and_never_changes_accounting(self):
         ledger = self.make_ledger("100")
         before = ledger.snapshot()
