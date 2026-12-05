@@ -249,6 +249,29 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["total_pnl"], "-0.6")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_event_timestamps_require_timezone_and_normalize_to_utc(self):
+        ledger = self.make_ledger("100")
+        with self.assertRaises(LedgerValidationError):
+            ledger.record_position_open(
+                event_id="bad-time-text", position_id="bad-1",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="10",
+                occurred_at="tomorrow",
+            )
+        with self.assertRaises(LedgerValidationError):
+            ledger.record_position_open(
+                event_id="naive-time", position_id="bad-2",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="10",
+                occurred_at="2026-12-05T07:00:00",
+            )
+        ledger.record_position_open(
+            event_id="valid-time", position_id="valid-1",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="10",
+            occurred_at="2026-12-05T07:00:00+02:00",
+        )
+        event = ledger.get_event("valid-time")
+        self.assertEqual(event["occurred_at"], "2026-12-05T05:00:00.000000Z")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_hash_chain_detects_event_tampering(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
