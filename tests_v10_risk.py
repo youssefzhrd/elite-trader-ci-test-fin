@@ -32,6 +32,67 @@ class RiskGovernorTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             config.risk_per_trade_pct = __import__("decimal").Decimal("0.5")
 
+    def test_approved_long_and_short_decisions_respect_all_risk_budgets(self):
+        config = RiskConfig(
+            initial_balance="1000",
+            risk_per_trade_pct="0.01",
+            max_portfolio_stop_risk_pct="0.05",
+            max_leverage="3",
+            min_notional="5",
+        )
+        for side, stop in (("LONG", "95"), ("SHORT", "105")):
+            with self.subTest(side=side):
+                governor = RiskGovernor(config)
+                decision = governor.approve_entry(
+                    symbol="BTCUSDT",
+                    side=side,
+                    entry_price="100",
+                    stop_price=stop,
+                    equity="1000",
+                    open_positions=[
+                        OpenPositionRisk("ETHUSDT", "20", "1500")
+                    ],
+                    requested_notional="500",
+                    estimated_entry_fee_rate="0.001",
+                    estimated_exit_fee_rate="0.001",
+                )
+                self.assertTrue(decision.approved)
+                self.assertLessEqual(
+                    decision.total_risk_usdt, decision.per_trade_budget_usdt
+                )
+                self.assertLessEqual(
+                    Decimal("20") + decision.total_risk_usdt,
+                    Decimal("50"),
+                )
+                self.assertLessEqual(
+                    Decimal("1500") + decision.notional_usdt,
+                    Decimal("3000"),
+                )
+
+    def test_risk_governor_rejects_nonfinite_notional_and_invalid_fee_or_open_risk(self):
+        governor = RiskGovernor()
+        base = dict(
+            symbol="BTCUSDT", side="LONG", entry_price="100",
+            stop_price="95", equity="1000",
+        )
+        for invalid in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(requested_notional=invalid):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    governor.approve_entry(**base, requested_notional=invalid)
+        for invalid_fee in ("-0.001", "0.0101", "NaN"):
+            with self.subTest(fee=invalid_fee):
+                with self.assertRaises(ValueError):
+                    governor.approve_entry(
+                        **base, estimated_entry_fee_rate=invalid_fee
+                    )
+        for positions in (
+            [{"risk_usdt": "-1", "notional_usdt": "0"}],
+            [{"risk_usdt": "0", "notional_usdt": "NaN"}],
+        ):
+            with self.subTest(open_positions=positions):
+                with self.assertRaises(ValueError):
+                    governor.approve_entry(**base, open_positions=positions)
+
     def test_per_trade_risk_caps_requested_notional(self):
         governor = RiskGovernor()
         decision = governor.approve_entry(
