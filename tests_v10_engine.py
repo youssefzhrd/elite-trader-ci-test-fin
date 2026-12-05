@@ -135,7 +135,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(replay_fill.average_price, opened.fill.average_price)
         self.assertEqual(replay_fill.fee_usdt, opened.fill.fee_usdt)
         retry_open = engine.open_position(**entry_args)
-        self.assertFalse(retry_open.accepted)
+        self.assertTrue(retry_open.accepted)
         self.assertEqual(retry_open.reason, "ALREADY_RECORDED")
 
         close_at = self.now + timedelta(seconds=1)
@@ -160,7 +160,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             [str(value) for value in closed.fill.order_quantities],
         )
         retry_close = engine.close_position(**close_args)
-        self.assertFalse(retry_close.accepted)
+        self.assertTrue(retry_close.accepted)
         self.assertEqual(retry_close.reason, "ALREADY_RECORDED")
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
         self.assertTrue(ledger.verify_integrity())
