@@ -287,6 +287,7 @@ class BinanceUsdMMarketData:
     def get_mark_prices(self) -> dict[str, Decimal]:
         try:
             response = self.client.futures_mark_price()
+            received_at = datetime.now(timezone.utc)
             if isinstance(response, dict):
                 response = [response]
             result: dict[str, Decimal] = {}
@@ -305,6 +306,8 @@ class BinanceUsdMMarketData:
                 if price <= 0:
                     raise ValueError(f"bulk mark-price value must be positive for {symbol}")
                 data_at = _exchange_timestamp(item.get("time"), "mark-price time")
+                if data_at > received_at:
+                    raise ValueError("exchange data timestamp cannot be in the future")
                 result[symbol] = price
                 parsed_timestamps[symbol] = data_at
             if not result:
@@ -312,7 +315,9 @@ class BinanceUsdMMarketData:
             # Treat a bulk snapshot atomically: no symbol is marked fresh until
             # every returned item has passed validation.
             for symbol, data_at in parsed_timestamps.items():
-                self.health.record_success("mark_price", symbol, data_at=data_at)
+                self.health.record_success(
+                    "mark_price", symbol, at=received_at, data_at=data_at
+                )
             return result
         except Exception as exc:
             self.health.record_failure("mark_price", exc)
@@ -524,6 +529,7 @@ class BinanceUsdMMarketData:
                 self.client.futures_ticker(symbol=normalized)
                 if normalized else self.client.futures_ticker()
             )
+            received_at = datetime.now(timezone.utc)
             if normalized:
                 if not isinstance(response, Mapping):
                     raise ValueError("24h ticker response must be an object")
@@ -555,11 +561,15 @@ class BinanceUsdMMarketData:
                 if quote_volume < 0:
                     raise ValueError("24h ticker quoteVolume cannot be negative")
                 data_at = _exchange_timestamp(item.get("closeTime"), "24h ticker close time")
+                if data_at > received_at:
+                    raise ValueError("exchange data timestamp cannot be in the future")
                 validated.append((item_symbol, data_at))
 
             # Only mark the batch healthy after every item has passed validation.
             for item_symbol, data_at in validated:
-                self.health.record_success("ticker_24h", item_symbol, data_at=data_at)
+                self.health.record_success(
+                    "ticker_24h", item_symbol, at=received_at, data_at=data_at
+                )
             return response
         except Exception as exc:
             self.health.record_failure("ticker_24h", exc, normalized)
