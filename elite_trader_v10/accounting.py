@@ -1040,6 +1040,8 @@ class AccountingLedger:
                     position = replayed_positions.get(position_id)
                     if position is None or position["status"] != "OPEN":
                         raise LedgerIntegrityError("Stop update references a non-open position")
+                    if position["stop_reason"] == "PROTECTIVE_STOP_TRIGGERED":
+                        raise LedgerIntegrityError("Stop update follows a latched protective-stop trigger")
                     old_raw = payload.get("old_stop_price")
                     old_stop = _decimal(old_raw, "old stop") if old_raw is not None else None
                     new_stop = _decimal(payload["new_stop_price"], "new stop")
