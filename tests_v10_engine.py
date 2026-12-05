@@ -2556,6 +2556,10 @@ class PaperTradingEngineTests(unittest.TestCase):
         opened = engine.open_position(**entry_args)
         self.assertTrue(opened.accepted, opened.reason)
         original_payload = ledger.get_event("execution-policy-entry")["payload"]
+        self.assertEqual(
+            original_payload["execution_context"]["model_version"],
+            "paper-depth-v1",
+        )
 
         changed_execution = PaperExecutionSimulator(
             replace(self.execution.config, max_spread_bps="30")
