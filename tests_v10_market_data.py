@@ -1084,6 +1084,28 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
         self.assertFalse(self.health.is_fresh("ticker_24h", "ETHUSDT", self.now))
 
+    def test_bulk_ticker_rejects_out_of_order_symbol_batch_atomically(self):
+        self.health.record_success(
+            "ticker_24h", "BTCUSDT", at=self.now, data_at=self.now
+        )
+        self.client.futures_ticker = lambda: [
+            {
+                "symbol": "BTCUSDT", "lastPrice": "100",
+                "quoteVolume": "1000", "priceChangePercent": "1",
+                "closeTime": self.client.now_ms - 1000,
+            },
+            {
+                "symbol": "ETHUSDT", "lastPrice": "50",
+                "quoteVolume": "1000", "priceChangePercent": "1",
+                "closeTime": self.client.now_ms,
+            },
+        ]
+        with self.assertRaisesRegex(ValueError, "out-of-order symbol data"):
+            self.adapter.get_24h_ticker(expected_symbols={"BTCUSDT", "ETHUSDT"})
+        self.assertFalse(self.health.is_fresh("ticker_24h", "ETHUSDT", self.now))
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["ticker_24h"]
+        self.assertEqual(state["last_data_at"], self.now.isoformat())
+
     def test_bulk_ticker_rejects_future_timestamp_before_any_symbol_is_fresh(self):
         future_ms = self.client.now_ms + 60000
         self.client.futures_ticker = lambda symbol=None: [
