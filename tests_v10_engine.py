@@ -380,6 +380,71 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(close_event["payload"]["close_all"])
         self.assertTrue(ledger.verify_integrity())
 
+    def test_execution_health_marks_min_notional_incomplete_without_current_mark(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="notional-health-open",
+            position_id="notional-health-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.2",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("1000"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(require_symbol_rules=True),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        without_mark = engine.execution_health(now=self.now)["positions"][0]
+        self.assertFalse(without_mark["notional_check_available"])
+        self.assertEqual(without_mark["executable_close_qty"], "0.2")
+        self.assertFalse(without_mark["operator_action_required"])
+
+        with_mark = engine.execution_health(
+            {"BTCUSDT": "100"}, now=self.now
+        )["positions"][0]
+        self.assertTrue(with_mark["notional_check_available"])
+        self.assertEqual(with_mark["close_block_reason"], "BELOW_MINIMUM_NOTIONAL")
+        self.assertEqual(with_mark["residual_qty"], "0.2")
+        self.assertTrue(with_mark["operator_action_required"])
+
+    def test_execution_health_flags_missing_required_symbol_rules(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="missing-rule-health-open",
+            position_id="missing-rule-health-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(require_symbol_rules=True)
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        position = engine.execution_health(
+            {"BTCUSDT": "100"}, now=self.now
+        )["positions"][0]
+        self.assertEqual(
+            position["symbol_rules"]["reason"], "SYMBOL_RULES_UNAVAILABLE"
+        )
+        self.assertIsNone(position["executable_close_qty"])
+        self.assertTrue(position["operator_action_required"])
+
     def test_execution_health_flags_position_above_single_order_maximum(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
