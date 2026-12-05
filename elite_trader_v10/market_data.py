@@ -325,6 +325,7 @@ class BinanceUsdMMarketData:
                     market_max_qty=_decimal(market_filter.get("maxQty"), "market maxQty"),
                     market_step_size=_decimal(market_filter.get("stepSize"), "market stepSize"),
                     min_notional=_decimal(notional_filter.get("notional"), "minimum notional"),
+                    fetched_at=received_at,
                 )
             if not rules:
                 raise ValueError("exchange-info returned no active USD-M trading symbols")
