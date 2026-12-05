@@ -354,11 +354,11 @@ class PaperExecutionSimulator:
             "fetched_at": rules.fetched_at.isoformat() if rules.fetched_at else None,
             "age_seconds": age,
             "max_age_seconds": self.config.max_symbol_rules_age_seconds,
-            "price_tick_size": _fmt(rules.price_tick_size),
-            "market_min_qty": _fmt(rules.market_min_qty),
-            "market_max_qty": _fmt(rules.market_max_qty),
-            "market_step_size": _fmt(rules.market_step_size),
-            "min_notional": _fmt(rules.min_notional),
+            "price_tick_size": str(rules.price_tick_size),
+            "market_min_qty": str(rules.market_min_qty),
+            "market_max_qty": str(rules.market_max_qty),
+            "market_step_size": str(rules.market_step_size),
+            "min_notional": str(rules.min_notional),
         }
 
     def price_filter_reason(self, symbol: str, price: Any) -> Optional[str]:
