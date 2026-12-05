@@ -412,6 +412,54 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(Decimal(position["remaining_qty"]), Decimal("1"))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_partial_close_retry_is_idempotent_for_same_requested_quantity(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-open-partial-retry",
+            position_id="position-partial-retry",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="2",
+            entry_price="100",
+            entry_fee="0.1",
+            stop_price="98",
+        )
+        partial_execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                taker_fee_rate="0.0005",
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="0.25",
+            )
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), partial_execution)
+        close_args = dict(
+            event_id="partial-close-retry-key",
+            position_id="position-partial-retry",
+            book=self.make_book(
+                bids=[("99.95", "4")],
+                asks=[("100.05", "4")],
+            ),
+            mark_prices={"BTCUSDT": "100"},
+            quantity="2",
+            at=self.now,
+        )
+        first = engine.close_position(**close_args)
+        self.assertTrue(first.accepted, first.reason)
+        self.assertEqual(first.fill.filled_qty, Decimal("1"))
+        self.assertEqual(first.fill.unfilled_qty, Decimal("1"))
+
+        retry = engine.close_position(**close_args)
+        self.assertTrue(retry.accepted, retry.reason)
+        self.assertEqual(retry.reason, "ALREADY_RECORDED")
+        self.assertEqual(
+            ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
+            "1",
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_close_retry_is_idempotent_after_position_is_closed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
