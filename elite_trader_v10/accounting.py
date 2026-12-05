@@ -712,6 +712,39 @@ class AccountingLedger:
         if not isinstance(state, Mapping):
             raise LedgerValidationError("risk state must be a mapping")
         payload = {"state": dict(state)}
+        state_payload = payload["state"]
+        current_equity = _decimal(state_payload.get("current_equity"), "risk current_equity")
+        peak_equity = _decimal(state_payload.get("peak_equity"), "risk peak_equity")
+        daily_start_equity = _decimal(
+            state_payload.get("daily_start_equity"), "risk daily_start_equity"
+        )
+        if peak_equity < current_equity or peak_equity <= 0 or daily_start_equity <= 0:
+            raise LedgerValidationError("risk-state equity references are invalid")
+        if (not isinstance(state_payload.get("emergency_stop_latched"), bool)
+                or not isinstance(state_payload.get("daily_loss_paused"), bool)):
+            raise LedgerValidationError("risk-state latch values must be booleans")
+        raw_day = state_payload.get("utc_day")
+        parsed_day = None
+        if raw_day is not None:
+            if not isinstance(raw_day, str):
+                raise LedgerValidationError("risk-state UTC day must be an ISO date")
+            try:
+                parsed_day = date.fromisoformat(raw_day)
+            except ValueError as exc:
+                raise LedgerValidationError("risk-state UTC day is invalid") from exc
+        raw_update = state_payload.get("last_update_at")
+        if raw_update is not None:
+            if not isinstance(raw_update, str):
+                raise LedgerValidationError("risk-state last_update_at must be an ISO timestamp")
+            try:
+                parsed_update = datetime.fromisoformat(raw_update.replace("Z", "+00:00"))
+                if parsed_update.tzinfo is None or parsed_update.utcoffset() is None:
+                    raise ValueError("timezone is required")
+                parsed_update = parsed_update.astimezone(timezone.utc)
+            except ValueError as exc:
+                raise LedgerValidationError("risk-state last_update_at is invalid") from exc
+            if parsed_day is None or parsed_update.date() != parsed_day:
+                raise LedgerValidationError("risk-state UTC day does not match last_update_at")
         timestamp = _utc_iso(occurred_at)
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
