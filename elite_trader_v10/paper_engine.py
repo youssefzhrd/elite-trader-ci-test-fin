@@ -35,6 +35,29 @@ def _decimal(value: Any, field: str) -> Decimal:
     return result
 
 
+def calculate_funding_cash_flow(
+    *,
+    signed_position_qty: Any,
+    mark_price: Any,
+    funding_rate: Any,
+) -> Decimal:
+    """Calculate a USDⓈ-M linear funding cash flow from signed quantity.
+
+    Positive quantity represents a long; negative quantity represents a short.
+    Positive results are cash received and negative results are cash paid.
+    The caller must supply the position quantity actually held at the funding
+    event timestamp and the mark price/rate from that same settled event.
+    """
+    quantity = _decimal(signed_position_qty, "signed_position_qty")
+    price = _decimal(mark_price, "funding mark_price")
+    rate = _decimal(funding_rate, "funding_rate")
+    if quantity == 0:
+        raise ValueError("signed_position_qty must be non-zero")
+    if price <= 0:
+        raise ValueError("funding mark_price must be positive")
+    return -(quantity * price * rate)
+
+
 def _fmt(value: Decimal) -> str:
     normalized = value.normalize()
     return format(normalized, "f")
