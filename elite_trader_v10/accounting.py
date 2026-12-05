@@ -589,6 +589,30 @@ def _normalize_risk_policy_config(
     return normalized
 
 
+def _validate_risk_state_against_policy(
+    state: Mapping[str, Any],
+    policy: Mapping[str, Any],
+    error_type: type[Exception],
+) -> None:
+    current = _decimal(state.get("current_equity"), "risk current_equity")
+    peak = _decimal(state.get("peak_equity"), "risk peak_equity")
+    daily_start = _decimal(state.get("daily_start_equity"), "risk daily_start_equity")
+    emergency_latched = state.get("emergency_stop_latched")
+    daily_paused = state.get("daily_loss_paused")
+    if not isinstance(emergency_latched, bool) or not isinstance(daily_paused, bool):
+        raise error_type("risk-state latch values must be booleans")
+    if peak <= 0 or daily_start <= 0:
+        raise error_type("risk-state equity references must be positive")
+    drawdown = max(Decimal("0"), (peak - current) / peak)
+    daily_loss = max(Decimal("0"), (daily_start - current) / daily_start)
+    emergency_limit = Decimal(str(policy["emergency_drawdown_pct"]))
+    daily_loss_limit = Decimal(str(policy["max_daily_loss_pct"]))
+    if drawdown >= emergency_limit and not emergency_latched:
+        raise error_type("risk-state emergency latch is inconsistent with durable hard policy")
+    if daily_loss >= daily_loss_limit and not daily_paused:
+        raise error_type("risk-state daily-loss pause is inconsistent with durable hard policy")
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -2219,6 +2243,12 @@ class AccountingLedger:
                 raise LedgerValidationError(f"mark price for {symbol} must be positive")
 
         with self._lock:
+            if risk_policy_config is not None:
+                for risk_state in risk_states_for_policy:
+                    _validate_risk_state_against_policy(
+                        risk_state, risk_policy_config, LedgerIntegrityError
+                    )
+
             state = self._conn.execute(
                 "SELECT * FROM account_state WHERE account_id = ?",
                 (self.account_id,),
@@ -2473,6 +2503,7 @@ class AccountingLedger:
             used_close_execution_contexts: set[str] = set()
             correlation_policy_config: Optional[dict[str, Any]] = None
             risk_policy_config: Optional[dict[str, Any]] = None
+            risk_states_for_policy: list[dict[str, Any]] = []
 
             for row in rows:
                 if row["account_id"] != self.account_id:
@@ -2777,6 +2808,10 @@ class AccountingLedger:
                     ).hexdigest()
                     if fingerprint != expected_fingerprint:
                         raise LedgerIntegrityError("Risk policy fingerprint mismatch")
+                    if Decimal(config["initial_balance"]) != initial:
+                        raise LedgerIntegrityError(
+                            "Risk policy initial balance does not match account initialization"
+                        )
                     risk_policy_config = config
                     continue
 
@@ -2838,6 +2873,11 @@ class AccountingLedger:
                     if (not isinstance(state.get("emergency_stop_latched"), bool)
                             or not isinstance(state.get("daily_loss_paused"), bool)):
                         raise LedgerIntegrityError("Risk-state latch values are invalid")
+                    risk_states_for_policy.append(dict(state))
+                    if risk_policy_config is not None:
+                        _validate_risk_state_against_policy(
+                            state, risk_policy_config, LedgerIntegrityError
+                        )
                     raw_day = state.get("utc_day")
                     if raw_day is not None:
                         try:
