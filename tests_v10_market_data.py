@@ -376,6 +376,37 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertFalse(state["fresh"])
         self.assertFalse(self.health.can_open_new_entries("BTCUSDT", self.now))
 
+    def test_order_book_requires_positive_integral_update_id(self):
+        for update_id in (None, 0, -1, 123.5, "bad"):
+            self.client.futures_order_book = (
+                lambda symbol, limit, update_id=update_id: {
+                    "lastUpdateId": update_id,
+                    "E": self.client.now_ms,
+                    "T": self.client.now_ms,
+                    "bids": [["100.20", "5"]],
+                    "asks": [["100.30", "6"]],
+                }
+            )
+            with self.subTest(update_id=update_id), self.assertRaises(ValueError):
+                self.adapter.get_order_book("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["order_book"]
+        self.assertIsNone(state["last_success"])
+
+    def test_order_book_rejects_more_levels_than_requested(self):
+        bids = [[str(100 - index / 100), "1"] for index in range(6)]
+        asks = [[str(101 + index / 100), "1"] for index in range(6)]
+        self.client.futures_order_book = lambda symbol, limit: {
+            "lastUpdateId": 123,
+            "E": self.client.now_ms,
+            "T": self.client.now_ms,
+            "bids": bids,
+            "asks": asks,
+        }
+        with self.assertRaisesRegex(ValueError, "bids exceed requested depth limit"):
+            self.adapter.get_order_book("BTCUSDT", limit=5)
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["order_book"]
+        self.assertIsNone(state["last_success"])
+
     def test_order_book_requires_exchange_transaction_timestamp(self):
         self.client.futures_order_book = lambda symbol, limit: {
             "lastUpdateId": 123,
