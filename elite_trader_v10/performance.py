@@ -33,6 +33,23 @@ def _fingerprint(payload: Any) -> str:
 
 
 @dataclass(frozen=True)
+class StrategyTradeEvidence:
+    position_id: str
+    strategy_id: str
+    strategy_family: str
+    symbol: str
+    timeframe: str
+    regime: str
+    closed_at: str
+    net_pnl: Decimal
+    gross_pnl: Decimal
+    fees: Decimal
+    funding: Decimal
+    risk_amount: Decimal
+    net_r: Decimal
+
+
+@dataclass(frozen=True)
 class StrategyPerformanceGroup:
     strategy_id: str
     strategy_family: str
@@ -64,6 +81,7 @@ class StrategyPerformanceReport:
     unscored_closed_count: int
     incomplete_position_count: int
     groups: tuple[StrategyPerformanceGroup, ...]
+    trades: tuple[StrategyTradeEvidence, ...]
     ledger_head_hash: str
     journal_head_hash: str
 
@@ -205,6 +223,7 @@ class StrategyPerformanceAnalyzer:
                 continue
             net_pnl = position["net_pnl"]
             attributed.append({
+                "position_id": position_id,
                 "strategy_id": strategy_id,
                 "strategy_family": strategy_family,
                 "symbol": symbol,
@@ -271,6 +290,24 @@ class StrategyPerformanceAnalyzer:
                 validation_status=validation_status,
             ))
 
+        trade_evidence = tuple(
+            StrategyTradeEvidence(
+                position_id=trade["position_id"],
+                strategy_id=trade["strategy_id"],
+                strategy_family=trade["strategy_family"],
+                symbol=trade["symbol"],
+                timeframe=trade["timeframe"],
+                regime=trade["regime"],
+                closed_at=trade["closed_at"],
+                net_pnl=trade["net_pnl"],
+                gross_pnl=trade["gross_pnl"],
+                fees=trade["fees"],
+                funding=trade["funding"],
+                risk_amount=trade["risk_amount"],
+                net_r=trade["net_r"],
+            )
+            for trade in sorted(attributed, key=lambda x: (x["closed_at"] or "", x["position_id"]))
+        )
         ledger_head = ledger_events[-1]["event_hash"] if ledger_events else "0" * 64
         journal_head = journal_events[-1].event_hash if journal_events else "0" * 64
         report_data = {
@@ -278,6 +315,19 @@ class StrategyPerformanceAnalyzer:
             "ledger_head_hash": ledger_head,
             "journal_head_hash": journal_head,
             "min_sample_count": self.min_sample_count,
+            "trade_evidence": [
+                {
+                    "position_id": trade.position_id,
+                    "strategy_id": trade.strategy_id,
+                    "symbol": trade.symbol,
+                    "timeframe": trade.timeframe,
+                    "regime": trade.regime,
+                    "closed_at": trade.closed_at,
+                    "net_pnl": format(trade.net_pnl, "f"),
+                    "net_r": format(trade.net_r, "f"),
+                }
+                for trade in trade_evidence
+            ],
             "groups": [
                 {
                     "key": (g.strategy_id, g.strategy_family, g.symbol, g.timeframe, g.regime),
@@ -302,6 +352,7 @@ class StrategyPerformanceAnalyzer:
             unscored_closed_count=unscored_count,
             incomplete_position_count=incomplete_count,
             groups=tuple(groups),
+            trades=trade_evidence,
             ledger_head_hash=ledger_head,
             journal_head_hash=journal_head,
         )

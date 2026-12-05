@@ -957,3 +957,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Ledger-audited strategy evidence verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47568860361 completed successfully. Python 3.12 and Python 3.15 each passed all 402 tests; both 25/25 concurrency stress loops passed.
 - Performance tests confirm only completed, attributed, risk-scored positions count; partial closes aggregate into one sample; open positions are excluded; evidence is segmented by exact symbol/timeframe/regime; positive expectancy remains review-required and never auto-validates a strategy.
 - Performance analyzer implementation commit: `07331acb2b66489248797e1f227b9cf19a3071f5`.
+
+
+## Continuation checkpoint — chronological walk-forward and multiple-testing validation — 2026-12-05
+- Extended performance reports with individual immutable `StrategyTradeEvidence` records sourced from completed ledger-attributed paper positions, including close time, net/gross PnL, fees, funding, approved risk, and net R.
+- Added `WalkForwardValidator` with expanding chronological training windows and contiguous, non-overlapping validation/test windows; trades are sorted by UTC close time and never randomly shuffled.
+- Validation uses realized net R after ledger-recorded fees/funding, requires positive expectancy in every train/validation/test fold, applies a maximum out-of-sample drawdown limit, and computes a one-sided sign-test p-value on OOS trades.
+- Applies Benjamini-Hochberg false-discovery-rate correction across all strategy/symbol/timeframe/regime groups tested in the same report.
+- Positive results are only `ELIGIBLE_FOR_OPERATOR_REVIEW`; no automated promotion or validation flag is granted. Insufficient samples and non-positive folds are rejected explicitly.
+- Added synthetic regression tests for chronological expanding folds, positive and negative strategies, net-vs-gross cost impact, insufficient samples, duplicate trade IDs, timezone enforcement, deterministic reports, and multiple-testing correction.
+- Next: design strategy research hypothesis evaluation and parameter-search safeguards, then connect validation outcomes to a controlled, operator-reviewed promotion/retirement registry. Do not add autonomous self-modification or live trading.

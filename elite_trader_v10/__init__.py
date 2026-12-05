@@ -36,5 +36,8 @@ __all__ += ["DecisionPipeline", "DecisionPipelineError", "DecisionPipelineJourna
 from .handoff import PaperCandidateExecutor, PaperCandidateHandoffResult, PaperHandoffError, PaperHandoffJournalError
 __all__ += ["PaperCandidateExecutor", "PaperCandidateHandoffResult", "PaperHandoffError", "PaperHandoffJournalError"]
 
-from .performance import PerformanceIntegrityError, StrategyPerformanceAnalyzer, StrategyPerformanceGroup, StrategyPerformanceReport
-__all__ += ["PerformanceIntegrityError", "StrategyPerformanceAnalyzer", "StrategyPerformanceGroup", "StrategyPerformanceReport"]
+from .performance import PerformanceIntegrityError, StrategyPerformanceAnalyzer, StrategyPerformanceGroup, StrategyPerformanceReport, StrategyTradeEvidence
+__all__ += ["PerformanceIntegrityError", "StrategyPerformanceAnalyzer", "StrategyPerformanceGroup", "StrategyPerformanceReport", "StrategyTradeEvidence"]
+
+from .validation import (StrategyValidationReport, StrategyValidationResult, ValidationInputError, WalkForwardFold, WalkForwardValidator)
+__all__ += ["StrategyValidationReport", "StrategyValidationResult", "ValidationInputError", "WalkForwardFold", "WalkForwardValidator"]

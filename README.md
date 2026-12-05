@@ -162,3 +162,14 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - History can be supplied to the strategy evaluator by exact symbol/timeframe/regime. Only closed, attributed, risk-scored trades count.
 - Positive historical expectancy is marked `EVIDENCE_REVIEW_REQUIRED`, never automatically `VALIDATED`. Small samples remain `INSUFFICIENT_SAMPLE`; negative expectancy is surfaced. Walk-forward and multiple-testing validation remain separate required work.
 - Run tests with `python -m unittest -v tests_v10_performance`.
+
+
+## Chronological walk-forward validation
+- `WalkForwardValidator` consumes only the analyzer's ledger-derived closed-trade evidence, not hand-entered or in-sample strategy scores.
+- Uses expanding chronological training windows followed by non-overlapping validation and out-of-sample test windows. It never shuffles trades.
+- Uses realized net R outcomes, so recorded entry/exit fees and funding are included; gross returns alone cannot make a strategy pass.
+- Requires positive train, validation, and test expectancy in every walk-forward fold, applies a test drawdown ceiling, and computes a one-sided sign-test p-value on out-of-sample wins/losses.
+- Applies Benjamini-Hochberg false-discovery-rate correction across all tested strategy/context groups.
+- A passing result is only `ELIGIBLE_FOR_OPERATOR_REVIEW`, never an automatic strategy promotion or `VALIDATED` status. Small samples and failed folds remain explicitly rejected/insufficient.
+- Current validation is based on completed paper-trade evidence. Candle-level backtest generation, strategy parameter search controls, and independent prospective paper validation remain separate work.
+- Run tests with `python -m unittest -v tests_v10_validation`.
