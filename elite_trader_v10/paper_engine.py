@@ -67,6 +67,7 @@ def _execution_market_snapshot(book: OrderBookSnapshot) -> dict[str, Any]:
     return {
         "symbol": book.symbol,
         "captured_at": book.captured_at.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+        "mark_price_at": book.mark_price_at.isoformat(timespec="microseconds").replace("+00:00", "Z"),
         "mark_price": format(book.mark_price, "f"),
         "bids": [
             {"price": format(level.price, "f"), "quantity": format(level.quantity, "f")}
