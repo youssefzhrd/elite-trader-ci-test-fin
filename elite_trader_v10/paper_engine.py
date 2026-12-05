@@ -80,9 +80,11 @@ class PaperTradingEngine:
     @staticmethod
     def _durable_risk_fields(state: Mapping[str, Any]) -> tuple[Any, ...]:
         return (
+            state.get("current_equity"),
             state.get("peak_equity"),
             state.get("daily_start_equity"),
             state.get("utc_day"),
+            state.get("last_update_at"),
             state.get("emergency_stop_latched"),
             state.get("daily_loss_paused"),
         )
