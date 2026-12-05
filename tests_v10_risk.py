@@ -231,7 +231,7 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertEqual(reset.daily_start_equity, __import__("decimal").Decimal("90"))
 
     def test_same_timestamp_equity_update_cannot_improve_risk_reference(self):
-        governor = RiskGovernor()
+        governor = RiskGovernor(RiskConfig(initial_balance="1000"))
         baseline_at = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
         governor.update_equity("1000", at=baseline_at)
         at = baseline_at.replace(minute=1)
