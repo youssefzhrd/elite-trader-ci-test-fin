@@ -104,6 +104,19 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_payload["execution_chunks"],
             [str(value) for value in opened.fill.order_quantities],
         )
+        self.assertEqual(entry_payload["requested_notional"], "150")
+        self.assertEqual(entry_payload["stop_price"], "98")
+        replay_fill = execution.simulate_market_order(
+            book=entry_book,
+            side="BUY",
+            quantity=opened.fill.executable_qty,
+            now=entry_at,
+        )
+        self.assertTrue(replay_fill.accepted, replay_fill.reason)
+        self.assertEqual(replay_fill.order_quantities, opened.fill.order_quantities)
+        self.assertEqual(replay_fill.filled_qty, opened.fill.filled_qty)
+        self.assertEqual(replay_fill.average_price, opened.fill.average_price)
+        self.assertEqual(replay_fill.fee_usdt, opened.fill.fee_usdt)
         retry_open = engine.open_position(**entry_args)
         self.assertFalse(retry_open.accepted)
         self.assertEqual(retry_open.reason, "ALREADY_RECORDED")
