@@ -135,6 +135,31 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100.05"})["open_position_count"], 1)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_entry_retry_with_changed_timestamp_conflicts(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        args = dict(
+            event_id="entry-timestamp-conflict",
+            position_id="position-entry-time",
+            book=self.make_book(),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        first = engine.open_position(**args)
+        self.assertTrue(first.accepted, first.reason)
+        retry = engine.open_position(**{
+            **args,
+            "book": self.make_book(captured_at=self.now + timedelta(milliseconds=500)),
+            "at": self.now + timedelta(milliseconds=500),
+        })
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_stale_market_data_blocks_entry_before_execution(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
@@ -412,6 +437,39 @@ class PaperTradingEngineTests(unittest.TestCase):
         retry = engine.close_position(**close_args)
         self.assertTrue(retry.accepted)
         self.assertEqual(retry.reason, "ALREADY_RECORDED")
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_close_retry_with_changed_timestamp_conflicts(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-open-close-time",
+            position_id="position-close-time",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.01",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        args = dict(
+            event_id="close-timestamp-conflict",
+            position_id="position-close-time",
+            book=self.make_book(),
+            mark_prices={"BTCUSDT": "100"},
+            at=self.now,
+        )
+        first = engine.close_position(**args)
+        self.assertTrue(first.accepted, first.reason)
+        retry = engine.close_position(**{
+            **args,
+            "book": self.make_book(captured_at=self.now + timedelta(milliseconds=500)),
+            "at": self.now + timedelta(milliseconds=500),
+        })
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
         self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
         self.assertTrue(ledger.verify_integrity())
 
