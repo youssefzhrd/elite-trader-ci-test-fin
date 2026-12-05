@@ -395,13 +395,22 @@ class BinanceUsdMMarketData:
         self._funding_info_lock = threading.RLock()
         self._funding_info_cache_ttl_seconds = 900.0
 
-    def get_all_symbol_rules(self) -> dict[str, SymbolTradingRules]:
-        """Fetch and validate all active USD-M symbol filters as one snapshot."""
+    def get_all_symbol_rules(
+        self,
+        expected_symbols: Optional[Iterable[str]] = None,
+    ) -> dict[str, SymbolTradingRules]:
+        """Fetch active USD-M filters and optionally require caller-owned universe coverage."""
+        expected = _expected_symbol_set(expected_symbols)
         try:
             response = self.client.futures_exchange_info()
             received_at = datetime.now(timezone.utc)
             if not isinstance(response, Mapping):
                 raise ValueError("exchange-info response must be an object")
+            exchange_time = _exchange_timestamp(
+                response.get("serverTime"), "exchange-info server time"
+            )
+            if exchange_time > received_at:
+                raise ValueError("exchange-info server time cannot be in the future")
             raw_symbols = response.get("symbols")
             if not isinstance(raw_symbols, list) or not raw_symbols:
                 raise ValueError("exchange-info symbols must be a non-empty list")
@@ -454,15 +463,23 @@ class BinanceUsdMMarketData:
                     market_max_qty=_decimal(market_filter.get("maxQty"), "market maxQty"),
                     market_step_size=_decimal(market_filter.get("stepSize"), "market stepSize"),
                     min_notional=_decimal(notional_filter.get("notional"), "minimum notional"),
-                    fetched_at=received_at,
+                    fetched_at=exchange_time,
                 )
             if not rules:
                 raise ValueError("exchange-info returned no active USD-M trading symbols")
-            # Publish freshness only after every active symbol's required filters validate.
+            missing = (expected or set()) - set(rules)
+            if missing:
+                raise ValueError(
+                    "exchange-info response missing expected active symbols: "
+                    + ", ".join(sorted(missing))
+                )
+            # Publish freshness only after every active symbol, filter, and coverage check passes.
             if not self.health.record_success_batch(
-                "symbol_rules", {symbol: None for symbol in rules}, at=received_at
+                "symbol_rules",
+                {symbol: exchange_time for symbol in rules},
+                at=received_at,
             ):
-                raise ValueError("out-of-order symbol-rule batch timestamp")
+                raise ValueError("out-of-order exchange-info server timestamp")
             return rules
         except Exception as exc:
             self.health.record_failure("symbol_rules", exc)
