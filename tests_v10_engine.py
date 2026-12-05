@@ -175,6 +175,74 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertTrue(reopened.verify_integrity())
 
+    def test_filter_change_between_entry_and_retry_conflicts_on_chunk_plan(self):
+        initial_rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+                max_symbol_rules_age_seconds=86400,
+            ),
+            symbol_rules={"BTCUSDT": initial_rules},
+        )
+        ledger = self.make_ledger("1000")
+        risk_config = RiskConfig(initial_balance="1000")
+        engine = PaperTradingEngine(ledger, RiskGovernor(risk_config), execution)
+        entry_args = dict(
+            event_id="filter-change-entry-retry",
+            position_id="filter-change-entry-position",
+            book=self.make_book(
+                bids=[("99.95", "10")],
+                asks=[("100.05", "10")],
+                captured_at=self.now - timedelta(milliseconds=100),
+            ),
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="150",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+        original_chunks = opened.fill.order_quantities
+        self.assertEqual(original_chunks, (Decimal("0.7"), Decimal("0.7")))
+        event_count = len(ledger.events())
+
+        changed_rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("0.6"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=50),
+        )
+        class RefreshedRules:
+            def get_all_symbol_rules(self):
+                return {"BTCUSDT": changed_rules}
+
+        execution.refresh_symbol_rules(RefreshedRules())
+        retry = engine.open_position(**entry_args)
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(len(ledger.events()), event_count)
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertEqual(
+            tuple(Decimal(value) for value in ledger.get_event("filter-change-entry-retry")["payload"]["execution_chunks"]),
+            original_chunks,
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_chunked_entry_and_close_plans_survive_idempotent_retries(self):
         rules = SymbolTradingRules(
             symbol="BTCUSDT", status="TRADING",
