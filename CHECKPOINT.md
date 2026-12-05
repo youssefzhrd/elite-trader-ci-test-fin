@@ -71,13 +71,15 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous chunked protective-stop partial-close/restart regression-test commit: `3070a19f1112752839e14ba58822b1d286501ea4`.
 - Previous tampered execution-chunk replay regression-test commit: `575b2967ebf03d1af2c27564f82ff28868113727`.
 - Previous changed-filter idempotent retry regression-test commit: `c6cffa3fcbc81b2653258d235f727c062e345227`.
-- Latest duplicate event-ID/different chunk-plan regression-test commit: `f336ae57db7b012b21d33fbf05de2d6edf629f26`.
-- Latest legacy no-chunk-metadata replay regression-test commit: `325fae8ad8964cdb663ac03f5c30f969dac165ee`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47538203372
-- Run ID: `47538203372`
+- Previous duplicate event-ID/different chunk-plan regression-test commit: `f336ae57db7b012b21d33fbf05de2d6edf629f26`.
+- Previous legacy open-event replay compatibility test commit: `325fae8ad8964cdb663ac03f5c30f969dac165ee`.
+- Latest legacy close-event replay compatibility test commit: `d4e09fd2dbafd7eacd21f215b9daf305f312f156`.
+- Latest changed-filter close-retry regression-test commit: `6774fbb127233af30a2ea381a6c8e9feb34e2a53`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47538325630
+- Run ID: `47538325630`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 184 unit tests passed on each Python version.
+- 186 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -166,7 +168,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Ledger API rejects reuse of an entry or close event ID with a different chunk plan, replay rejects chunk sums that do not match executable quantity, and a historical open event with no `execution_chunks` replays through the single-chunk fallback. Next test legacy close-event replay and changed-filter close retries, including a partial close event, to ensure both entry and exit idempotency are symmetric.
+4. Both legacy open and legacy close events without `execution_chunks` replay successfully through the single-chunk fallback. Ledger event-ID reuse with altered chunk arrays is rejected for both entry and close. Changed-filter close retry is also rejected without mutating the already-closed ledger when the recomputed chunk plan differs. Next review whether chunk plan metadata needs explicit per-order fill allocation (not only planned quantities) for partial-depth batches, and ensure the accounting report remains correct under partial fills across multiple chunks.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
