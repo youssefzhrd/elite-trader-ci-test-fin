@@ -30,13 +30,15 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous engine freshness implementation commit: `27a9f33f1b64487f445166b91fcf54086a41ffe4`.
 - Previous protective-stop audit implementation commit: `4c15789b4afb6e1d8e31410fb05d535345b356ab`.
 - Previous protective-stop regression-test commit: `409a095dad37cafd7f5a8d3aab7b8e9b4ecc5d70`.
-- Latest close-path stale-book implementation commit: `ab7b85d89719e7e50286b8da7eec6591ddbc4d92`.
-- Latest close-path regression-test commit: `d28e35f1550d2aa1125bed3bf7b76cc2f0a5c947`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533441512
-- Run ID: `47533441512`
+- Previous close-path stale-book implementation commit: `ab7b85d89719e7e50286b8da7eec6591ddbc4d92`.
+- Previous close-path regression-test commit: `d28e35f1550d2aa1125bed3bf7b76cc2f0a5c947`.
+- Latest idempotent-entry snapshot implementation commit: `0a293d893bca0a786283c4c2c1926d8463b551cf`.
+- Latest idempotent-entry regression-test commit: `ed45d3a1d6d069aae984b96b59df259a76dcad44`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533495353
+- Run ID: `47533495353`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 149 unit tests passed on each Python version.
+- 150 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -67,6 +69,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - When a caller supplies a mark price for the book's symbol, `_marks_with_book` preserves that explicit mark instead of overwriting it with the order-book snapshot's mark.
 - Protective-stop execution now calls `close_position` with close-all intent (`quantity=None`), so its audit event records `close_all=true` while preserving the requested remaining quantity even when visible depth only permits a partial fill.
 - A stale exit book is no longer used as a fallback mark when `close_position` builds a rejected-result snapshot; if no independent mark was supplied, the snapshot correctly remains accounting-incomplete instead of displaying PnL from stale depth data.
+- Idempotent entry retries apply the same freshness-aware mark fallback: a stale retry book cannot contaminate the returned snapshot with a stale mark, while a fresh explicit mark remains authoritative.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
 - Append-only hash-chain and projection replay integrity checks pass.
 
@@ -112,7 +115,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Close-path stale-book snapshot handling is now hardened: a stale exit book cannot supply a fallback mark in the returned snapshot, and the position remains open with accounting marked incomplete if no separate mark is available. Continue auditing idempotent retry snapshots, protective-stop restart semantics, partial-depth fill accounting, level walking, and spread/slippage constraints.
+4. Freshness-aware entry and exit snapshots are now covered, including stale idempotent entry retries. Continue validating protective-stop partial-fill/restart close-all audit semantics and retry behavior, then finish the partial-depth fill, price-level walking, and spread/slippage audit.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
