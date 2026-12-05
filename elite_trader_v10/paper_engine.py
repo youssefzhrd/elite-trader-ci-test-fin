@@ -64,7 +64,9 @@ def _fmt(value: Decimal) -> str:
 
 
 def _execution_context_snapshot(
-    execution: PaperExecutionSimulator, symbol: str
+    execution: PaperExecutionSimulator,
+    symbol: str,
+    book: Optional[OrderBookSnapshot] = None,
 ) -> dict[str, Any]:
     config = execution.config
     config_data = {
@@ -92,18 +94,35 @@ def _execution_context_snapshot(
         "market_step_size": format(rules.market_step_size, "f"),
         "min_notional": format(rules.min_notional, "f"),
     }
-    return {
+    snapshot = {
         "model_version": PAPER_EXECUTION_MODEL_VERSION,
         "config": config_data,
         "symbol_rules": rules_data,
     }
+    if book is not None:
+        snapshot["market_snapshot"] = {
+            "symbol": book.symbol,
+            "captured_at": book.captured_at.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+            "mark_price": format(book.mark_price, "f"),
+            "bids": [
+                {"price": format(level.price, "f"), "quantity": format(level.quantity, "f")}
+                for level in book.bids
+            ],
+            "asks": [
+                {"price": format(level.price, "f"), "quantity": format(level.quantity, "f")}
+                for level in book.asks
+            ],
+        }
+    return snapshot
 
 
 def _execution_context_fingerprint(
-    execution: PaperExecutionSimulator, symbol: str
+    execution: PaperExecutionSimulator,
+    symbol: str,
+    book: Optional[OrderBookSnapshot] = None,
 ) -> str:
     encoded = json.dumps(
-        _execution_context_snapshot(execution, symbol),
+        _execution_context_snapshot(execution, symbol, book),
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -363,7 +382,7 @@ class PaperTradingEngine:
                 and (
                     recorded_execution_context is None
                     or recorded_execution_context
-                    == _execution_context_fingerprint(self.execution, book.symbol)
+                    == _execution_context_fingerprint(self.execution, book.symbol, book)
                 )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("entry_price"), "recorded entry price")
@@ -491,7 +510,7 @@ class PaperTradingEngine:
                 ),
                 execution_order_fills=_serialize_order_fills(fill.order_fills),
                 execution_context=_execution_context_snapshot(
-                    self.execution, book.symbol
+                    self.execution, book.symbol, book
                 ),
                 execution_context_fingerprint=_execution_context_fingerprint(
                     self.execution, book.symbol
