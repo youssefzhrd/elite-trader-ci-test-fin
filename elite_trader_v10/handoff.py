@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any, Mapping, Optional
 
 from .execution import OrderBookSnapshot
-from .journal import DecisionJournal, JournalAppend
+from .journal import DecisionJournal, JournalAppend, JournalConflictError
 from .lifecycle import StrategyLifecycleManager
 from .paper_engine import PaperEngineResult, PaperTradingEngine
 from .pipeline import DecisionPipelineResult
@@ -60,17 +60,11 @@ class PaperCandidateExecutor:
         return tuple(result)
 
     def _find_pending_requests(self) -> set[str]:
-        requests: set[str] = set()
-        results: set[str] = set()
-        for event in self._all_events():
-            payload = event.payload
-            if event.event_type == "PAPER_EXECUTION_REQUEST":
-                requests.add(str(payload.get("engine_event_id", "")))
-            elif event.event_type == "PAPER_EXECUTION_RESULT":
-                engine_event_id = str(payload.get("engine_event_id", ""))
-                if event.event_id == f"paper-result:{engine_event_id}":
-                    results.add(engine_event_id)
-        return {value for value in requests - results if value}
+        return {
+            str(event.payload["engine_event_id"])
+            for event in self.journal.unresolved_paper_execution_requests()
+            if event.payload.get("engine_event_id")
+        }
 
     @staticmethod
     def _result(
@@ -133,6 +127,12 @@ class PaperCandidateExecutor:
             raise ValueError("position_id must be non-empty")
         if not isinstance(allow_unvalidated_paper, bool):
             raise ValueError("allow_unvalidated_paper must be boolean")
+        try:
+            self._pending_engine_event_ids = self._find_pending_requests()
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "decision journal is unavailable; paper engine was not called"
+            ) from exc
         if self._pending_engine_event_ids:
             return self._result(
                 candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED", None,
@@ -232,10 +232,24 @@ class PaperCandidateExecutor:
             },
         )
         try:
-            self.journal.append(request)
+            self.journal.reserve_paper_execution_request(request)
+        except JournalConflictError:
+            try:
+                self._pending_engine_event_ids = self._find_pending_requests()
+                existing_result = self._existing_result(event_id, candidate_id)
+            except Exception as exc:
+                raise PaperHandoffJournalError(
+                    "paper-engine request reservation could not be reconciled; engine was not called"
+                ) from exc
+            if existing_result is not None:
+                return existing_result
+            return self._result(
+                candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED", None,
+                "PENDING_RECONCILIATION", (), True,
+            )
         except Exception as exc:
             raise PaperHandoffJournalError(
-                "paper-engine handoff request was not durably journaled; engine was not called"
+                "paper-engine handoff request was not durably reserved; engine was not called"
             ) from exc
         self._pending_engine_event_ids.add(event_id)
 
@@ -347,19 +361,77 @@ class PaperCandidateExecutor:
             ) from exc
         return self._result(candidate_id, False, reason, None, "COMPLETE", (journal_id,))
 
+    @staticmethod
+    def _request_matches_ledger_event(request: Mapping[str, Any], ledger_event: Mapping[str, Any]) -> bool:
+        if ledger_event.get("event_type") != "POSITION_OPENED":
+            return False
+        payload = ledger_event.get("payload")
+        if not isinstance(payload, Mapping):
+            return False
+        for field in ("position_id", "symbol", "side"):
+            expected = request.get(field)
+            actual = payload.get(field)
+            if field == "symbol":
+                expected = str(expected or "").upper()
+                actual = str(actual or "").upper()
+            elif field == "side":
+                expected = str(expected or "").upper()
+                actual = str(actual or "").upper()
+            if expected != actual:
+                return False
+        for field in ("stop_price", "requested_notional"):
+            expected = request.get(field)
+            actual = payload.get(field)
+            if expected is None or actual is None:
+                if expected is not actual:
+                    return False
+                continue
+            try:
+                if Decimal(str(expected)) != Decimal(str(actual)):
+                    return False
+            except Exception:
+                return False
+        return True
+
     def reconcile_pending(self, engine: PaperTradingEngine) -> tuple[Mapping[str, Any], ...]:
         if not isinstance(engine, PaperTradingEngine):
             raise TypeError("engine must be the independent PaperTradingEngine")
         self.journal.verify_integrity()
         engine.ledger.verify_integrity()
+        pending_requests = self.journal.unresolved_paper_execution_requests()
+        self._pending_engine_event_ids = {
+            str(event.payload["engine_event_id"])
+            for event in pending_requests
+            if event.payload.get("engine_event_id")
+        }
         reconciled = []
-        for engine_event_id in sorted(self._pending_engine_event_ids):
+        for request_event in pending_requests:
+            request_payload = dict(request_event.payload)
+            engine_event_id = str(request_payload["engine_event_id"])
             ledger_event = engine.ledger.get_event(engine_event_id)
+            if ledger_event is None:
+                # Absence is not proof that the engine never ran: another process
+                # may still be between the durable request and its ledger commit.
+                reconciled.append({
+                    "engine_event_id": engine_event_id,
+                    "status": "OPERATOR_DECISION_REQUIRED",
+                    "ledger_event_type": None,
+                    "reconciled_from": "verified_accounting_ledger",
+                })
+                continue
+            if not self._request_matches_ledger_event(request_payload, ledger_event):
+                raise PaperHandoffError(
+                    "ledger event does not match its durable paper execution request"
+                )
             payload = {
                 "engine_event_id": engine_event_id,
-                "status": "LEDGER_EVENT_FOUND" if ledger_event is not None else "NO_LEDGER_EVENT",
-                "ledger_event_type": None if ledger_event is None else ledger_event.get("event_type"),
-                "ledger_event": None if ledger_event is None else ledger_event,
+                "candidate_id": request_payload.get("candidate_id"),
+                "position_id": request_payload.get("position_id"),
+                "accepted": True,
+                "reason": "RECOVERED_FROM_LEDGER",
+                "status": "LEDGER_EVENT_FOUND",
+                "ledger_event_type": ledger_event.get("event_type"),
+                "ledger_event": ledger_event,
                 "reconciled_from": "verified_accounting_ledger",
             }
             self.journal.append(JournalAppend(
@@ -368,9 +440,13 @@ class PaperCandidateExecutor:
                 payload=payload,
             ))
             reconciled.append(payload)
-        self._pending_engine_event_ids.clear()
+        self._pending_engine_event_ids = self._find_pending_requests()
         return tuple(reconciled)
 
     @property
     def reconciliation_required(self) -> bool:
+        try:
+            self._pending_engine_event_ids = self._find_pending_requests()
+        except Exception:
+            return True
         return bool(self._pending_engine_event_ids)

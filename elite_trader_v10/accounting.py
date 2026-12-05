@@ -2125,7 +2125,7 @@ class AccountingLedger:
                 "source_event_id requires a position_id and settlement_details"
             )
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested_transaction = self._begin_write_locked("record_funding")
             try:
                 normalized_settlement = None
                 if settlement_details is not None:
@@ -2183,7 +2183,7 @@ class AccountingLedger:
                             raise LedgerValidationError(
                                 "event_id was reused with a different funding timestamp"
                             )
-                        self._conn.execute("ROLLBACK")
+                        self._rollback_write_locked(nested_transaction, "record_funding")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
                 if source_event_id is not None:
@@ -2246,10 +2246,10 @@ class AccountingLedger:
                     """,
                     (_fmt(cash), _fmt(realized), self.account_id),
                 )
-                self._conn.execute("COMMIT")
+                self._commit_write_locked(nested_transaction, "record_funding")
                 return True
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback_write_locked(nested_transaction, "record_funding")
                 raise
 
     def apply_funding_observation(
@@ -2392,6 +2392,43 @@ class AccountingLedger:
             "missing_mark_symbols": sorted(set(missing)),
             "accounting_complete": complete_marks,
         }
+
+    def read_consistent_snapshot(
+        self, mark_prices: Optional[Mapping[str, Any]] = None
+    ) -> dict[str, Any]:
+        """Capture integrity, account projection, and ledger head in one SQLite snapshot."""
+        with self._lock:
+            nested = self._conn.in_transaction
+            savepoint = "dashboard_consistent_snapshot"
+            if nested:
+                self._conn.execute(f"SAVEPOINT {savepoint}")
+            else:
+                self._conn.execute("BEGIN")
+            try:
+                integrity = bool(self.verify_integrity())
+                accounting = self.snapshot(mark_prices)
+                head = self._conn.execute(
+                    "SELECT sequence, event_hash FROM ledger_events "
+                    "ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+                result = {
+                    "integrity": integrity,
+                    "accounting": accounting,
+                    "head_sequence": 0 if head is None else int(head["sequence"]),
+                    "head_hash": "0" * 64 if head is None else str(head["event_hash"]),
+                }
+                if nested:
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                else:
+                    self._conn.execute("COMMIT")
+                return result
+            except Exception:
+                if nested:
+                    self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                elif self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     def reconcile_cash(
         self,

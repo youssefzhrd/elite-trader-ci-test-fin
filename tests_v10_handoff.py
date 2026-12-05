@@ -1,15 +1,18 @@
 """Tests for explicit, fail-closed candidate-to-paper-engine handoff."""
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
+import threading
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import MappingProxyType
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.execution import ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator
-from elite_trader_v10.handoff import PaperCandidateExecutor, PaperHandoffJournalError
+from elite_trader_v10.handoff import PaperCandidateExecutor, PaperHandoffError, PaperHandoffJournalError
 from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.strategies import StrategyEvaluator, StrategyRegistry
@@ -231,10 +234,18 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
-    def test_pending_request_blocks_new_candidates_until_reconciled(self):
+    def test_pending_request_blocks_new_candidates_until_operator_resolves_unknown_outcome(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": "orphan-engine-event", "candidate_id": "old-candidate"},
+            {
+                "engine_event_id": "orphan-engine-event",
+                "candidate_id": "old-candidate",
+                "position_id": "orphan-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+                "stop_price": "100",
+                "requested_notional": "20",
+            },
             int(self.cycle.created_at.timestamp() * 1000),
         ))
         executor = PaperCandidateExecutor(self.journal)
@@ -247,8 +258,146 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertFalse(blocked.accepted)
         self.assertEqual(blocked.reason, "JOURNAL_RECONCILIATION_REQUIRED")
         reconciled = executor.reconcile_pending(self.engine)
-        self.assertEqual(reconciled[0]["status"], "NO_LEDGER_EVENT")
-        self.assertFalse(executor.reconciliation_required)
+        self.assertEqual(reconciled[0]["status"], "OPERATOR_DECISION_REQUIRED")
+        self.assertTrue(executor.reconciliation_required)
+        self.assertEqual(
+            len(self.journal.unresolved_paper_execution_requests()), 1
+        )
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_executor_refreshes_pending_requests_created_after_initialization(self):
+        executor = PaperCandidateExecutor(self.journal)
+        self.journal.append(JournalAppend(
+            "paper-request:external-request", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": "external-request",
+                "candidate_id": "external-candidate",
+                "position_id": "external-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+                "stop_price": "100",
+                "requested_notional": "20",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        blocked = executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="must-not-run", position_id="must-not-run-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertFalse(blocked.accepted)
+        self.assertEqual(blocked.reason, "JOURNAL_RECONCILIATION_REQUIRED")
+        self.assertTrue(executor.reconciliation_required)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
+    def test_concurrent_executors_reserve_one_request_and_reconciler_never_finalizes_inflight_work(self):
+        executors = (self.executor, PaperCandidateExecutor(self.journal))
+        reserve_barrier = threading.Barrier(2)
+        engine_entered = threading.Event()
+        release_engine = threading.Event()
+        original_reserve = self.journal.reserve_paper_execution_request
+        original_open = self.engine.open_position
+
+        def synchronized_reserve(item):
+            reserve_barrier.wait(timeout=5)
+            return original_reserve(item)
+
+        def paused_open(**kwargs):
+            engine_entered.set()
+            if not release_engine.wait(timeout=5):
+                raise TimeoutError("test did not release the in-flight paper engine")
+            return original_open(**kwargs)
+
+        args = (
+            dict(event_id="parallel-handoff-a", position_id="parallel-position-a"),
+            dict(event_id="parallel-handoff-b", position_id="parallel-position-b"),
+        )
+        try:
+            with patch.object(self.journal, "reserve_paper_execution_request", side_effect=synchronized_reserve), \
+                 patch.object(self.engine, "open_position", side_effect=paused_open):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures = [
+                        pool.submit(
+                            executors[index].execute_selected,
+                            self.pipeline_result, self.candidate_id, self.engine,
+                            **args[index], allow_unvalidated_paper=True,
+                        )
+                        for index in range(2)
+                    ]
+                    self.assertTrue(engine_entered.wait(timeout=5))
+                    done, pending = wait(futures, timeout=5, return_when=FIRST_COMPLETED)
+                    self.assertEqual(len(done), 1)
+                    in_flight = executors[0] if not futures[0].done() else executors[1]
+                    unresolved = in_flight.reconcile_pending(self.engine)
+                    self.assertEqual(unresolved[0]["status"], "OPERATOR_DECISION_REQUIRED")
+                    self.assertTrue(in_flight.reconciliation_required)
+                    release_engine.set()
+                    results = [future.result(timeout=5) for future in futures]
+        finally:
+            release_engine.set()
+        self.assertEqual(sum(result.accepted for result in results), 1)
+        self.assertEqual(
+            sum(result.reason == "JOURNAL_RECONCILIATION_REQUIRED" for result in results), 1
+        )
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
+        self.assertFalse(self.executor.reconciliation_required)
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_reconcile_recovers_ledger_open_after_result_journal_failure(self):
+        original_append_batch = self.journal.append_batch
+
+        def fail_result_batch(items):
+            entries = tuple(items)
+            if any(item.event_type == "PAPER_EXECUTION_RESULT" for item in entries):
+                raise RuntimeError("simulated result journal outage")
+            return original_append_batch(entries)
+
+        with patch.object(self.journal, "append_batch", side_effect=fail_result_batch):
+            first = self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="result-write-failure", position_id="result-write-position",
+                requested_notional="20", allow_unvalidated_paper=True,
+            )
+        self.assertTrue(first.accepted)
+        self.assertEqual(first.reason, "JOURNAL_RECONCILIATION_REQUIRED")
+        self.assertTrue(self.executor.reconciliation_required)
+        recovered = self.executor.reconcile_pending(self.engine)
+        self.assertEqual(recovered[0]["status"], "LEDGER_EVENT_FOUND")
+        self.assertEqual(recovered[0]["reason"], "RECOVERED_FROM_LEDGER")
+        self.assertFalse(self.executor.reconciliation_required)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_reconcile_rejects_ledger_event_that_does_not_match_request(self):
+        self.journal.append(JournalAppend(
+            "paper-request:mismatched-event", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": "mismatched-event",
+                "candidate_id": "candidate-x",
+                "position_id": "requested-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+                "stop_price": "100",
+                "requested_notional": "20",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        self.ledger.record_position_open(
+            event_id="mismatched-event",
+            position_id="different-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.1",
+            entry_price="115",
+            entry_fee="0",
+            stop_price="100",
+            occurred_at=self.cycle.created_at.isoformat(),
+            requested_notional="20",
+        )
+        executor = PaperCandidateExecutor(self.journal)
+        with self.assertRaises(PaperHandoffError):
+            executor.reconcile_pending(self.engine)
+        self.assertTrue(executor.reconciliation_required)
         self.assertTrue(self.journal.verify_integrity())
 
 

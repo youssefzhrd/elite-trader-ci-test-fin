@@ -1,5 +1,6 @@
 """Tests for the append-only hash-chained decision journal."""
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -135,6 +136,80 @@ class DecisionJournalTests(unittest.TestCase):
         self.assertEqual(self.journal.read()[0].event_hash, original.event_hash)
         self.assertEqual(correction.sequence, 2)
         self.assertTrue(self.journal.verify_integrity())
+
+    def test_consistent_dashboard_snapshot_keeps_journal_head_and_events_on_one_read_view(self):
+        self.journal.append(JournalAppend(
+            "initial-dashboard-event", "SCAN_CYCLE", {"cycle": "first"}, 1000
+        ))
+        writer = DecisionJournal(self.path)
+        self.addCleanup(writer.close)
+        captured = threading.Event()
+        release = threading.Event()
+        original_read = self.journal.read
+
+        def paused_read(*, after_sequence=0, limit=1000):
+            result = original_read(after_sequence=after_sequence, limit=limit)
+            captured.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test did not release consistent journal snapshot")
+            return result
+
+        self.journal.read = paused_read
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self.journal.read_consistent_snapshot, recent_limit=10)
+            self.assertTrue(captured.wait(timeout=5))
+            writer.append(JournalAppend(
+                "concurrent-dashboard-event", "SCAN_CYCLE", {"cycle": "second"}, 2000
+            ))
+            release.set()
+            view = future.result(timeout=5)
+
+        self.assertTrue(view["integrity"])
+        self.assertEqual(view["event_count"], 1)
+        self.assertEqual(view["head_sequence"], 1)
+        self.assertEqual(tuple(event.event_id for event in view["recent_events"]), (
+            "initial-dashboard-event",
+        ))
+        after = self.journal.read_consistent_snapshot(recent_limit=10)
+        self.assertEqual(after["event_count"], 2)
+        self.assertEqual(after["head_sequence"], 2)
+        self.assertEqual(after["recent_events"][-1].event_id, "concurrent-dashboard-event")
+        self.assertTrue(after["integrity"])
+
+    def test_duplicate_engine_event_id_requests_fail_closed(self):
+        self.journal.append_batch((
+            JournalAppend(
+                "paper-request:duplicate-engine-id",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": "duplicate-engine-id"},
+                1000,
+            ),
+            JournalAppend(
+                "paper-request:duplicate-engine-id-alias",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": "duplicate-engine-id"},
+                2000,
+            ),
+        ))
+        with self.assertRaises(JournalIntegrityError):
+            self.journal.unresolved_paper_execution_requests()
+        with self.assertRaises(JournalIntegrityError):
+            self.journal.reserve_paper_execution_request(JournalAppend(
+                "paper-request:new-engine-id",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": "new-engine-id"},
+                3000,
+            ))
+
+    def test_malformed_paper_request_identity_fails_closed(self):
+        self.journal.append(JournalAppend(
+            "paper-request:missing-engine-id",
+            "PAPER_EXECUTION_REQUEST",
+            {"candidate_id": "candidate-without-engine-id"},
+            1000,
+        ))
+        with self.assertRaises(JournalIntegrityError):
+            self.journal.unresolved_paper_execution_requests()
 
     def test_concurrent_appends_remain_sequential_and_valid(self):
         def append_one(index):

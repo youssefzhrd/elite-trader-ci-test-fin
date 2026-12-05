@@ -275,6 +275,121 @@ class DecisionJournal:
                 appended.append(self._row_to_event(row))
         return tuple(appended)
 
+    def reserve_paper_execution_request(self, item: JournalAppend) -> JournalEvent:
+        """Atomically refuse overlapping handoffs and durably reserve one paper request.
+
+        The unresolved-request check and insert share one BEGIN IMMEDIATE transaction,
+        so separate executor instances/processes cannot both reserve overlapping work.
+        """
+        event_id, event_type, payload_json, occurred_at_ms = self._validate_append(item)
+        if event_type != "PAPER_EXECUTION_REQUEST":
+            raise JournalValidationError("reservation requires a PAPER_EXECUTION_REQUEST")
+        payload = json.loads(payload_json)
+        engine_event_id = payload.get("engine_event_id")
+        if not isinstance(engine_event_id, str) or not engine_event_id.strip():
+            raise JournalValidationError("paper request requires a non-empty engine_event_id")
+        if event_id != f"paper-request:{engine_event_id}":
+            raise JournalValidationError("paper request event_id must match its engine_event_id")
+
+        with self._write_transaction():
+            self.verify_integrity()
+            rows = self._conn.execute(
+                "SELECT event_id, event_type, payload_json FROM decision_events "
+                "WHERE event_type IN ('PAPER_EXECUTION_REQUEST', 'PAPER_EXECUTION_RESULT') "
+                "ORDER BY sequence"
+            ).fetchall()
+            requests: dict[str, str] = {}
+            completed: set[str] = set()
+            for row in rows:
+                row_payload = json.loads(row["payload_json"])
+                row_engine_event_id = row_payload.get("engine_event_id")
+                if not isinstance(row_engine_event_id, str) or not row_engine_event_id:
+                    raise JournalIntegrityError(
+                        "paper execution journal event is missing engine_event_id"
+                    )
+                if row["event_type"] == "PAPER_EXECUTION_REQUEST":
+                    if row["event_id"] != f"paper-request:{row_engine_event_id}":
+                        raise JournalIntegrityError(
+                            "paper execution request event_id does not match engine_event_id"
+                        )
+                    if row_engine_event_id in requests:
+                        raise JournalIntegrityError(
+                            "multiple paper execution requests use the same engine_event_id"
+                        )
+                    requests[row_engine_event_id] = str(row["event_id"])
+                elif row["event_id"] == f"paper-result:{row_engine_event_id}":
+                    completed.add(row_engine_event_id)
+                elif row["event_id"] != f"paper-preflight:{row_engine_event_id}":
+                    raise JournalIntegrityError(
+                        "paper execution result event_id does not match engine_event_id"
+                    )
+            pending = set(requests) - completed
+            if pending:
+                raise JournalConflictError(
+                    "another paper execution request is unresolved; reconciliation is required"
+                )
+            existing = self._conn.execute(
+                "SELECT 1 FROM decision_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
+            if existing is not None:
+                raise JournalConflictError("paper execution request event_id already exists")
+
+            previous = self._conn.execute(
+                "SELECT sequence, event_hash FROM decision_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            sequence = 1 if previous is None else int(previous["sequence"]) + 1
+            prev_hash = ZERO_HASH if previous is None else str(previous["event_hash"])
+            event_hash = _hash_event(
+                self.journal_id, sequence, event_id, event_type,
+                occurred_at_ms, payload_json, prev_hash,
+            )
+            self._conn.execute(
+                "INSERT INTO decision_events(event_id, event_type, occurred_at_ms, payload_json, prev_hash, event_hash) "
+                "VALUES(?, ?, ?, ?, ?, ?)",
+                (event_id, event_type, occurred_at_ms, payload_json, prev_hash, event_hash),
+            )
+            row = self._conn.execute(
+                "SELECT * FROM decision_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
+            return self._row_to_event(row)
+
+    def unresolved_paper_execution_requests(self) -> tuple[JournalEvent, ...]:
+        """Return a single-statement snapshot of requests without their exact result event."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM decision_events "
+                "WHERE event_type IN ('PAPER_EXECUTION_REQUEST', 'PAPER_EXECUTION_RESULT') "
+                "ORDER BY sequence"
+            ).fetchall()
+        requests: dict[str, JournalEvent] = {}
+        completed: set[str] = set()
+        for row in rows:
+            event = self._row_to_event(row)
+            engine_event_id = event.payload.get("engine_event_id")
+            if not isinstance(engine_event_id, str) or not engine_event_id:
+                raise JournalIntegrityError(
+                    "paper execution journal event is missing engine_event_id"
+                )
+            if event.event_type == "PAPER_EXECUTION_REQUEST":
+                if event.event_id != f"paper-request:{engine_event_id}":
+                    raise JournalIntegrityError(
+                        "paper execution request event_id does not match engine_event_id"
+                    )
+                if engine_event_id in requests:
+                    raise JournalIntegrityError(
+                        "multiple paper execution requests use the same engine_event_id"
+                    )
+                requests[engine_event_id] = event
+            elif event.event_id == f"paper-result:{engine_event_id}":
+                completed.add(engine_event_id)
+            elif event.event_id != f"paper-preflight:{engine_event_id}":
+                raise JournalIntegrityError(
+                    "paper execution result event_id does not match engine_event_id"
+                )
+        return tuple(
+            requests[key] for key in sorted(requests) if key not in completed
+        )
+
     @staticmethod
     def _row_to_event(row: sqlite3.Row) -> JournalEvent:
         return JournalEvent(
@@ -298,6 +413,50 @@ class DecisionJournal:
                 (after_sequence, limit),
             ).fetchall()
             return tuple(self._row_to_event(row) for row in rows)
+
+    def read_consistent_snapshot(self, *, recent_limit: int = 10) -> dict[str, Any]:
+        """Capture journal integrity, head, recent events, and pending requests atomically."""
+        if isinstance(recent_limit, bool) or not isinstance(recent_limit, int) or not 1 <= recent_limit <= 10000:
+            raise JournalValidationError("recent_limit must be between 1 and 10000")
+        with self._lock:
+            nested = self._conn.in_transaction
+            savepoint = "dashboard_consistent_snapshot"
+            if nested:
+                self._conn.execute(f"SAVEPOINT {savepoint}")
+            else:
+                self._conn.execute("BEGIN")
+            try:
+                integrity = bool(self.verify_integrity())
+                count = self.event_count
+                recent = (
+                    self.read(after_sequence=max(0, count - recent_limit), limit=recent_limit)
+                    if count else ()
+                )
+                head = self._conn.execute(
+                    "SELECT sequence, event_hash FROM decision_events "
+                    "ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+                pending = self.unresolved_paper_execution_requests()
+                result = {
+                    "integrity": integrity,
+                    "event_count": count,
+                    "recent_events": recent,
+                    "head_sequence": 0 if head is None else int(head["sequence"]),
+                    "head_hash": ZERO_HASH if head is None else str(head["event_hash"]),
+                    "pending_requests": pending,
+                }
+                if nested:
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                else:
+                    self._conn.execute("COMMIT")
+                return result
+            except Exception:
+                if nested:
+                    self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                elif self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     def verify_integrity(self) -> bool:
         with self._lock:

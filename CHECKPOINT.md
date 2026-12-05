@@ -1133,3 +1133,51 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Serialization is explicit and allowlisted. Unknown market-health keys, API keys, secrets, passwords, and tokens are not serialized; unsupported value types and non-finite numbers fail closed.
 - Added tests for schema sections/version, JSON round-trip, secret-field exclusion, non-finite values, and type validation.
 - This is not yet an HTTP server or finished Windows/iPhone UI. The next product layer is a read-only local API boundary and responsive frontend, followed by packaging/security/device tests.
+
+
+## Continuation checkpoint — compound paper-engine atomicity and nested funding fix — 2026-12-06
+- Added the existing cross-process SQLite atomic-operation guard to `mark_to_market`, `update_stop`, `apply_funding_observation`, and `apply_funding`, keeping each compound read/validate/risk-refresh/write sequence under one `BEGIN IMMEDIATE` reservation.
+- Confirmed `AccountingLedger.atomic_write()` supports nested savepoints. The first PR CI run exposed that `record_funding()` still used raw `BEGIN IMMEDIATE`/COMMIT/ROLLBACK and therefore failed when called inside the new engine-level transaction.
+- Corrected `record_funding()` to use `_begin_write_locked`, `_commit_write_locked`, and `_rollback_write_locked`. Duplicate retries roll back only the nested savepoint; successful funding writes release the savepoint; failures preserve outer rollback behavior.
+- Updated the paper-core workflow to run on feature-branch pushes (`fix/**`) so changes can be validated without merging to main.
+- Initial CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47575426771 failed on both Python versions with two nested-transaction errors in direct funding and staged funding application; the failure was diagnosed and fixed.
+- Corrected CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47575754218 completed successfully. Python 3.12 and Python 3.15 compile and full unit-test steps passed; both versions also passed all 25/25 repeated concurrency stress runs.
+- Funding transaction fix commit: `b9aaa6fb66c3213baefa921cf3efc6fd88250673`; feature-branch CI trigger commit: `c0f330f9259e3fce5f42122058d67d0b3958ae16`.
+- Current PR: https://github.com/youssefzhrd/elite-trader-ci-test-fin/pull/1 (draft; not merged). CI success validates this isolated paper-core suite only, not profitability, live safety, or completion of the full Windows/iPhone product.
+- Next: audit handoff crash recovery and atomic request reservation across multiple executor instances/processes; then implement consistent same-transaction dashboard snapshots. Keep unresolved execution requests fail-closed and do not auto-finalize missing ledger events while an execution could still be in flight.
+
+
+## Continuation checkpoint — paper handoff crash recovery and consistent dashboard reads — 2026-12-06
+### Atomic engine accounting
+- Protected `mark_to_market`, `update_stop`, `apply_funding_observation`, and `apply_funding` with the existing cross-process ledger atomic-operation boundary.
+- The first CI run exposed that `record_funding()` used raw `BEGIN IMMEDIATE` while nested inside the engine transaction. It now uses the ledger's nested savepoint helpers, preserving duplicate-retry and rollback behavior.
+- Verified in CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47575754218 (Python 3.12/3.15 unit suites and 25/25 concurrency stress repetitions passed) and checkpoint follow-up run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47575826196 (both versions passed).
+
+### Durable paper-handoff reservation and recovery
+- Added `DecisionJournal.reserve_paper_execution_request()`: the unresolved-request scan and request insert occur in one `BEGIN IMMEDIATE` transaction, preventing separate executor processes from both reserving overlapping work.
+- Executor pending state is refreshed from durable journal events instead of relying on its initialization-time cache.
+- A missing ledger event is now `OPERATOR_DECISION_REQUIRED`, not a final `NO_LEDGER_EVENT`; the request remains pending and blocks further handoffs because another process may still be in flight.
+- When a ledger `POSITION_OPENED` event exists, recovery verifies position ID, symbol, side, stop price, and requested notional against the original request before appending the exact result event. Mismatches remain unresolved and raise an integrity error.
+- Dashboard health now derives pending reconciliation directly from the journal, even when no executor instance is attached.
+- Added regressions for external requests after executor initialization, concurrent executor reservations, a reconciler racing an in-flight engine operation, result-journal failure after ledger commit, mismatched request/ledger events, and dashboard blocking without an executor.
+- Verified in CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47576008922: Python 3.12/3.15 compile and unit-test steps passed, with 25/25 concurrency stress repetitions on each version.
+
+### Transactionally consistent dashboard snapshots
+- Added `AccountingLedger.read_consistent_snapshot()` to capture integrity, account projection, and ledger head in one SQLite read transaction.
+- Added `DecisionJournal.read_consistent_snapshot()` to capture integrity, event count, recent events, journal head, and unresolved requests in one SQLite read transaction.
+- Dashboard assembly now consumes those per-store snapshots and hashes their captured head sequences/hashes; it no longer re-reads ledger events separately to derive the snapshot ID.
+- Ledger and journal snapshots are individually transaction-consistent; they are separate databases, so this does not claim a cross-database atomic instant.
+- Added deterministic concurrent-writer tests proving account projection/head and journal event page/head remain on the same read view while a second connection commits.
+- Verified latest complete branch head `91b6d66423c2cee0a2a511f43a24304f0d2d98a8` in CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47576124995: both Python 3.12 and 3.15 compile and unit-test steps passed, and both passed all 25/25 concurrency stress repetitions.
+
+- Current follow-on branch: `fix/dashboard-consistent-snapshots`; prior paper handoff PR: https://github.com/youssefzhrd/elite-trader-ci-test-fin/pull/2; earlier engine atomicity PR: https://github.com/youssefzhrd/elite-trader-ci-test-fin/pull/1. All remain draft and unmerged pending final review/consolidation.
+- Next: consolidate the verified changes into one reviewable PR, then continue with operator API consistency, handoff concurrency across independent processes, and the actual Windows/iPhone application boundary. Keep paper-only safeguards unchanged.
+
+
+## Continuation checkpoint — journal request identity hardening — 2026-12-06
+- Tightened paper-handoff journal semantics: every request/result record must carry a non-empty engine event ID and use its exact deterministic event-ID prefix; malformed records fail closed.
+- The journal now rejects multiple durable request records claiming the same engine event ID, both during unresolved-state reads and inside the atomic reservation transaction.
+- Atomic reservation verifies the existing journal hash chain while holding its write reservation before deciding whether a new request may be inserted.
+- Added tests for duplicate engine-event request identities and malformed request records.
+- Verified commit `1e23f9d295aa49e5c88e1557f03a50d6bca13746` in CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47576278506: Python 3.12 and 3.15 compile/unit-test steps passed, and each passed 25/25 concurrency stress repetitions.
+- Next product boundary: design and implement a separate operator host without weakening the network-free trading-core guard; keep the host read-only by default, bind to loopback initially, require authenticated operator sessions, and expose no live-order route. Then build the shared Windows/iPhone operator UI and complete packaging, pairing, security, and device validation.
