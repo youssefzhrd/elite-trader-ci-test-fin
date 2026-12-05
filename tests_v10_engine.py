@@ -76,7 +76,9 @@ class PaperTradingEngineTests(unittest.TestCase):
             symbol_rules={"BTCUSDT": rules},
         )
         ledger = self.make_ledger("1000")
-        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        engine = PaperTradingEngine(
+            ledger, RiskGovernor(RiskConfig(initial_balance="1000")), execution
+        )
         entry_at = self.now
         entry_book = self.make_book(
             bids=[("99.95", "10")],
