@@ -601,6 +601,26 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(snapshot["open_position_count"], len(accepted))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_engine_persists_latest_risk_timestamp_for_restart(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        engine.mark_to_market({}, market_data_fresh=True, at=self.now)
+        newest = self.now + timedelta(seconds=1)
+        engine.mark_to_market({}, market_data_fresh=True, at=newest)
+        persisted = ledger.latest_risk_state()
+        self.assertEqual(
+            persisted["last_update_at"],
+            "2026-12-05T12:00:01.000000Z",
+        )
+
+        restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        stale = restarted.risk.update_equity(
+            "120", at=self.now + timedelta(milliseconds=500)
+        )
+        self.assertEqual(stale.current_equity, Decimal("100"))
+        self.assertEqual(stale.peak_equity, Decimal("100"))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_emergency_risk_latch_is_restored_by_engine_restart(self):
         ledger = self.make_ledger("100")
         first = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
