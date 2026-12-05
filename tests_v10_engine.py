@@ -1784,23 +1784,21 @@ class PaperTradingEngineTests(unittest.TestCase):
         funding_qty = entry.fill.filled_qty - partial_close.fill.filled_qty
         funding_rate = Decimal("-0.0005")
         funding_mark = Decimal("101")
-        funding_amount = calculate_funding_cash_flow(
-            signed_position_qty=funding_qty,
-            mark_price=funding_mark,
+        funding_ms = int(funding_at.timestamp() * 1000)
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id,
+            symbol="BTCUSDT",
+            funding_time_ms=funding_ms,
             funding_rate=funding_rate,
+            mark_price=funding_mark,
+            rate_type="Regular",
         )
-        self.assertTrue(engine.apply_funding(
+        self.assertTrue(engine.apply_funding_observation(
             event_id="recovery-funding",
-            amount=funding_amount,
+            source_event_id=source_event_id,
             position_id="recovery-position",
             mark_prices={"BTCUSDT": "101"},
-            settlement_details={
-                "funding_rate": funding_rate,
-                "mark_price": funding_mark,
-                "rate_type": "Regular",
-                "signed_position_qty": funding_qty,
-                "cash_flow": funding_amount,
-            },
             at=funding_at,
         ))
         self.assertEqual(
