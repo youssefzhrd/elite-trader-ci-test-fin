@@ -44,10 +44,10 @@ class BookLevel:
         object.__setattr__(self, "quantity", quantity)
 
 
-@dataclass(frozen=True)
 MAX_MARK_BOOK_SKEW_MS = 2000
 
 
+@dataclass(frozen=True)
 class OrderBookSnapshot:
     symbol: str
     bids: tuple[BookLevel, ...]
