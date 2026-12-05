@@ -286,6 +286,19 @@ class PaperTradingEngine:
             )
         risk_config = self.risk.config
         with self.ledger.atomic_write():
+            correlation_policy_event = self.ledger.get_event(
+                "correlation-policy-config:v1"
+            )
+            if risk_config.correlation_limit > 0:
+                self.ledger.record_correlation_policy_config(
+                    event_id="correlation-policy-config:v1",
+                    correlation_limit=risk_config.correlation_limit,
+                    groups=normalized_groups,
+                )
+            elif correlation_policy_event is not None:
+                raise ValueError(
+                    "durable correlation policy cannot be disabled or changed on restart"
+                )
             self.ledger.record_risk_policy_config(
                 event_id="risk-policy-config:v1",
                 config={
@@ -301,19 +314,6 @@ class PaperTradingEngine:
                     "correlation_limit": risk_config.correlation_limit,
                 },
             )
-            correlation_policy_event = self.ledger.get_event(
-                "correlation-policy-config:v1"
-            )
-            if risk_config.correlation_limit > 0:
-                self.ledger.record_correlation_policy_config(
-                    event_id="correlation-policy-config:v1",
-                    correlation_limit=risk_config.correlation_limit,
-                    groups=normalized_groups,
-                )
-            elif correlation_policy_event is not None:
-                raise ValueError(
-                    "durable correlation policy cannot be disabled or changed on restart"
-                )
         persisted = self.ledger.latest_risk_state()
         if persisted is not None:
             self.risk.restore_state(persisted)
