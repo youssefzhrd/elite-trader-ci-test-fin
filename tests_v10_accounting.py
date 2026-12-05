@@ -765,6 +765,51 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.latest_risk_state(), newest_state)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_risk_state_replay_rejects_timestamp_regression(self):
+        ledger = self.make_ledger("100")
+        newest = RiskGovernor()
+        newest.update_equity(
+            "95", at=datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        )
+        ledger.record_risk_state(
+            event_id="risk-replay-newest", state=newest.state_dict()
+        )
+        older = RiskGovernor()
+        older.update_equity(
+            "99", at=datetime(2026, 12, 5, 11, 59, tzinfo=timezone.utc)
+        )
+        with ledger._lock:
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._insert_event_locked(
+                "risk-replay-stale-bypass",
+                "RISK_STATE_SNAPSHOT",
+                {"state": older.state_dict()},
+                "2026-12-05T12:01:00+00:00",
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(LedgerIntegrityError, "timestamps moved backwards"):
+            ledger.verify_integrity()
+
+    def test_risk_state_utc_day_is_checked_after_timezone_normalization(self):
+        ledger = self.make_ledger("100")
+        governor = RiskGovernor()
+        governor.update_equity(
+            "95", at=datetime(2026, 12, 4, 23, 0, tzinfo=timezone.utc)
+        )
+        state = governor.state_dict()
+        state["last_update_at"] = "2026-12-05T01:00:00+02:00"
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-state-offset-valid", state=state
+        ))
+        self.assertTrue(ledger.verify_integrity())
+
+        bad_state = dict(state)
+        bad_state["utc_day"] = "2026-12-05"
+        with self.assertRaisesRegex(LedgerValidationError, "UTC day does not match"):
+            ledger.record_risk_state(
+                event_id="risk-state-offset-invalid", state=bad_state
+            )
+
     def test_external_cash_reconciliation_reports_difference(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
