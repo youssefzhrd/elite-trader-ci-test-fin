@@ -1025,7 +1025,7 @@ class AccountingLedger:
         timestamp = _utc_iso(occurred_at)
 
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested_transaction = self._begin_write_locked("position_close_write")
             try:
                 row = self._conn.execute(
                     "SELECT * FROM positions WHERE position_id = ?",
@@ -1073,9 +1073,23 @@ class AccountingLedger:
                             raise LedgerValidationError(
                                 "event_id was reused with a different close timestamp"
                             )
-                        self._conn.execute("ROLLBACK")
+                        self._rollback_write_locked(nested_transaction, "position_close_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
+                if execution_context is not None:
+                    prior_close_rows = self._conn.execute(
+                        "SELECT payload_json FROM ledger_events "
+                        "WHERE event_type IN ('POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED')"
+                    ).fetchall()
+                    for prior_close in prior_close_rows:
+                        prior_payload = json.loads(prior_close["payload_json"])
+                        if (
+                            prior_payload.get("position_id") == position_id
+                            and prior_payload.get("execution_context_fingerprint") == execution_context
+                        ):
+                            raise LedgerValidationError(
+                                "execution context was already used to close this position"
+                            )
                 if row["status"] != "OPEN":
                     raise LedgerValidationError("position is missing or not open")
                 if timestamp < str(row["opened_at"]):
@@ -1193,7 +1207,7 @@ class AccountingLedger:
                     """,
                     (_fmt(cash), _fmt(realized), _fmt(fees), self.account_id),
                 )
-                self._conn.execute("COMMIT")
+                self._commit_write_locked(nested_transaction, "position_close_write")
                 return True
             except Exception:
                 self._conn.execute("ROLLBACK")
