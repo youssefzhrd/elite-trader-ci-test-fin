@@ -199,6 +199,17 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate bulk mark-price symbol"):
             self.adapter.get_mark_prices()
 
+    def test_funding_rate_rejects_empty_or_ambiguous_response(self):
+        for response in ([], [
+            {"symbol": "BTCUSDT", "fundingRate": "0.0001", "fundingTime": self.client.now_ms},
+            {"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingTime": self.client.now_ms},
+        ]):
+            self.client.futures_funding_rate = lambda symbol, limit, response=response: response
+            with self.subTest(response=response), self.assertRaisesRegex(
+                ValueError, "exactly one record"
+            ):
+                self.adapter.get_funding_rate("BTCUSDT")
+
     def test_funding_rate_requires_matching_symbol_and_valid_event_time(self):
         self.client.futures_funding_rate = lambda symbol, limit: [{
             "symbol": "ETHUSDT", "fundingRate": "0.0001",
