@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `adf7adb86c20e753782cb8d7554000cdbf773dc6`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480081306
-- Run ID: `47480081306`
+- HEAD commit: `4b2707b9a55888719b6dbee0b0c9583ef8003efe`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480181066
+- Run ID: `47480181066`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 121 unit tests passed on each Python version.
+- 122 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -58,6 +58,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 ### Public market-data integrity
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
 - Funding-rate timestamps and symbols are validated; ticker and order-book responses are checked for symbol identity when the response includes it.
+- 24-hour ticker freshness now uses the exchange-provided close time instead of local receive time.
 - Bulk mark-price and ticker responses reject duplicate symbols.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
