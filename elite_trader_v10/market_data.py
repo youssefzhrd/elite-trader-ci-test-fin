@@ -295,11 +295,14 @@ class BinanceUsdMMarketData:
             for row in raw:
                 if len(row) < 12:
                     continue
+                open_time = int(row[0])
                 close_time = int(row[6])
+                if open_time < 0 or close_time < open_time:
+                    raise ValueError("kline timestamps are invalid")
                 if closed_only and close_time >= current_ms:
                     continue
-                rows.append({
-                    "open_time_ms": int(row[0]),
+                candle = {
+                    "open_time_ms": open_time,
                     "open": _decimal(row[1], "kline open"),
                     "high": _decimal(row[2], "kline high"),
                     "low": _decimal(row[3], "kline low"),
@@ -310,7 +313,22 @@ class BinanceUsdMMarketData:
                     "trades": int(row[8]),
                     "taker_buy_base": _decimal(row[9], "taker buy base"),
                     "taker_buy_quote": _decimal(row[10], "taker buy quote"),
-                })
+                }
+                if any(candle[field] <= 0 for field in ("open", "high", "low", "close")):
+                    raise ValueError("kline OHLC prices must be positive")
+                if (candle["high"] < max(candle["open"], candle["close"], candle["low"])
+                        or candle["low"] > min(candle["open"], candle["close"], candle["high"])):
+                    raise ValueError("kline high/low values are inconsistent")
+                if (candle["volume"] < 0 or candle["quote_volume"] < 0
+                        or candle["trades"] < 0 or candle["taker_buy_base"] < 0
+                        or candle["taker_buy_quote"] < 0):
+                    raise ValueError("kline volume and trade counts cannot be negative")
+                if (candle["taker_buy_base"] > candle["volume"]
+                        or candle["taker_buy_quote"] > candle["quote_volume"]):
+                    raise ValueError("kline taker-buy volume exceeds total volume")
+                if rows and open_time <= rows[-1]["open_time_ms"]:
+                    raise ValueError("klines must be strictly chronological without duplicates")
+                rows.append(candle)
             if not rows:
                 raise RuntimeError(f"Binance returned no closed klines for {symbol}")
             interval_seconds = _interval_seconds(interval)
