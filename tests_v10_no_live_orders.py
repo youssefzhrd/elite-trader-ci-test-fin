@@ -69,6 +69,27 @@ def _called_name(node):
     return None
 
 
+def _find_violations(source, relative="<test>"):
+    violations = []
+    tree = ast.parse(source, filename=relative)
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and any(path_fragment in node.value for path_fragment in FORBIDDEN_ORDER_PATHS)):
+            violations.append(f"{relative}:{node.lineno}: Binance order endpoint path")
+        if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ORDER_CALLS:
+            violations.append(f"{relative}:{node.lineno}: reference to {node.attr}")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in FORBIDDEN_ORDER_CALLS:
+                violations.append(f"{relative}:{node.lineno}: call to {node.func.id}")
+            if (node.func.id == "getattr" and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value in FORBIDDEN_ORDER_CALLS):
+                violations.append(
+                    f"{relative}:{node.lineno}: getattr(..., {node.args[1].value})"
+                )
+    return violations
+
+
 def test_runtime_source_has_no_exchange_order_submission_calls():
     violations = []
     excluded_parts = {
@@ -80,26 +101,22 @@ def test_runtime_source_has_no_exchange_order_submission_calls():
             continue
         if path.name.startswith(("test_", "tests")):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    and any(path_fragment in node.value for path_fragment in FORBIDDEN_ORDER_PATHS)):
-                violations.append(f"{relative}:{node.lineno}: Binance order endpoint path")
-            if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ORDER_CALLS:
-                violations.append(f"{relative}:{node.lineno}: reference to {node.attr}")
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id in FORBIDDEN_ORDER_CALLS:
-                    violations.append(f"{relative}:{node.lineno}: call to {node.func.id}")
-                if (node.func.id == "getattr" and len(node.args) >= 2
-                        and isinstance(node.args[1], ast.Constant)
-                        and node.args[1].value in FORBIDDEN_ORDER_CALLS):
-                    violations.append(
-                        f"{relative}:{node.lineno}: getattr(..., {node.args[1].value})"
-                    )
-    assert not violations, "Paper-only runtime contains exchange order calls:\n" + "\n".join(violations)
-
+        violations.extend(
+            _find_violations(path.read_text(encoding="utf-8"), str(relative))
+        )
+    assert not violations, "Paper-only runtime contains exchange order calls:\\n" + "\\n".join(violations)
 
 class PaperOnlyStaticGuardTests(unittest.TestCase):
+    def test_guard_detects_common_exchange_order_submission_patterns(self):
+        source = """
+client.new_order(symbol='BTCUSDT')
+create_order('BTCUSDT')
+getattr(client, 'futures_create_order')()
+requests.post('https://fapi.binance.com/fapi/v1/order')
+"""
+        violations = _find_violations(source, "sample_runtime.py")
+        self.assertEqual(len(violations), 4)
+
     def test_runtime_source_has_no_exchange_order_submission_calls(self):
         test_runtime_source_has_no_exchange_order_submission_calls()
 
