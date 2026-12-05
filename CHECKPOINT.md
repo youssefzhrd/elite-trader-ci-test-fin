@@ -854,3 +854,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Strategy rules are deterministic research baselines. Historical evidence is injected by strategy family; low/absent samples remain `UNVALIDATED`, negative net expectancy is surfaced, and positive expectancy remains `EVIDENCE_REVIEW_REQUIRED` rather than being declared validated automatically.
 - Added regression tests for six-family registry coverage, trend/breakout/pullback/momentum/reversal/range behavior, unhealthy-context blocking, historical evidence statuses, malformed history, context mismatch, and proposal-only boundaries.
 - Next: build candidate aggregation/ranking with duplicate and correlation handling, preserving every rejection/no-signal record and requiring independent paper-engine risk approval before any proposal can become a paper entry.
+
+- Strategy-family implementation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47566730231 completed successfully on Python 3.12 and Python 3.15. Both interpreters passed all 350 tests; both 25/25 concurrent-entry stress repetitions passed.
+- Strategy tests include the six registry families, bull/bear trend, breakout volume confirmation, EMA pullback, momentum, exhaustion reversal, range extremes, unvalidated/negative historical evidence, malformed evidence, context binding, and proof that outputs expose no order/position action.
+- Strategy implementation commit: `84c7abbb53348d1d21f45f9275943e283da5e894`.
