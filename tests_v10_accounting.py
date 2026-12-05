@@ -107,6 +107,38 @@ class AccountingLedgerTests(unittest.TestCase):
             )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_legacy_open_event_without_execution_chunks_replays_as_single_chunk(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="legacy-single-chunk-open",
+            position_id="legacy-single-chunk-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            requested_qty="1.2",
+            executable_qty="1.1",
+        )
+        event = ledger.get_event("legacy-single-chunk-open")
+        legacy_payload = dict(event["payload"])
+        legacy_payload.pop("execution_chunks", None)
+        with ledger._lock:
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("legacy-single-chunk-open",),
+            )
+            ledger._insert_event_locked(
+                "legacy-single-chunk-open",
+                "POSITION_OPENED",
+                legacy_payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
