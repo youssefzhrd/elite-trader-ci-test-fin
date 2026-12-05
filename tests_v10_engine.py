@@ -286,11 +286,13 @@ class PaperTradingEngineTests(unittest.TestCase):
             snapshot["open_positions"][0]["remaining_qty"], "1.4"
         )
         self.assertEqual(
-            snapshot["total_pnl"],
-            snapshot["realized_net_pnl"] + snapshot["unrealized_net_pnl"],
+            Decimal(snapshot["total_pnl"]),
+            Decimal(snapshot["realized_net_pnl"])
+            + Decimal(snapshot["unrealized_net_pnl"]),
         )
         self.assertEqual(
-            snapshot["equity"], snapshot["initial_balance"] + snapshot["total_pnl"]
+            Decimal(snapshot["equity"]),
+            Decimal(snapshot["initial_balance"]) + Decimal(snapshot["total_pnl"]),
         )
         self.assertTrue(ledger.verify_integrity())
 
