@@ -308,6 +308,44 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_close_event_id_reuse_with_different_execution_price_conflicts(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-open-price",
+            position_id="position-price",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.01",
+            stop_price="98",
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        first = engine.close_position(
+            event_id="close-price-conflict",
+            position_id="position-price",
+            book=self.make_book(),
+            mark_prices={"BTCUSDT": "100"},
+            at=self.now,
+        )
+        self.assertTrue(first.accepted, first.reason)
+        changed_book = self.make_book(
+            bids=[("99.80", "10")],
+            asks=[("100.20", "10")],
+            mark="100",
+        )
+        retry = engine.close_position(
+            event_id="close-price-conflict",
+            position_id="position-price",
+            book=changed_book,
+            mark_prices={"BTCUSDT": "100"},
+            at=self.now,
+        )
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_close_event_id_reuse_with_different_explicit_quantity_conflicts(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
