@@ -52,6 +52,106 @@ class PaperTradingEngineTests(unittest.TestCase):
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
 
+    def test_executable_quantities_reconcile_across_partial_exit_and_restart(self):
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.01"), market_max_qty=Decimal("1000"),
+            market_step_size=Decimal("0.01"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                taker_fee_rate="0.0005",
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+                require_symbol_rules=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        ledger_ref = [AccountingLedger(self.path, "paper-engine-account", "100")]
+        self.addCleanup(lambda: ledger_ref[0].close())
+        engine = PaperTradingEngine(ledger_ref[0], RiskGovernor(), execution)
+        entry_book = self.make_book(
+            bids=[("99.95", "10")],
+            asks=[("100.05", "10")],
+            captured_at=self.now - timedelta(milliseconds=100),
+        )
+        entry_args = dict(
+            event_id="step-rounded-entry",
+            position_id="step-rounded-position",
+            book=entry_book,
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="13.5",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+        self.assertIsNotNone(opened.fill.executable_qty)
+        self.assertEqual(
+            ledger_ref[0].get_event("step-rounded-entry")["payload"]["executable_qty"],
+            str(opened.fill.executable_qty),
+        )
+        self.assertEqual(
+            ledger_ref[0].get_event("step-rounded-entry")["payload"]["qty"],
+            str(opened.fill.filled_qty),
+        )
+        self.assertEqual(
+            ledger_ref[0].get_event("step-rounded-entry")["payload"]["requested_qty"],
+            str(opened.fill.requested_qty),
+        )
+
+        close_at = self.now + timedelta(seconds=1)
+        partial_exit_book = self.make_book(
+            bids=[("99.95", "0.05")],
+            asks=[("100.05", "10")],
+            captured_at=close_at - timedelta(milliseconds=100),
+        )
+        partial_exit = engine.close_position(
+            event_id="step-rounded-partial-exit",
+            position_id="step-rounded-position",
+            book=partial_exit_book,
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        self.assertTrue(partial_exit.accepted, partial_exit.reason)
+        self.assertEqual(partial_exit.fill.filled_qty, Decimal("0.05"))
+        close_payload = ledger_ref[0].get_event("step-rounded-partial-exit")["payload"]
+        self.assertEqual(close_payload["executable_qty"], str(partial_exit.fill.executable_qty))
+        self.assertTrue(close_payload["close_all"])
+
+        ledger_ref[0].close()
+        ledger_ref[0] = AccountingLedger(self.path, "paper-engine-account", "100")
+        reopened_engine = PaperTradingEngine(ledger_ref[0], RiskGovernor(), execution)
+        remaining = ledger_ref[0].snapshot({"BTCUSDT": "100"})["open_positions"][0]
+        remaining_qty = Decimal(remaining["remaining_qty"])
+        final_book = self.make_book(
+            bids=[("99.95", str(remaining_qty))],
+            asks=[("100.05", "10")],
+            captured_at=close_at + timedelta(milliseconds=900),
+        )
+        final_exit = reopened_engine.close_position(
+            event_id="step-rounded-final-exit",
+            position_id="step-rounded-position",
+            book=final_book,
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at + timedelta(seconds=1),
+        )
+        self.assertTrue(final_exit.accepted, final_exit.reason)
+        final_payload = ledger_ref[0].get_event("step-rounded-final-exit")["payload"]
+        self.assertEqual(final_payload["executable_qty"], str(final_exit.fill.executable_qty))
+        self.assertEqual(final_payload["qty"], str(final_exit.fill.filled_qty))
+        self.assertTrue(final_payload["close_all"])
+        self.assertEqual(ledger_ref[0].snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
+        self.assertTrue(ledger_ref[0].verify_integrity())
+
     def test_required_symbol_rules_fail_before_entry_risk_state_mutation(self):
         ledger = self.make_ledger("100")
         execution = PaperExecutionSimulator(
