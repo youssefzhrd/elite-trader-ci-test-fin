@@ -287,7 +287,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertEqual(
             snapshot["total_pnl"],
-            snapshot["realized_net"] + snapshot["unrealized_net"],
+            snapshot["realized_net_pnl"] + snapshot["unrealized_net_pnl"],
         )
         self.assertEqual(
             snapshot["equity"], snapshot["initial_balance"] + snapshot["total_pnl"]
