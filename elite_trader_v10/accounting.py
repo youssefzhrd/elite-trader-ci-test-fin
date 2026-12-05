@@ -1210,7 +1210,7 @@ class AccountingLedger:
                 self._commit_write_locked(nested_transaction, "position_close_write")
                 return True
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback_write_locked(nested_transaction, "position_close_write")
                 raise
 
     def record_position_stop_update(
