@@ -735,3 +735,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47562953319 — Python 3.12 and 3.15 each passed 304 tests and 25/25 concurrent-entry stress repetitions.
 - Commit: multi-symbol integration test `2fb6793f96a9c2d692bd40ed22344ff3f0a1b1a2`.
 - Next: extend the scan integration to negative paths: incomplete bulk mark/ticker coverage, one-symbol stale or out-of-order data, and a per-symbol execution-rule mismatch. Confirm the affected symbol fails closed without poisoning healthy symbols or opening unintended positions.
+
+
+## Latest continuation checkpoint — incomplete bulk coverage fails closed across scan universe — 2026-12-05
+- Added a negative multi-symbol integration test where Binance's bulk mark-price and 24-hour ticker responses omit ETHUSDT while BTCUSDT is present. Both adapters reject the entire incomplete batch before marking any expected symbol fresh.
+- Verified that neither BTCUSDT nor ETHUSDT can pass the entry freshness gate after the incomplete batch. The paper engine rejects attempted entries for both symbols with `MARKET_DATA_STALE`; no position is opened and the ledger remains valid.
+- The test uses valid exchange-info rules for both symbols and fresh-looking local books, proving that a partial bulk response cannot be bypassed by otherwise valid execution inputs when the required market-data gate is false.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47563045505 — Python 3.12 and 3.15 each passed 305 tests and 25/25 concurrent-entry stress repetitions.
+- Commit: incomplete bulk coverage integration test `801e7b9d042c9020174e58fa41bff028388e220a`.
+- Next: add per-symbol stale/out-of-order data and rules-mismatch integration cases, ensuring a bad symbol is isolated where appropriate and never silently inherits another symbol's market context.
