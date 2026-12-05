@@ -22,24 +22,25 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `ca0a5565a2d68856e5502054e3a8bfee7c3d08b4`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480594467
-- Run ID: `47480594467`
+- HEAD commit: `950e7f8c4fae8e3995d64cf59f2ec9973bdd532f`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480836226
+- Run ID: `47480836226`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 126 unit tests passed on each Python version.
+- 127 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
 ### Accounting, fills, and restart
 - Entry events persist requested quantity, actual filled quantity, unfilled remainder, and requested notional.
 - Close events persist requested quantity, actual filled quantity, unfilled remainder, and whether the intent was “close all”.
-- Close requests cannot exceed the position's remaining quantity; a `close_all` request must equal the entire remaining quantity.
-- Replay independently verifies those close-request invariants, not just the actual filled quantity.
+- Close requests cannot exceed remaining position quantity; `close_all` requests must equal the entire remaining quantity.
+- Replay independently verifies those close-request invariants.
 - Entry, exit, and funding retries remain idempotent after restart; conflicting payload reuse is rejected.
 - Delayed and out-of-order funding inside a position lifetime reconciles correctly across partial and full closes.
-- Mixed partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore produce identical cash, PnL, fee, equity, and risk-state results.
-- Risk-state writes reject timestamps that move backwards, become unknown, or disagree with their UTC day.
+- Mixed partial entry, partial exit, funding, and an open residual position survive ledger restart with cash, realized/unrealized PnL, fees, equity, total PnL, open-position projection, and risk state unchanged.
+- The recovered engine can then close the remaining position and pass integrity replay.
+- Risk-state writes validate the complete schema, reject backwards/unknown timestamps, and require UTC-day consistency.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
 - Append-only hash-chain and projection replay integrity checks pass.
 
