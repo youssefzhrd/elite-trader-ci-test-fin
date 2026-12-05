@@ -187,7 +187,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             ExecutionConfig(
                 max_spread_bps="20", max_slippage_bps="50",
                 max_book_age_ms=1000, assumed_latency_ms=0,
-                require_symbol_rules=True,
+                require_symbol_rules=True, allow_order_chunking=True,
             ),
             symbol_rules={"BTCUSDT": rules},
         )
