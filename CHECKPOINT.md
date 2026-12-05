@@ -438,3 +438,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47551688892 — Python 3.12 and 3.15 each passed 252 tests and 25/25 concurrency stress repetitions.
 - Commits: risk governor fix `da6bd57007be4a5c46727944c16e46ea1ac97755`; ledger write/replay fix `2f4fd6b760aa5c11f8e0c50d70b335250bf250de`; risk tests `27bae29a1fa2a071a9d02c31edf2a5db19105145`, `edaa4303dc8aa001e4b9b90d4a9d2887c5eb9a84`, `e6568c523f1abc68ac92bc61a49d6628bcc449ca`; ledger tamper test `5c3d62d7e871ac4538107744adc1166f6575c4a6`; README `8da09613831d85247963a624a4d94b48d6e49bb2`.
 - Next: audit risk-governor input handling and decision invariants for non-finite/negative requested notional, fee estimates, position risk/notional aggregation, malformed open-position collections, and count-limit behavior. Verify every approved decision remains within per-trade risk, portfolio stop-risk, and leverage budgets under boundary values.
+
+
+## Latest continuation checkpoint — risk-governor decision-boundary audit — 2026-12-05
+- Reviewed the risk governor's entry-sizing path: non-finite inputs are rejected by Decimal parsing; negative/over-1% fee estimates are rejected; negative open-position risk and non-finite open notional fail closed; count caps require valid supplied counts when enabled; approved decisions are bounded by per-trade stop risk, remaining portfolio stop risk, and combined leverage.
+- Added boundary tests for both LONG and SHORT decisions with existing open risk/notional and high requested notional, asserting all three budgets. Added malformed-input tests for NaN/infinite requested notional, invalid fee estimates, negative open risk, and non-finite open notional.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47551904957 — Python 3.12 and 3.15 each passed 254 tests and 25/25 concurrency stress repetitions.
+- Test commit: `ad4aea710458e896e0d755e075d6eff41eb7ffbb`.
+- Next: review the execution simulator's market-order fill allocation and symbol-rule boundary handling, focusing on quantity rounding, minimum/maximum filters, depth participation, and chunk aggregation/replay. Confirm that no approved order can exceed the validated symbol limits or consume more displayed depth than exists.
