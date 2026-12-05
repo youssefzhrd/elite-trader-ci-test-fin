@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `da8a227a1853cfcbbdf0f575512c99741001d8d9`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478586632
-- Run ID: `47478586632`
+- HEAD commit: `ccd42a4ba6157dc764afa52f8cdb29d4cbf1c8eb`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478782923
+- Run ID: `47478782923`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 104 unit tests passed on each Python version.
+- 105 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -62,6 +62,11 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Cash, realized PnL, fees, equity, total PnL, and persisted risk state match before and after restart.
 - Entry, exit, and funding retries are verified idempotent after restart; conflicting funding payload reuse is rejected.
 - Ledger hash-chain and projection replay integrity pass.
+
+### Risk-state monotonicity
+- Risk-state persistence now rejects a snapshot whose `last_update_at` moves backwards or becomes unknown after a timestamp has been established.
+- Exact retries of an existing risk-state event remain idempotent even if later risk snapshots exist.
+- Regression tests verify stale and timestamp-less snapshots cannot overwrite the latest recoverable state.
 
 ## Execution/reservation model
 - The paper simulator executes marketable orders synchronously against a captured book; it does not maintain resting or pending orders.
