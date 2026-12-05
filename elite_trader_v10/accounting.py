@@ -1320,6 +1320,113 @@ class AccountingLedger:
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def audit_funding_observation_applications(self, event_id: str) -> dict[str, Any]:
+        """Compare expected eligible position allocations with recorded applications."""
+        reconciliation = self.reconcile_funding_observation(event_id)
+        source_timestamp = self._existing_event_timestamp(event_id)
+        expected_by_position = {
+            item["position_id"]: Decimal(item["expected_cash_flow"])
+            for item in reconciliation["eligible_positions"]
+        }
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT event_id, occurred_at, payload_json FROM ledger_events "
+                "WHERE event_type = 'FUNDING_APPLIED' ORDER BY sequence"
+            ).fetchall()
+        linked: dict[str, list[dict[str, Any]]] = {}
+        unlinked: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            position_id = payload.get("position_id")
+            if payload.get("source_event_id") == event_id:
+                linked.setdefault(str(position_id), []).append({
+                    "event_id": str(row["event_id"]),
+                    "occurred_at": str(row["occurred_at"]),
+                    "payload": payload,
+                })
+            elif (
+                payload.get("source_event_id") is None
+                and str(row["occurred_at"]) == source_timestamp
+                and position_id in expected_by_position
+            ):
+                unlinked.setdefault(str(position_id), []).append({
+                    "event_id": str(row["event_id"]),
+                    "payload": payload,
+                })
+
+        applied: list[dict[str, str]] = []
+        unapplied: list[dict[str, str]] = []
+        unlinked_applications: list[dict[str, str]] = []
+        conflicts: list[dict[str, str]] = []
+        applied_total = Decimal("0")
+        unapplied_total = Decimal("0")
+        for position_id, expected_amount in expected_by_position.items():
+            applications = linked.get(position_id, [])
+            if len(applications) > 1:
+                conflicts.append({
+                    "position_id": position_id,
+                    "reason": "MULTIPLE_APPLICATIONS",
+                })
+                continue
+            if not applications:
+                if unlinked.get(position_id):
+                    unlinked_applications.append({
+                        "position_id": position_id,
+                        "event_id": unlinked[position_id][0]["event_id"],
+                        "reason": "APPLICATION_MISSING_SOURCE_LINK",
+                    })
+                else:
+                    unapplied.append({
+                        "position_id": position_id,
+                        "expected_cash_flow": _fmt(expected_amount),
+                    })
+                    unapplied_total += expected_amount
+                continue
+            application = applications[0]
+            payload = application["payload"]
+            amount = _decimal(payload.get("amount"), "applied funding amount")
+            details = payload.get("settlement_details")
+            if (
+                amount != expected_amount
+                or not isinstance(details, Mapping)
+                or details.get("cash_flow") != _fmt(expected_amount)
+            ):
+                conflicts.append({
+                    "position_id": position_id,
+                    "event_id": application["event_id"],
+                    "reason": "APPLICATION_AMOUNT_OR_METADATA_MISMATCH",
+                })
+                continue
+            applied.append({
+                "position_id": position_id,
+                "event_id": application["event_id"],
+                "cash_flow": _fmt(amount),
+            })
+            applied_total += amount
+
+        unexpected = sorted(set(linked) - set(expected_by_position))
+        for position_id in unexpected:
+            conflicts.append({
+                "position_id": position_id,
+                "reason": "APPLICATION_FOR_INELIGIBLE_POSITION",
+            })
+        return {
+            "event_id": event_id,
+            "symbol": reconciliation["symbol"],
+            "funding_time_ms": reconciliation["funding_time_ms"],
+            "eligible_position_count": len(expected_by_position),
+            "applied_position_count": len(applied),
+            "unapplied_position_count": len(unapplied),
+            "applied_cash_flow_total": _fmt(applied_total),
+            "unapplied_expected_cash_flow_total": _fmt(unapplied_total),
+            "applied": applied,
+            "unapplied": unapplied,
+            "unlinked_applications": unlinked_applications,
+            "conflicts": conflicts,
+            "ambiguous_position_boundaries": reconciliation["excluded_positions"],
+            "accounting_changed": False,
+        }
+
     def reconcile_funding_observations(
         self,
         *,
