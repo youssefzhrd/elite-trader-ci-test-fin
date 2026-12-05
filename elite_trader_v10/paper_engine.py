@@ -611,7 +611,7 @@ class PaperTradingEngine:
                 and (
                     recorded_execution_context is None
                     or recorded_execution_context
-                    == _execution_context_fingerprint(self.execution, book.symbol)
+                    == _execution_context_fingerprint(self.execution, book.symbol, book)
                 )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("exit_price"), "recorded exit price")
