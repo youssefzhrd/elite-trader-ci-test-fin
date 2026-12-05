@@ -268,3 +268,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - README update commit: `dc3a5a83b52dddb019a534d0763537966bf8ac00`.
 - Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47547798706 — Python 3.12 and Python 3.15 each passed 220 tests and 25/25 concurrency stress repetitions.
 - Next engineering task: implement a ledger-supported position-quantity-at-event-time reconstruction (correct across partial closes and delayed funding events), then add an auditable settled-funding application path that persists source rate, mark price, rate type, event timestamp, and calculated cash flow. Validate idempotent retries and restart replay before enabling any automatic booking. Keep the existing raw signed-cash-flow API backward compatible and paper-only.
+
+
+## Latest continuation checkpoint — historical position quantity — 2026-12-05
+- Added `AccountingLedger.signed_position_quantity_at(position_id, at)`. It reconstructs signed exposure from the append-only opening and close events, sorting by event time, so delayed funding can use the quantity actually held at settlement rather than today's remaining quantity.
+- Exact ties with an opening or closing event are rejected as ambiguous; timestamps before open or after full close are rejected. Partial closes before the funding timestamp reduce the returned quantity.
+- Regression tests cover a long position before and after partial close, a fully closed position, short-side sign, and exact timestamp ambiguity.
+- Implementation commit: `12c8071cb697f8783b52b002f103478c52cca4dd`.
+- Regression-test commit: `c11d497d3b8ce284e630571cb555eb2d5cf0b59e`.
+- README documentation commit: `00098171ed2fb808dff36200801d690663558fba`.
+- The first test run exposed a missing `Decimal` import in the new tests; fixed in `14f6335ac6959ba5e7f6bcea8cb45d21d149a131`.
+- Verified CI after the correction: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47547942205 — Python 3.12 and Python 3.15 each passed 222 tests and 25/25 concurrency stress repetitions.
+- This is still a reconstruction primitive, not automatic funding application. Next implement an auditable settled-funding event payload (rate, event mark, rate type, signed quantity, timestamp, calculated cash flow), validate it against the reconstructed quantity and formula on write/replay, and preserve legacy raw `record_funding` events. Test delayed events across partial closes, idempotent retries, and restart. Do not enable automatic booking until all checks pass.
