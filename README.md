@@ -115,3 +115,13 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - A selected candidate is still only a proposal. It has no quantity and cannot approve risk, mutate the ledger, or execute. Independent paper-engine risk approval remains mandatory.
 - Correlation groups must be supplied from a separately validated source; absent groups default to symbol-level grouping and must not be mistaken for measured statistical correlations.
 - Run tests with `python -m unittest -v tests_v10_candidates`.
+
+
+## Append-only decision journal
+- `DecisionJournal` stores scan, context, regime, strategy, candidate, risk, outcome, error, and correction events in a separate SQLite database.
+- Events are canonicalized, sequenced, hash-chained, and protected by SQLite update/delete triggers. Corrections are appended as new events that reference prior event IDs; they never rewrite earlier decisions.
+- Event IDs are idempotent: exact retries return the original event; reusing an ID with changed immutable content raises a conflict. Batch append is transactional.
+- Journal startup and explicit audits verify sequence continuity, event metadata, canonical payloads, previous-hash links, and event hashes.
+- Decimal values are serialized as exact strings. Binary floating-point payload values are rejected. Dataclasses, mappings, and nested sequences are normalized into canonical JSON.
+- The journal is an audit record, not the accounting ledger. It does not execute orders, approve risk, or mutate paper positions. Its availability must become a fail-closed dependency before candidate-to-risk orchestration is enabled.
+- Run tests with `python -m unittest -v tests_v10_journal`.

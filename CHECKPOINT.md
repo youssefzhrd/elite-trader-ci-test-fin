@@ -884,3 +884,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Candidate aggregation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567393677 completed successfully. Python 3.12 and Python 3.15 each passed all 365 unit tests; both 25/25 concurrency stress loops passed.
 - Candidate tests verify retained no-signal/rejection records, deterministic deduplication, direction separation, cost/evidence/correlation penalties, concentration caps, deterministic ordering, malformed-input rejection, and no execution/risk-approval surface.
 - Candidate implementation commit: `44bc54dcbac79199126a50f8433bdd446e1db45f`.
+
+
+## Continuation checkpoint — append-only decision journal — 2026-12-05
+- Added a separate SQLite-backed `DecisionJournal`; it is deliberately distinct from the accounting ledger and has no order or portfolio API.
+- Supports scan/context/regime/strategy/candidate/risk/outcome/system-error/correction event types. Payloads are canonical JSON; Decimal values become exact decimal strings and floats are rejected.
+- Every event has a stable ID, sequence, timestamp, payload, previous hash, and SHA-256 event hash. SQLite triggers reject event updates/deletes; integrity verification checks sequence, metadata, canonical payload, hash links, and hashes.
+- Event-ID retries are idempotent when immutable content matches; conflicting reuse is rejected. Batch appends are atomic. Corrections are new linked events rather than edits.
+- Added tests for chain integrity, idempotency, conflict handling, transaction rollback, pagination, append-only triggers, tamper detection, restart recovery, journal identity, canonical payloads, correction events, and concurrent writes.
+- Next: wire scan/regime/strategy/candidate pipeline outputs into this journal as one durable audit batch, then add the independent risk-gate handoff. Journal failure must block new entries.

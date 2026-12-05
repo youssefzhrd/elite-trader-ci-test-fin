@@ -26,3 +26,6 @@ __all__ += ["StrategyDefinition", "StrategyEvaluation", "StrategyEvaluator", "St
 
 from .candidates import CandidateBatch, CandidateRanker, CandidateRecord
 __all__ += ["CandidateBatch", "CandidateRanker", "CandidateRecord"]
+
+from .journal import DecisionJournal, DecisionJournalError, JournalAppend, JournalEvent, JournalIntegrityError, JournalConflictError, JournalValidationError
+__all__ += ["DecisionJournal", "DecisionJournalError", "JournalAppend", "JournalEvent", "JournalIntegrityError", "JournalConflictError", "JournalValidationError"]
