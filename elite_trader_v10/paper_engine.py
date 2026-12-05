@@ -154,10 +154,16 @@ class PaperTradingEngine:
                     f"Open position {position['position_id']} has no protective stop"
                 )
             qty = Decimal(str(position["remaining_qty"]))
+            mark_price = position.get("mark_price")
+            if mark_price is None:
+                raise LedgerValidationError(
+                    f"Open position {position['position_id']} has no current mark for leverage accounting"
+                )
+            current_notional = _decimal(mark_price, "open position mark price") * qty
             remaining_entry_fee = Decimal(str(position["remaining_entry_fee"]))
             estimated_exit_fee = Decimal(str(stop_price)) * qty * fee_rate
             total_risk = Decimal(str(stop_risk)) + remaining_entry_fee + estimated_exit_fee
-            risks.append(OpenPositionRisk(position["symbol"], total_risk))
+            risks.append(OpenPositionRisk(position["symbol"], total_risk, current_notional))
         return risks
 
     @_engine_serialized
