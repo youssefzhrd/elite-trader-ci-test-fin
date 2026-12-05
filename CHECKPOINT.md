@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `b675b4a3274e172f80728d5a97525699442ef565`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479036955
-- Run ID: `47479036955`
+- HEAD commit: `377eefa2bb8120a485833b2e838b0fb12298f8af`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479140011
+- Run ID: `47479140011`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 108 unit tests passed on each Python version.
+- 109 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -68,10 +68,11 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Exact retries of an existing risk-state event remain idempotent even if later risk snapshots exist.
 - Regression tests verify stale and timestamp-less snapshots cannot overwrite the latest recoverable state.
 
-### Execution-book rejection safety
+### Execution-book rejection and depth safety
 - Stale order books are rejected for both entries and exits.
 - Rejected stale-book entries do not create positions or alter cash; rejected stale-book exits do not reduce or close existing positions.
 - Duplicate bid or ask price levels are rejected to prevent duplicated depth from inflating simulated liquidity.
+- Spread and slippage thresholds accept exact configured boundary values and reject values above the limits.
 - Ledger integrity remains valid after rejected entry/exit attempts.
 
 ## Execution/reservation model
@@ -91,7 +92,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit order-book depth aggregation, partial fills, and slippage boundary conditions for edge cases.
+1. Audit remaining order-book depth, partial-fill, and slippage boundary cases.
 2. Verify paper-only safeguards and fail-closed behavior remain intact through restart and concurrency.
 3. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 4. Continue checking event-time ordering and idempotency edge cases across all ledger event types.
