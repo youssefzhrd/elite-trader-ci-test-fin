@@ -186,7 +186,12 @@ class PaperTradingEngine:
         side = str(side).upper()
         if side not in ("LONG", "SHORT"):
             raise ValueError("side must be LONG or SHORT")
-        marks = self._marks_with_book(mark_prices, book)
+        book_is_fresh, freshness_reason, _ = self.execution.book_freshness(
+            book, now=at
+        )
+        marks = self._marks_with_book(mark_prices)
+        if book_is_fresh:
+            marks = self._marks_with_book(marks, book)
         existing_event = self.ledger.get_event(event_id)
         if existing_event is not None:
             payload = existing_event["payload"]
@@ -238,7 +243,6 @@ class PaperTradingEngine:
             raise ValueError("market_data_fresh must be a boolean")
         if not market_data_fresh:
             return PaperEngineResult(False, "MARKET_DATA_STALE", position_id=position_id)
-        book_is_fresh, freshness_reason, _ = self.execution.book_freshness(book, now=at)
         if not book_is_fresh:
             return PaperEngineResult(False, freshness_reason, position_id=position_id)
         before = self.ledger.snapshot(marks)
