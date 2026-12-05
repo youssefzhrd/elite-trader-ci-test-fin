@@ -592,3 +592,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47558163716 — Python 3.12 and 3.15 each passed 281 tests and 25/25 concurrency stress repetitions.
 - Commit: stale mark-to-market accounting/risk regression test `1e9dc8e33c471e565fa3c9ade01c1bff883af7da`.
 - Next: audit durable risk-state replay and emergency-stop/daily-loss latches against concurrent closes, restart, UTC-day rollover, and stale/incomplete equity snapshots.
+
+
+## Latest continuation checkpoint — durable risk latches and operator reset — 2026-12-05
+- Audited `RiskGovernor.update_equity`: older snapshots cannot overwrite newer state; same-timestamp snapshots may lower accepted equity but cannot improve it; new UTC days reset the daily-loss baseline only when positive equity is available; emergency drawdown remains latched across day rollover. Restore logic re-derives latches from equity references and never clears a persisted emergency latch implicitly.
+- Audited ledger risk-state persistence: write and replay validate equity references, boolean latch types, UTC-day/timestamp agreement, and monotonic update timestamps. Existing tests cover timestamp regression, rehashed replay tampering, non-positive equity at day rollover, daily-pause reset, and emergency-latch persistence.
+- Found a missing engine-level public operation: `RiskGovernor.reset_emergency_stop(operator_approved=True)` existed, but the paper engine had no method to persist the operator reset immediately. Added `PaperTradingEngine.reset_emergency_stop(operator_approved=True)`; it serializes the operation, requires the existing explicit operator approval/recovery checks, and persists the changed risk state immediately.
+- Hardened the reset transaction: if ledger persistence fails, the engine restores the prior in-memory risk state, retaining the emergency latch rather than continuing with an unpersisted reset.
+- Added an end-to-end test for approval enforcement, simulated durable-store failure rollback, successful immediate persistence, and restart recovery with the emergency latch cleared. The daily-loss pause remains independent and is not cleared by emergency reset.
+- README documents durable risk state and reset semantics.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47558473511 — Python 3.12 and 3.15 each passed 282 tests and 25/25 concurrency stress repetitions.
+- Commits: engine reset `3aa731482b963338a887857e9c0c0feddf73c16a`; persistence-failure rollback `2527caa846c31924cb615d5fe9c0db01d66cf82c`; restart/rollback test `13a09d9e2de95f2b958b99f179040f182e2f173f`, account-ID fixture correction `62ca9db7481ffa2b68db16d046c0e5a6f4816d65`; README `5cbf976c3c4580e0e7ce1eb4e90f307c431afee9`.
+- Next: audit risk-state persistence under multiple engine instances/concurrent risk snapshots, and test that same-timestamp or stale risk updates cannot clear a latch or lower a persisted loss reference.
