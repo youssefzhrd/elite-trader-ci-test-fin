@@ -1810,7 +1810,7 @@ class AccountingLedgerTests(unittest.TestCase):
 
         before = ledger.snapshot({"BTCUSDT": "105"})
         self.assertEqual(before["cash"], "1019.080")
-        self.assertEqual(before["realized_net_pnl"], "19.38")
+        self.assertEqual(before["realized_net_pnl"], "19.380")
         self.assertEqual(before["total_fees"], "0.7")
         self.assertEqual(before["open_position_count"], 2)
         self.assertEqual(
