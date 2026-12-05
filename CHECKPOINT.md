@@ -383,3 +383,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550609463 — Python 3.12 and 3.15 each passed 244 tests and 25/25 concurrency stress repetitions.
 - Test commit: `b88436f665ade9c7d360780bd0619bfa12ebd139`.
 - Next: validate the full accounting identities in a multi-position scenario with mixed long/short positions, partial closes, multiple staged events, selected explicit applications, restart, and the read-only audit. Verify that realized PnL, cash, funding totals, equity, and total PnL all reconcile. Keep automatic funding booking disabled.
+
+
+## Latest continuation checkpoint — mixed multi-position funding/accounting validation — 2026-12-05
+- Added an end-to-end ledger accounting scenario with concurrent long and short positions on the same symbol, separate partial closes, two staged funding events, historical quantity reconstruction at each event, and explicit applications to selected position/event pairs.
+- The scenario verifies the first event is applied to both positions and the second to only one, leaving the other eligible allocation visible as unapplied in the audit report. It checks expected funding cash-flow totals and audit results before and after restart.
+- Independently asserted the accounting identities:
+  - `total_pnl = realized_net_pnl + unrealized_net_pnl`
+  - `equity = cash + unrealized_gross_pnl`
+  - `equity = initial_balance + total_pnl`
+  It also verifies fees, open-position count, cash, realized PnL, unrealized PnL, equity, and total PnL remain identical after restart.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550824183 — Python 3.12 and 3.15 each passed 245 tests and 25/25 concurrency stress repetitions.
+- Test commits: mixed scenario `ae428a2c7e3b617dbf2aab30efa1301b63245a30`; Decimal-scale corrections `4f016f545e609ff5a76434640ff3500ed427bd6e` and `e48693bed3b6d3fa8e1eb4db6b00ed94e01b0dae`.
+- Next: audit the application/reconciliation APIs for concurrency races and transactional guarantees, especially a source observation being applied while a position close is concurrently committed. Confirm the ledger lock serializes these operations and add a deterministic concurrency regression. Keep all application explicit and paper-only.
