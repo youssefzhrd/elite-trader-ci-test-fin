@@ -23,6 +23,8 @@ class FakeBinanceClient:
     def futures_order_book(self, symbol, limit):
         return {
             "lastUpdateId": 123,
+            "E": self.now_ms,
+            "T": self.now_ms,
             "bids": [["100.20", "5"], ["100.15", "10"]],
             "asks": [["100.30", "6"], ["100.35", "8"]],
         }
@@ -374,6 +376,60 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertFalse(state["fresh"])
         self.assertFalse(self.health.can_open_new_entries("BTCUSDT", self.now))
 
+    def test_order_book_requires_exchange_transaction_timestamp(self):
+        self.client.futures_order_book = lambda symbol, limit: {
+            "lastUpdateId": 123,
+            "bids": [["100.20", "5"]],
+            "asks": [["100.30", "6"]],
+        }
+        with self.assertRaisesRegex(ValueError, "must be an integer"):
+            self.adapter.get_order_book("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["order_book"]
+        self.assertIsNone(state["last_success"])
+
+    def test_order_book_rejects_future_exchange_timestamps_before_marking_fresh(self):
+        future_ms = self.client.now_ms + 60000
+        for payload in (
+            {"T": future_ms, "E": future_ms},
+            {"T": self.client.now_ms, "E": future_ms},
+            {"T": future_ms, "E": self.client.now_ms},
+        ):
+            self.client.futures_order_book = (
+                lambda symbol, limit, payload=payload: {
+                    "lastUpdateId": 123,
+                    **payload,
+                    "bids": [["100.20", "5"]],
+                    "asks": [["100.30", "6"]],
+                }
+            )
+            with self.subTest(payload=payload), self.assertRaisesRegex(
+                ValueError, "cannot be in the future"
+            ):
+                self.adapter.get_order_book("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["order_book"]
+        self.assertIsNone(state["last_success"])
+        self.assertFalse(self.health.is_fresh("order_book", "BTCUSDT", self.now))
+
+    def test_order_book_freshness_uses_exchange_transaction_time(self):
+        stale_ms = self.client.now_ms - 5000
+        self.client.futures_order_book = lambda symbol, limit: {
+            "lastUpdateId": 123,
+            "E": stale_ms,
+            "T": stale_ms,
+            "bids": [["100.20", "5"]],
+            "asks": [["100.30", "6"]],
+        }
+        book = self.adapter.get_order_book("BTCUSDT")
+        self.assertEqual(
+            book.captured_at,
+            datetime.fromtimestamp(stale_ms / 1000, tz=timezone.utc),
+        )
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["order_book"]
+        self.assertIsNotNone(state["last_success"])
+        self.assertEqual(state["last_data_at"], book.captured_at.isoformat())
+        self.assertFalse(state["fresh"])
+        self.assertFalse(self.health.can_manage_position("BTCUSDT", self.now))
+
     def test_order_book_combines_visible_depth_with_mark_price(self):
         book = self.adapter.get_order_book("btcusdt", limit=20)
         self.assertEqual(book.symbol, "BTCUSDT")
@@ -382,8 +438,9 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(str(book.asks[0].price), "100.30")
         state = self.health.snapshot("BTCUSDT")["channels"]["order_book"]
         self.assertEqual(
-            datetime.fromisoformat(state["last_success"]), book.captured_at
+            datetime.fromisoformat(state["last_data_at"]), book.captured_at
         )
+        self.assertLessEqual(state["age_seconds"], 2.0)
         self.assertTrue(self.health.can_manage_position("BTCUSDT"))
 
     def test_klines_exclude_the_current_unclosed_candle(self):
