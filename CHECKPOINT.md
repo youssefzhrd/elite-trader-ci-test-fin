@@ -53,10 +53,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest factory/atomic-refresh regression-test commit: `2d84e77fe3d0d372ed809c4d6da862ce762d0dad`.
 - Previous stale-rule protective-stop integration regression-test commit: `d8e03e82554e5b384ed248c71f1f99da1aff433f`.
 - Previous close operator-action flag implementation commit: `95c78e2b05a6ebe7aa2b633c1fa2f0b919058dae`.
-- Latest operator-action classification implementation commit: `d3e0d1264863a215ee44a7d5ee3fc1e6950d2ebd`.
-- Latest unavailable-rules operator-action regression-test commit: `e889c533a9f339943b199f29c779edaad6f608f4`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47535516559
-- Run ID: `47535516559`
+- Previous operator-action classification implementation commit: `d3e0d1264863a215ee44a7d5ee3fc1e6950d2ebd`.
+- Latest symbol-rule status/quantity assessment implementation commit: `0d712ae1a91df15ef68ad0befe189716436ad44d`.
+- Latest persisted-position execution-health implementation commit: `1202c6a0c3dd345f9883dd1a366843969daab863`.
+- Latest residual diagnostics/restart regression-test commit: `df186fbbfd648f75b059fa1e725a855f1d8d297f`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47535726140
+- Run ID: `47535726140`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 170 unit tests passed on each Python version.
@@ -139,6 +141,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - End-to-end adapter-to-engine regression now proves that stale symbol rules block a protective-stop close while the stop latch persists; after a successful exchange-info refresh, the latched exit completes even after the mark price rebounds. This validates the refresh recovery path without weakening the stop latch.
 - A second integration regression changes `MARKET_LOT_SIZE` while a position is open: the close is rounded down to the new step, the remaining 0.03 is below the new 0.1 minimum and is rejected, and the protective-stop latch remains set. No round-up or over-close occurs.
 - `PaperEngineResult.operator_action_required` is set for close rejections caused by below-minimum quantity/notional, above-maximum quantity, unavailable symbol rules, or missing/future-dated rule timestamps. Stale rules remain refreshable and do not set the flag. Tests confirm a missing-rules close is flagged while a stale-rules stop attempt remains refreshable.
+- `PaperTradingEngine.execution_health()` computes per-position closeability against current rules, including the residual left by step rounding and whether that residual itself falls below min quantity/notional. It reports stale rules as refreshable and preserves the persisted protective-stop reason across restart.
 - Binance USD-M's current public trade docs describe `closePosition=true` only for conditional `STOP_MARKET`/`TAKE_PROFIT_MARKET` close-all orders and prohibit combining it with `quantity` or `reduceOnly`. The docs do not explicitly state that this bypasses all market filters, so no such bypass is implemented.
 - Keep paper-only safeguards and all risk/accounting invariants intact as work proceeds.
 
@@ -147,7 +150,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Operator-action classification now distinguishes permanent/manual close blockers (dust, max quantity, unavailable/invalid rule timestamps) from refreshable stale rules. Next audit whether the rules-aware factory and engine expose enough information for an app to monitor rule age, changed-filter positions, and unresolved residuals across restart; keep emergency bypass disabled absent verified exchange semantics.
+4. The engine now exposes `execution_health(mark_prices, now)`, reporting each persisted position's rule availability/freshness, current executable close quantity, residual quantity, stop latch, and operator-action flag. A regression proves changed-filter dust diagnostics survive a ledger restart. Next audit diagnostic edge cases (missing marks, stale/missing rules, max-quantity splitting) and align factory refresh validation with the simulator's strict timestamp policy; do not invent an emergency filter bypass.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
