@@ -674,6 +674,47 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(final["cash"], "97.851025")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_missing_protective_exit_book_latch_survives_engine_restart(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="restart-stop-open",
+            position_id="restart-stop-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.05",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        first = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={},
+            market_data_fresh=True,
+            at=self.now,
+        )
+        self.assertEqual(len(first), 1)
+        self.assertFalse(first[0].accepted)
+        self.assertEqual(first[0].reason, "MISSING_EXIT_ORDER_BOOK")
+        position = ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]
+        self.assertEqual(position["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+
+        restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        recovered = restarted.process_protective_stops(
+            mark_prices={"BTCUSDT": "100.5"},
+            books_by_symbol={"BTCUSDT": self.make_book(
+                bids=[("100.45", "10")], asks=[("100.55", "10")],
+                mark="100.5", captured_at=self.now + timedelta(milliseconds=100),
+            )},
+            market_data_fresh=True,
+            at=self.now + timedelta(milliseconds=100),
+        )
+        self.assertEqual(len(recovered), 1)
+        self.assertTrue(recovered[0].accepted, recovered[0].reason)
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_partial_protective_stop_remains_latched_after_price_rebounds(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
