@@ -99,8 +99,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous changed-policy/same-fill regression-test correction commit: `4235e3d5eb55518dea94cbec7508d8250ba930df`.
 - Previous changed-symbol-filter/same-fill regression-test commit: `4e8a393bb026d55135d3c2202a15f737d15646ea`.
 - Execution-context fingerprint write/replay validation test commit: `3d9d352483766406a163557d467aa30e7e54ed2e`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47543138746
-- Run ID: `47543138746`
+- Execution-context README documentation commit: `d47306b04a2197db7dcb8646a6ae7283b0a3138c`.
+- Rule-refresh timestamp stability regression-test commit: `d1a28bba708b401d91b313ad748b7bd2c07a8a1c`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47543267090
+- Run ID: `47543267090`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 199 unit tests passed on each Python version.
@@ -189,7 +191,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, and aggregate-vs-per-order depth reconciliation checks are complete. The engine persists a SHA-256 execution-context fingerprint containing every `ExecutionConfig` field and semantic symbol-filter values (excluding refresh timestamp); retries compare it alongside re-simulated fills. Tests prove changed spread policy or market quantity step conflicts even when fill quantity/price/fee are identical; fee-rate changes also conflict for entry and close. Fingerprint writes and ledger replay reject malformed/non-lowercase SHA-256 values. Next document the execution-context audit trail in README, then inspect whether context fingerprinting should include any market-data-source/normalization version and whether the rules-aware simulator's refresh behavior preserves semantic fingerprint stability.
+1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, and aggregate-vs-per-order depth reconciliation checks are complete. The engine persists a SHA-256 execution-context fingerprint containing every `ExecutionConfig` field and semantic symbol-filter values (excluding refresh timestamp); retries compare it alongside re-simulated fills. Changed spread policy, fee rate, and market quantity step conflict even when a particular fill outcome remains identical; refreshing the same unchanged filters with a newer timestamp remains idempotent. Fingerprint writes and replay reject malformed/non-lowercase SHA-256 values. README now documents fingerprint scope and why refresh timestamps are excluded. Next decide whether to persist a human-readable execution-context snapshot alongside its hash for post-trade auditability, and inspect whether a model/normalization version belongs in the fingerprint so code-level execution changes cannot silently reuse old event IDs.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
