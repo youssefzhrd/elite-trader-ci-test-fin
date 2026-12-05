@@ -78,13 +78,17 @@ class RiskConfig:
 class OpenPositionRisk:
     symbol: str
     risk_usdt: Decimal
+    notional_usdt: Decimal
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol.strip():
             raise ValueError("open-position symbol must be non-empty")
         object.__setattr__(self, "risk_usdt", _d(self.risk_usdt, "open position risk"))
+        object.__setattr__(self, "notional_usdt", _d(self.notional_usdt, "open position notional"))
         if self.risk_usdt < 0:
             raise ValueError("open position risk cannot be negative")
+        if self.notional_usdt < 0:
+            raise ValueError("open position notional cannot be negative")
 
 
 @dataclass(frozen=True)
@@ -313,6 +317,23 @@ class RiskGovernor:
         return total
 
     @staticmethod
+    def _open_notional_total(open_positions: Iterable[Any]) -> Decimal:
+        total = Decimal("0")
+        for item in open_positions:
+            if isinstance(item, OpenPositionRisk):
+                value = item.notional_usdt
+            elif isinstance(item, dict):
+                if "notional_usdt" not in item:
+                    raise ValueError("open position notional is missing notional_usdt")
+                value = _d(item["notional_usdt"], "open position notional")
+            else:
+                raise ValueError("open_positions entries must expose notional_usdt")
+            if value < 0:
+                raise ValueError("open position notional cannot be negative")
+            total += value
+        return total
+
+    @staticmethod
     def _denied(
         symbol: str,
         side: str,
@@ -368,6 +389,7 @@ class RiskGovernor:
         per_trade_budget = current_equity * self.config.risk_per_trade_pct
         portfolio_budget = current_equity * self.config.max_portfolio_stop_risk_pct
         open_risk = self._open_risk_total(open_positions)
+        open_notional = self._open_notional_total(open_positions)
         remaining_risk = portfolio_budget - open_risk
 
         if status.emergency_stop_latched:
@@ -414,7 +436,10 @@ class RiskGovernor:
         )
         max_by_trade = per_trade_budget * entry / risk_per_unit
         max_by_portfolio = remaining_risk * entry / risk_per_unit
-        max_by_leverage = current_equity * self.config.max_leverage
+        max_by_leverage = max(
+            Decimal("0"),
+            current_equity * self.config.max_leverage - open_notional,
+        )
         maximum_notional = min(max_by_trade, max_by_portfolio, max_by_leverage)
 
         if requested_notional is None:
