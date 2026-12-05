@@ -733,6 +733,38 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertTrue(status.emergency_stop_latched)
         self.assertTrue(reopened.verify_integrity())
 
+    def test_risk_state_timestamp_cannot_regress_or_become_unknown(self):
+        ledger = self.make_ledger("100")
+        newest = RiskGovernor()
+        newest.update_equity(
+            "95", at=datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        )
+        newest_state = newest.state_dict()
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-state-newest", state=newest_state
+        ))
+
+        older = RiskGovernor()
+        older.update_equity(
+            "99", at=datetime(2026, 12, 5, 11, 59, tzinfo=timezone.utc)
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "cannot move backwards"):
+            ledger.record_risk_state(
+                event_id="risk-state-stale", state=older.state_dict()
+            )
+
+        with self.assertRaisesRegex(LedgerValidationError, "cannot become unknown"):
+            ledger.record_risk_state(
+                event_id="risk-state-unknown-time", state=RiskGovernor().state_dict()
+            )
+
+        # An exact retry remains idempotent even after later state has been persisted.
+        self.assertFalse(ledger.record_risk_state(
+            event_id="risk-state-newest", state=newest_state
+        ))
+        self.assertEqual(ledger.latest_risk_state(), newest_state)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_external_cash_reconciliation_reports_difference(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
