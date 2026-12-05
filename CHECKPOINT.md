@@ -1133,3 +1133,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Serialization is explicit and allowlisted. Unknown market-health keys, API keys, secrets, passwords, and tokens are not serialized; unsupported value types and non-finite numbers fail closed.
 - Added tests for schema sections/version, JSON round-trip, secret-field exclusion, non-finite values, and type validation.
 - This is not yet an HTTP server or finished Windows/iPhone UI. The next product layer is a read-only local API boundary and responsive frontend, followed by packaging/security/device tests.
+
+
+## Continuation checkpoint — compound paper-engine atomicity and nested funding fix — 2026-12-06
+- Added the existing cross-process SQLite atomic-operation guard to `mark_to_market`, `update_stop`, `apply_funding_observation`, and `apply_funding`, keeping each compound read/validate/risk-refresh/write sequence under one `BEGIN IMMEDIATE` reservation.
+- Confirmed `AccountingLedger.atomic_write()` supports nested savepoints. The first PR CI run exposed that `record_funding()` still used raw `BEGIN IMMEDIATE`/COMMIT/ROLLBACK and therefore failed when called inside the new engine-level transaction.
+- Corrected `record_funding()` to use `_begin_write_locked`, `_commit_write_locked`, and `_rollback_write_locked`. Duplicate retries roll back only the nested savepoint; successful funding writes release the savepoint; failures preserve outer rollback behavior.
+- Updated the paper-core workflow to run on feature-branch pushes (`fix/**`) so changes can be validated without merging to main.
+- Initial CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47575426771 failed on both Python versions with two nested-transaction errors in direct funding and staged funding application; the failure was diagnosed and fixed.
+- Corrected CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47575754218 completed successfully. Python 3.12 and Python 3.15 compile and full unit-test steps passed; both versions also passed all 25/25 repeated concurrency stress runs.
+- Funding transaction fix commit: `b9aaa6fb66c3213baefa921cf3efc6fd88250673`; feature-branch CI trigger commit: `c0f330f9259e3fce5f42122058d67d0b3958ae16`.
+- Current PR: https://github.com/youssefzhrd/elite-trader-ci-test-fin/pull/1 (draft; not merged). CI success validates this isolated paper-core suite only, not profitability, live safety, or completion of the full Windows/iPhone product.
+- Next: audit handoff crash recovery and atomic request reservation across multiple executor instances/processes; then implement consistent same-transaction dashboard snapshots. Keep unresolved execution requests fail-closed and do not auto-finalize missing ledger events while an execution could still be in flight.
