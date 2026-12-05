@@ -116,11 +116,14 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest ledger execution-context/event-symbol consistency implementation commit: `851b230c7115becef508376b75e7cbbe9e1e0ac3`.
 - Latest ledger context-symbol write/replay regression-test commit: `e824e2737d12b75058ac068809fb2a6a5de647c7`.
 - Latest close-path execution-context fingerprint regression-test commit: `2853d9db75779a028506841a1da0f16720913eef`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545385296
-- Run ID: `47545385296`
+- Latest exact-kline-interval/calendar-month implementation commit: `12a9cc0492b456465a54146ec921072e3c8d8efc`.
+- Latest kline interval-duration/monthly-freshness regression-test commit: `8ab261c8c1f802502a261bed63bde3e32322d6ff`.
+- Latest kline fixture-boundary correction commit: `5fce4fcdbc5539e433e4dbb59adb777f899cb906`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545587179
+- Run ID: `47545587179`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 207 unit tests passed on each Python version.
+- 209 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -188,6 +191,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
 - Kline responses must be lists of exact 12-field rows; open/close times and trade counts must be integral; open/close times and close-time ordering must be valid.
+- Every kline's inclusive close timestamp must match the requested interval duration. Monthly intervals use actual UTC calendar-month boundaries rather than an assumed 30-day month, and freshness age uses the actual latest candle duration. Regressions reject mismatched interval lengths and verify a 31-day monthly candle remains fresh for its true interval.
 - Kline OHLC, volume, taker-buy volume, and chronological uniqueness checks remain enforced.
 
 ## Existing paper-core safeguards
@@ -209,7 +213,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
 1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, aggregate-vs-per-order depth reconciliation, execution-policy/filter fingerprinting, model-version bump checks, execution-context semantic validation, context/event symbol consistency, and close-path fingerprint retry tests are complete. Changing `paper-depth-v1` to `paper-depth-v2` conflicts even with unchanged config, filters, and fills. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Execution-context validation checks decimal strings/ranges, exact integer and boolean types, uppercase symbol/status, tick/step positivity, price and quantity bound consistency, minimum notional, required rules, and that recorded symbol filters match the actual position symbol during writes and replay. README semantic-validation documentation is complete at `ad1f966`. Latest CI: 207 tests on both Python versions and 25/25 concurrency repetitions.
-2. Caller-owned expected-symbol coverage for bulk mark prices and 24-hour tickers is now implemented and regression-tested: missing expected symbols reject the entire batch atomically. Continue auditing order-book depth, slippage, malformed market-data payloads, and remaining response-completeness edge cases.
+2. Caller-owned expected-symbol coverage for bulk mark prices and 24-hour tickers is implemented and regression-tested: missing expected symbols reject the entire batch atomically. Kline responses now also require exact requested-interval duration; monthly candle validation/freshness follows actual calendar months. Continue auditing order-book depth, slippage, malformed market-data payloads, and remaining response-completeness edge cases.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
