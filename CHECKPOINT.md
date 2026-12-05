@@ -93,11 +93,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Consistent per-order fee-rate implementation commit: `5273411ba8b1f15ffb1f0ad4d722f3fb1224b3c3`.
 - Per-order fee-allocation tampering regression-test commit: `882d07d6083aca54109d7b314447400ee4aa4fc7`.
 - Aggregate/per-order price-level fill reconciliation test commit: `b8a7a8fd8d0c57610e5ed6086bd04eb6b425c35d`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542537114
-- Run ID: `47542537114`
+- Changed fee-configuration idempotent-retry regression-test commit: `83cc965751073a4b3eb43bbfdfbde9172d8de619`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542637524
+- Run ID: `47542637524`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 195 unit tests passed on each Python version.
+- 196 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -183,7 +184,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill restart coverage verifies persisted per-order entry/exit fills, idempotent retries, unchanged accounting projections, and final residual closure. Quantity-slice and price-slice tampering are rejected. Legacy entry/close events without `execution_order_fills` replay and retry after restart as `ALREADY_RECORDED`. Strict record and slice schemas reject unknown/missing fields. The ledger derives the batch effective fee rate from aggregate fee/notional and verifies every order uses that same rate; redistribution tampering is rejected. Existing tests cover FILLED/PARTIAL/UNFILLED states, including empty slices for unfilled chunks. Execution tests now also aggregate the per-order price-level slices back together and prove they exactly reproduce the original shared book-depth walk, filled quantity, notional, and fee for both full and partial batches. Next decide whether persisting an explicit fee-rate field adds value beyond the inferable batch rate; then audit idempotent retry behavior if the fee configuration changes between original execution and retry.
+1. Multi-chunk partial-fill restart coverage verifies persisted per-order entry/exit fills, idempotent retries, unchanged accounting projections, and final residual closure. Quantity/price slice tampering and unknown/missing per-order schema keys are rejected. Legacy entry/close events without per-order metadata replay and retry after restart as `ALREADY_RECORDED`. Per-order fees must follow the batch's effective fee rate, and tests reject redistributing fees while preserving aggregate totals. Execution tests prove per-order price-level slices reproduce the original shared depth walk, aggregate filled quantity, notional, and fees for full and partial batches. A changed-fee-configuration retry regression now confirms that reusing an event ID after the simulator fee rate changes returns `EVENT_ID_CONFLICT` for both entry and close and leaves all accounting projections untouched. Next audit whether the engine's duplicate-event branch checks all original execution-affecting settings (depth participation, spread/slippage caps, latency, symbol filters, fee rate) through exact re-simulation, and ensure changed settings can never turn a recorded event into a silently accepted retry.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
