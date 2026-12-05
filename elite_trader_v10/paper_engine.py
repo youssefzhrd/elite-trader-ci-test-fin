@@ -307,6 +307,20 @@ class PaperTradingEngine:
                 fill=fill, snapshot=before,
             )
 
+        existing_notional = sum(
+            (item.notional_usdt for item in open_risks), Decimal("0")
+        )
+        actual_fill_notional = fill.average_price * fill.filled_qty
+        maximum_portfolio_notional = (
+            self.risk.current_equity * self.risk.config.max_leverage
+        )
+        if existing_notional + actual_fill_notional - maximum_portfolio_notional > tolerance:
+            return PaperEngineResult(
+                False, "ACTUAL_FILL_EXCEEDS_PORTFOLIO_LEVERAGE_CAP",
+                position_id=position_id, risk_decision=decision,
+                fill=fill, snapshot=before,
+            )
+
         try:
             self.ledger.record_position_open(
                 event_id=event_id,
