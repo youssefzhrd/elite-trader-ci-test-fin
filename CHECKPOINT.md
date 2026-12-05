@@ -455,3 +455,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47552134408 — Python 3.12 and 3.15 each passed 255 tests and 25/25 concurrency stress repetitions.
 - Test commit: a13640d60f0b36aa89b0039270f8b63c5377a999.
 - Next: audit engine-level entry/exit transaction boundaries against execution fills, especially whether a successful simulated fill can be committed without its full execution-context snapshot, and whether partial fills/close-all retries preserve requested versus executable versus filled quantities across restart.
+
+
+## Latest continuation checkpoint — full execution market-input persistence — 2026-12-05
+- The engine already persisted the execution policy and semantic symbol-rule snapshot with a SHA-256 fingerprint, plus exact per-order fills. The audit found that the actual order-book input was not included, so an event could not fully document the market depth used to produce its fill.
+- Extended the persisted execution context with the complete captured order-book snapshot: symbol, UTC capture timestamp, mark price, and all bid/ask levels with quantities. The snapshot is normalized and validated by the ledger on write and replay (schema, symbol, positive levels, strict side ordering, and non-crossed best prices), and it is included in the execution-context fingerprint.
+- Entry and close retry checks now compare the full supplied book snapshot. Changing even unused depth conflicts with the original event instead of being treated as the same execution solely because the resulting fill happened to match.
+- Legacy execution-context records without a market snapshot remain readable and retain their previous retry-fingerprint behavior.
+- Added tests for entry and close retries with changed unused depth, persisted full-book contents, and rejection of malformed unsorted order-book snapshots.
+- README now documents the complete execution input stored with each entry/exit.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47552681249 — Python 3.12 and 3.15 each passed 258 tests and 25/25 concurrency stress repetitions.
+- Commits: ledger snapshot validation `ce8d355b5f250c3d7cac5faf030908780028b362`; engine snapshot/fingerprint `69976c1c2cd9f6f3bf0af035a468258c88da96e0`, `91cc39cc15c6f13e73b10067adaec62e965ca9e7`, `d61f2cfb8dba6988a76cec066bfd5cc87c3229ab`, `1a785dcb184d7c3a1f6fee993d8887ba3ecf6d07`, legacy compatibility `f23978f6c7e22d52383bf3477453d8710eb86ffd`; tests `e08498a7cc8f8442d18188128b0763b7c0eb77ff`, `afcec3eca22f837569ec50b5e3dd6e7f95c45e16`, `bf04464912eac20fc10d22a2a6be72fd568832b3`; README `42fc47623b25ff12add6f26dc8511163b3ee6426`.
+- Next: inspect partial close and protective-stop residual handling to ensure the stored requested/executable/filled/unfilled quantities and order allocations remain coherent when an exit is only partially filled, then the market rules change before retry or restart.
