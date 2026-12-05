@@ -2540,6 +2540,48 @@ class PaperTradingEngineTests(unittest.TestCase):
             self.assertEqual(after[field], before[field])
         self.assertTrue(recovered.verify_integrity())
 
+    def test_execution_policy_change_conflicts_even_when_replayed_fill_is_identical(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        entry_args = dict(
+            event_id="execution-policy-entry",
+            position_id="execution-policy-position",
+            book=self.make_book(captured_at=self.now - timedelta(milliseconds=100)),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+        original_payload = ledger.get_event("execution-policy-entry")["payload"]
+
+        changed_execution = PaperExecutionSimulator(
+            replace(self.execution.config, max_spread_bps="30")
+        )
+        same_book_fill = changed_execution.simulate_market_order(
+            book=entry_args["book"],
+            side="BUY",
+            quantity=original_payload["executable_qty"],
+            now=self.now,
+        )
+        self.assertTrue(same_book_fill.accepted, same_book_fill.reason)
+        self.assertEqual(same_book_fill.filled_qty, Decimal(original_payload["qty"]))
+        self.assertEqual(
+            same_book_fill.average_price, Decimal(original_payload["entry_price"])
+        )
+        self.assertEqual(same_book_fill.fee_usdt, Decimal(original_payload["entry_fee"]))
+
+        changed_engine = PaperTradingEngine(
+            ledger, RiskGovernor(), changed_execution
+        )
+        retry = changed_engine.open_position(**entry_args)
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(len(ledger.events()), 2)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_fee_configuration_change_conflicts_with_recorded_entry_and_close_retries(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
