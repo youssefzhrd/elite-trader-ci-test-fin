@@ -1,5 +1,6 @@
 """End-to-end tests for the v10 paper engine integration boundary."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import os
@@ -10,6 +11,7 @@ from elite_trader_v10.accounting import AccountingLedger, LedgerValidationError
 from elite_trader_v10.execution import (
     ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator, SymbolTradingRules,
 )
+from elite_trader_v10.market_data import BinanceUsdMMarketData, MarketDataHealth
 from elite_trader_v10.paper_engine import PaperTradingEngine
 from elite_trader_v10.risk import RiskConfig, RiskGovernor
 
@@ -151,6 +153,104 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(final_payload["close_all"])
         self.assertEqual(ledger_ref[0].snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
         self.assertTrue(ledger_ref[0].verify_integrity())
+
+    def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
+        class PublicExchangeInfoClient:
+            def futures_exchange_info(self):
+                return {
+                    "symbols": [{
+                        "symbol": "BTCUSDT",
+                        "status": "TRADING",
+                        "filters": [
+                            {"filterType": "PRICE_FILTER", "minPrice": "0",
+                             "maxPrice": "0", "tickSize": "0.05"},
+                            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.01",
+                             "maxQty": "1000", "stepSize": "0.01"},
+                            {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                        ],
+                    }]
+                }
+
+        adapter = BinanceUsdMMarketData(PublicExchangeInfoClient(), MarketDataHealth())
+        execution = PaperExecutionSimulator.from_market_data(
+            adapter,
+            ExecutionConfig(
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+                require_symbol_rules=True,
+                max_symbol_rules_age_seconds=60,
+            ),
+        )
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        entry_at = datetime.now(timezone.utc)
+        entry_book = self.make_book(
+            bids=[("99.95", "10")],
+            asks=[("100.05", "10")],
+            captured_at=entry_at - timedelta(milliseconds=100),
+        )
+        opened = engine.open_position(
+            event_id="rules-refresh-stop-entry",
+            position_id="rules-refresh-stop-position",
+            book=entry_book,
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="13.5",
+            at=entry_at,
+        )
+        self.assertTrue(opened.accepted, opened.reason)
+
+        active_rules = execution.symbol_rules["BTCUSDT"]
+        execution.symbol_rules["BTCUSDT"] = replace(
+            active_rules, fetched_at=entry_at - timedelta(seconds=61)
+        )
+        trigger_at = datetime.now(timezone.utc)
+        trigger_book = self.make_book(
+            bids=[("97.45", "10")],
+            asks=[("97.55", "10")],
+            mark="97.5",
+            captured_at=trigger_at - timedelta(milliseconds=100),
+        )
+        blocked = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={"BTCUSDT": trigger_book},
+            market_data_fresh=True,
+            at=trigger_at,
+        )
+        self.assertEqual(len(blocked), 1)
+        self.assertFalse(blocked[0].accepted)
+        self.assertEqual(blocked[0].reason, "SYMBOL_RULES_STALE")
+        latched = ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]
+        self.assertEqual(latched["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+
+        refreshed = execution.refresh_symbol_rules(adapter)
+        self.assertIn("BTCUSDT", refreshed)
+        recovered_at = datetime.now(timezone.utc)
+        rebound_book = self.make_book(
+            bids=[("99.45", "10")],
+            asks=[("99.55", "10")],
+            mark="99.5",
+            captured_at=recovered_at - timedelta(milliseconds=100),
+        )
+        recovered = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "99.5"},
+            books_by_symbol={"BTCUSDT": rebound_book},
+            market_data_fresh=True,
+            at=recovered_at,
+        )
+        self.assertEqual(len(recovered), 1)
+        self.assertTrue(recovered[0].accepted, recovered[0].reason)
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "99.5"})["open_position_count"], 0)
+        close_event = next(
+            event for event in ledger.events()
+            if event["event_type"] == "POSITION_CLOSED"
+            and event["payload"].get("position_id") == "rules-refresh-stop-position"
+        )
+        self.assertTrue(close_event["payload"]["close_all"])
+        self.assertTrue(ledger.verify_integrity())
 
     def test_required_symbol_rules_fail_before_entry_risk_state_mutation(self):
         ledger = self.make_ledger("100")
