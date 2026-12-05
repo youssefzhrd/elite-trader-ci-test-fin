@@ -1735,6 +1735,34 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertIsNotNone(ledger.latest_risk_state())
         self.assertTrue(ledger.verify_integrity())
 
+    def test_entry_transaction_rolls_back_risk_snapshot_when_position_append_fails(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        original_record_open = ledger.record_position_open
+
+        def fail_position_append(**kwargs):
+            raise OSError("simulated position append failure")
+
+        ledger.record_position_open = fail_position_append
+        with self.assertRaisesRegex(OSError, "position append failure"):
+            engine.open_position(
+                event_id="atomic-entry-failure",
+                position_id="atomic-entry-position",
+                book=self.make_book(),
+                side="LONG",
+                stop_price="98",
+                market_data_fresh=True,
+                requested_notional="100",
+                at=self.now,
+            )
+        ledger.record_position_open = original_record_open
+
+        self.assertIsNone(ledger.latest_risk_state())
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertEqual(engine.risk.current_equity, Decimal("100"))
+        self.assertIsNone(engine.risk.state_dict()["last_update_at"])
+        self.assertTrue(ledger.verify_integrity())
+
     def test_partial_entry_records_requested_filled_and_unfilled_quantities(self):
         ledger = self.make_ledger("100")
         partial_execution = PaperExecutionSimulator(
