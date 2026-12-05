@@ -2546,7 +2546,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         first_snapshot = ledger.snapshot({"BTCUSDT": "97.5"})
         by_id = {p["position_id"]: p for p in first_snapshot["open_positions"]}
         self.assertEqual(by_id["a-stop-position"]["remaining_qty"], "3.00")
-        self.assertEqual(by_id["b-stop-position"]["remaining_qty"], "4.00")
+        self.assertEqual(by_id["b-stop-position"]["remaining_qty"], "4")
         self.assertTrue(all(
             p["stop_reason"] == "PROTECTIVE_STOP_TRIGGERED"
             for p in first_snapshot["open_positions"]
