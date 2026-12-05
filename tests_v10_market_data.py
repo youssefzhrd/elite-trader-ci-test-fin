@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import unittest
 
 from elite_trader_v10.market_data import BinanceUsdMMarketData, MarketDataHealth
+from elite_trader_v10.execution import PaperExecutionSimulator
 
 
 class FakeBinanceClient:
@@ -460,6 +461,11 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(state["last_data_at"], book.captured_at.isoformat())
         self.assertFalse(state["fresh"])
         self.assertFalse(self.health.can_manage_position("BTCUSDT", self.now))
+        fill = PaperExecutionSimulator().simulate_market_order(
+            book=book, side="BUY", quantity="1", now=self.now
+        )
+        self.assertFalse(fill.accepted)
+        self.assertEqual(fill.reason, "STALE_ORDER_BOOK")
 
     def test_order_book_combines_visible_depth_with_mark_price(self):
         book = self.adapter.get_order_book("btcusdt", limit=20)
