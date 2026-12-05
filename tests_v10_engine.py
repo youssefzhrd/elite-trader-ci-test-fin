@@ -1877,6 +1877,40 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(Decimal(closed_snapshot["unrealized_net_pnl"]), Decimal("0"))
         self.assertTrue(recovered.verify_integrity())
 
+    def test_entry_retry_conflicts_when_unused_orderbook_depth_changes(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        original_book = self.make_book(
+            bids=[("99.95", "20"), ("99.90", "10")],
+            asks=[("100.05", "20"), ("100.10", "10")],
+        )
+        args = dict(
+            event_id="entry-full-book-context",
+            position_id="position-full-book-context",
+            book=original_book,
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        first = engine.open_position(**args)
+        self.assertTrue(first.accepted, first.reason)
+        event = ledger.get_event("entry-full-book-context")
+        market_snapshot = event["payload"]["execution_context"]["market_snapshot"]
+        self.assertEqual(market_snapshot["symbol"], "BTCUSDT")
+        self.assertEqual(len(market_snapshot["bids"]), 2)
+        self.assertEqual(len(market_snapshot["asks"]), 2)
+        changed_book = self.make_book(
+            bids=[("99.95", "20"), ("99.85", "50")],
+            asks=[("100.05", "20"), ("100.15", "50")],
+        )
+        retry = engine.open_position(**{**args, "book": changed_book})
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_entry_retry_is_idempotent_and_does_not_duplicate_position(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
