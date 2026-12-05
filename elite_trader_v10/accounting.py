@@ -597,15 +597,12 @@ class AccountingLedger:
     def atomic_write(self):
         """Hold a cross-process SQLite write reservation across a compound engine operation."""
         with self._lock:
-            if self._conn.in_transaction:
-                raise LedgerValidationError("atomic_write cannot be nested")
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested_transaction = self._begin_write_locked("atomic_write_scope")
             try:
                 yield
-                self._conn.execute("COMMIT")
+                self._commit_write_locked(nested_transaction, "atomic_write_scope")
             except Exception:
-                if self._conn.in_transaction:
-                    self._conn.execute("ROLLBACK")
+                self._rollback_write_locked(nested_transaction, "atomic_write_scope")
                 raise
 
     def _begin_write_locked(self, savepoint: str) -> bool:
@@ -1231,7 +1228,7 @@ class AccountingLedger:
         timestamp = _utc_iso(occurred_at)
 
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested_transaction = self._begin_write_locked("position_stop_update_write")
             try:
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
@@ -1251,7 +1248,7 @@ class AccountingLedger:
                             raise LedgerValidationError(
                                 "event_id was reused with a different stop-update timestamp"
                             )
-                        self._conn.execute("ROLLBACK")
+                        self._rollback_write_locked(nested_transaction, "position_stop_update_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
 
@@ -1306,10 +1303,10 @@ class AccountingLedger:
                     "UPDATE positions SET stop_price = ?, stop_reason = ? WHERE position_id = ?",
                     (_fmt(new_stop), reason.strip(), position_id),
                 )
-                self._conn.execute("COMMIT")
+                self._commit_write_locked(nested_transaction, "position_stop_update_write")
                 return True
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback_write_locked(nested_transaction, "position_stop_update_write")
                 raise
 
     def record_risk_state(
