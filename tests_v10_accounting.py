@@ -3131,6 +3131,49 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["cash"], "100")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_replay_rejects_stop_update_timestamp_backdated_before_close(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="replay-stop-order-open",
+            position_id="replay-stop-order-position",
+            symbol="BTCUSDT", side="LONG", qty="2",
+            entry_price="100", entry_fee="0", stop_price="98",
+            occurred_at="2026-12-05T12:00:00Z",
+        )
+        ledger.record_position_close(
+            event_id="replay-stop-order-close",
+            position_id="replay-stop-order-position",
+            qty="1", exit_price="101",
+            occurred_at="2026-12-05T12:00:20Z",
+        )
+        ledger.record_position_stop_update(
+            event_id="replay-stop-order-update",
+            position_id="replay-stop-order-position",
+            new_stop_price="99", reason="trailing",
+            occurred_at="2026-12-05T12:00:21Z",
+        )
+        event = ledger.get_event("replay-stop-order-update")
+        invalid_payload = dict(event["payload"])
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("replay-stop-order-update",),
+            )
+            ledger._insert_event_locked(
+                "replay-stop-order-update",
+                "POSITION_STOP_UPDATED",
+                invalid_payload,
+                "2026-12-05T12:00:19.000000Z",
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError,
+            "Stop-update timestamp predates a close event",
+        ):
+            ledger.verify_integrity()
+
     def test_replay_rejects_close_request_larger_than_remaining_quantity(self):
         ledger = self.make_ledger("100")
         opened_at = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
