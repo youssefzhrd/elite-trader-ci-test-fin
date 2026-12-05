@@ -446,6 +446,72 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_replay_rejects_per_order_fee_distribution_with_inconsistent_rate(self):
+        ledger = self.make_ledger("1000")
+        ledger.record_position_open(
+            event_id="fee-rate-allocation-source",
+            position_id="fee-rate-allocation-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="2",
+            entry_price="100",
+            entry_fee="0.1",
+            stop_price="98",
+            requested_qty="2",
+            executable_qty="2",
+            execution_chunks=("1", "1"),
+            execution_order_fills=[
+                {
+                    "requested_qty": "1",
+                    "filled_qty": "1",
+                    "unfilled_qty": "0",
+                    "average_price": "100",
+                    "notional_usdt": "100",
+                    "fee_usdt": "0.05",
+                    "status": "FILLED",
+                    "fills": [{"price": "100", "quantity": "1"}],
+                },
+                {
+                    "requested_qty": "1",
+                    "filled_qty": "1",
+                    "unfilled_qty": "0",
+                    "average_price": "100",
+                    "notional_usdt": "100",
+                    "fee_usdt": "0.05",
+                    "status": "FILLED",
+                    "fills": [{"price": "100", "quantity": "1"}],
+                },
+            ],
+        )
+        event = ledger.get_event("fee-rate-allocation-source")
+        invalid_payload = dict(event["payload"])
+        invalid_orders = [
+            dict(order) for order in invalid_payload["execution_order_fills"]
+        ]
+        invalid_orders[0]["fee_usdt"] = "0.09"
+        invalid_orders[1]["fee_usdt"] = "0.01"
+        invalid_payload["execution_order_fills"] = invalid_orders
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("fee-rate-allocation-source",),
+            )
+            ledger._insert_event_locked(
+                "fee-rate-allocation-source",
+                "POSITION_OPENED",
+                invalid_payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError,
+            "execution_order_fills fees do not follow a consistent fee rate",
+        ):
+            ledger.verify_integrity()
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
