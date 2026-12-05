@@ -1447,6 +1447,50 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_funding_observation_batch_reconciliation_reports_expected_gaps(self):
+        ledger = self.make_ledger("100")
+        opened = "2026-12-05T12:00:00+00:00"
+        ledger.record_position_open(
+            event_id="batch-recon-open", position_id="batch-recon-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            occurred_at=opened,
+        )
+        base_ms = int(datetime.fromisoformat(opened).timestamp() * 1000)
+        observed_times = [base_ms + 1000, base_ms + 2000]
+        for event_time in observed_times:
+            ledger.record_funding_observation(
+                event_id=f"BTCUSDT:{event_time}", symbol="BTCUSDT",
+                funding_time_ms=event_time, funding_rate="0.001",
+                mark_price="100", rate_type="Regular",
+            )
+        report = ledger.reconcile_funding_observations(
+            symbol="btcusdt",
+            start_time_ms=base_ms,
+            end_time_ms=base_ms + 3000,
+            expected_event_times_ms=[*observed_times, base_ms + 3000],
+        )
+        self.assertEqual(report["observed_event_count"], 2)
+        self.assertEqual(report["duplicate_source_timestamps_ms"], [])
+        self.assertEqual(report["missing_expected_timestamps_ms"], [base_ms + 3000])
+        self.assertTrue(report["gap_detection_supported"])
+        self.assertFalse(report["coverage_complete"])
+        self.assertEqual(report["eligible_position_allocations"], 2)
+        self.assertFalse(report["accounting_changed"])
+        no_expectations = ledger.reconcile_funding_observations(
+            symbol="BTCUSDT", start_time_ms=base_ms, end_time_ms=base_ms + 3000
+        )
+        self.assertIsNone(no_expectations["coverage_complete"])
+        self.assertFalse(no_expectations["gap_detection_supported"])
+
+    def test_funding_observation_requires_deterministic_source_event_id(self):
+        ledger = self.make_ledger("100")
+        with self.assertRaisesRegex(LedgerValidationError, "must match SYMBOL:fundingTime"):
+            ledger.record_funding_observation(
+                event_id="wrong-id", symbol="BTCUSDT",
+                funding_time_ms=1796472010000, funding_rate="0.001",
+                mark_price="100", rate_type="Regular",
+            )
+
     def test_funding_observation_reconciliation_maps_historical_positions_read_only(self):
         ledger = self.make_ledger("100")
         t0 = "2026-12-05T12:00:00+00:00"
