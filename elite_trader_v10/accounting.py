@@ -516,6 +516,14 @@ class AccountingLedger:
                         )
 
                 remaining = _decimal(row["remaining_qty"], "remaining_qty")
+                if requested > remaining:
+                    raise LedgerValidationError(
+                        "requested close quantity exceeds remaining position quantity"
+                    )
+                if close_all and requested != remaining:
+                    raise LedgerValidationError(
+                        "close_all requested quantity must equal remaining position quantity"
+                    )
                 entry = _decimal(row["entry_price"], "entry_price")
                 remaining_entry_fee = _decimal(
                     row["remaining_entry_fee"], "remaining_entry_fee"
@@ -1201,6 +1209,14 @@ class AccountingLedger:
                         payload["entry_fee_allocated"], "entry_fee_allocated"
                     )
                     remaining = position["remaining_qty"]
+                    if requested_quantity > remaining:
+                        raise LedgerIntegrityError(
+                            "Close-event requested quantity exceeds remaining position quantity"
+                        )
+                    if close_all and requested_quantity != remaining:
+                        raise LedgerIntegrityError(
+                            "Close-event close_all quantity does not match remaining position quantity"
+                        )
                     if quantity <= 0 or quantity > remaining:
                         raise LedgerIntegrityError("Close event quantity is invalid")
                     expected_entry_fee = (
