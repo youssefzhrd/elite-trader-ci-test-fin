@@ -171,7 +171,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         ledger.record_position_open(
             event_id="incompatible-close-open",
             position_id="incompatible-close-position",
-            symbol="BTCUSDT", side="LONG", qty="1",
+            symbol="BTCUSDT", side="LONG", qty="3",
             entry_price="100", entry_fee="0", stop_price="98",
             occurred_at=self.now.isoformat(),
         )
