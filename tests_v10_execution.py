@@ -137,6 +137,49 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.notional_usdt, Decimal("300.25"))
         self.assertEqual(fill.fee_usdt, Decimal("0.150125"))
 
+    def test_from_market_data_loads_rules_and_fails_closed_by_default(self):
+        class FakeMarketData:
+            def get_all_symbol_rules(self):
+                return {"BTCUSDT": self.rules}
+
+            def __init__(self, rules):
+                self.rules = rules
+
+        rules = self.make_rules()
+        simulator = PaperExecutionSimulator.from_market_data(FakeMarketData(rules))
+        self.assertTrue(simulator.config.require_symbol_rules)
+        self.assertEqual(simulator.symbol_rules["BTCUSDT"], rules)
+        self.assertTrue(simulator.symbol_rules_available("BTCUSDT", self.now))
+
+        with self.assertRaisesRegex(ValueError, "requires require_symbol_rules=True"):
+            PaperExecutionSimulator.from_market_data(
+                FakeMarketData(rules),
+                ExecutionConfig(require_symbol_rules=False),
+            )
+
+    def test_symbol_rule_refresh_is_atomic_and_replaces_complete_snapshot(self):
+        class FakeMarketData:
+            def __init__(self, rules):
+                self.rules = rules
+
+            def get_all_symbol_rules(self):
+                return self.rules
+
+        config = ExecutionConfig(require_symbol_rules=True)
+        initial = self.make_rules(step="0.1")
+        market_data = FakeMarketData({"BTCUSDT": initial})
+        simulator = PaperExecutionSimulator.from_market_data(market_data)
+        replacement = self.make_rules(step="0.01")
+        market_data.rules = {"BTCUSDT": replacement}
+        simulator.refresh_symbol_rules(market_data)
+        self.assertEqual(simulator.symbol_rules["BTCUSDT"].market_step_size, Decimal("0.01"))
+
+        market_data.rules = {"ETHUSDT": replacement}
+        with self.assertRaisesRegex(ValueError, "invalid symbol entry"):
+            simulator.refresh_symbol_rules(market_data)
+        self.assertEqual(set(simulator.symbol_rules), {"BTCUSDT"})
+        self.assertEqual(simulator.symbol_rules["BTCUSDT"].market_step_size, Decimal("0.01"))
+
     def test_required_symbol_rules_reject_missing_future_and_stale_timestamps(self):
         config = ExecutionConfig(
             require_symbol_rules=True,
