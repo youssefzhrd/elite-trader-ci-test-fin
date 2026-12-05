@@ -80,12 +80,14 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest engine per-order fill serialization/idempotency commit: `98fee3eaa7f64c846f217acbe46d7b7ec1faaf36`.
 - Latest per-order allocation/idempotency regression-test commit: `59d95ca4b1d376e4a66ca3a72d27bee6bd29faa9`.
 - Latest per-order ledger replay tamper regression-test commit: `256bcd0a0b6464c518985a4266719e0df5642692`.
-- Latest README per-order ledger documentation commit: `7377d3066c24f306c0ebf9c9eb0e6143bed12fc0`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47539034543
-- Run ID: `47539034543`
+- Latest partial-depth multi-chunk entry/exit integration test commit: `768939a5fc44871f49613aba486f8b93a165f3b4`.
+- Snapshot PnL field-name correction commit: `792e756d99b23497894a11bc4a4666d76c4cde14`.
+- Latest Decimal-based accounting identity assertion commit: `3f421acb920904da4c77c37db9a602b9fc35ec3e`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47539301237
+- Run ID: `47539301237`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 188 unit tests passed on each Python version.
+- 189 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -171,10 +173,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
+1. Next extend mixed partial-fill/restart coverage to the newly persisted per-order fill allocations: restart after a multi-chunk partial exit, verify the order-level audit data is unchanged, retry the same event idempotently, and finish the residual position.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Per-order fill allocations are now persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. Next add an engine integration test for partial visible depth across multiple chunks on both entry and exit, and reconcile remaining position quantity, fees, and ledger PnL.
+4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
