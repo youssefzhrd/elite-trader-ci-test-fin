@@ -33,6 +33,12 @@ def _utc(value: Optional[datetime] = None) -> datetime:
 
 
 def _exchange_timestamp(value: Any, field: str) -> datetime:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a valid Unix-millisecond timestamp")
+    if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
+        raise ValueError(f"{field} must be an integer Unix-millisecond timestamp")
+    if isinstance(value, Decimal) and value != value.to_integral_value():
+        raise ValueError(f"{field} must be an integer Unix-millisecond timestamp")
     try:
         milliseconds = int(value)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -109,6 +115,16 @@ class MarketDataHealth:
                 {"last_success": None, "last_data_at": None, "freshness_limit": None,
                  "failures": 0, "consecutive_failures": 0, "last_error": None},
             )
+            previous_success = state.get("last_success")
+            previous_data = state.get("last_data_at")
+            if previous_success is not None and now < previous_success:
+                return
+            if (data_timestamp is not None and previous_data is not None
+                    and data_timestamp < previous_data):
+                return
+            # A receive-time-only update must never erase an exchange timestamp.
+            if data_timestamp is None and previous_data is not None:
+                data_timestamp = previous_data
             state["last_success"] = now
             state["last_data_at"] = data_timestamp
             state["freshness_limit"] = freshness_limit
@@ -245,13 +261,15 @@ class BinanceUsdMMarketData:
         symbol = symbol.upper()
         try:
             response = self.client.futures_mark_price(symbol=symbol)
+            if not isinstance(response, Mapping):
+                raise ValueError("mark-price response must be an object")
+            response_symbol = str(response.get("symbol", "")).upper()
+            if response_symbol != symbol:
+                raise ValueError("mark-price response symbol does not match request")
             price = _decimal(response["markPrice"], "markPrice")
             if price <= 0:
                 raise ValueError("markPrice must be positive")
-            data_at = (
-                _exchange_timestamp(response["time"], "mark-price time")
-                if response.get("time") is not None else None
-            )
+            data_at = _exchange_timestamp(response.get("time"), "mark-price time")
             self.health.record_success("mark_price", symbol, data_at=data_at)
             return price
         except Exception as exc:
@@ -265,15 +283,18 @@ class BinanceUsdMMarketData:
                 response = [response]
             result: dict[str, Decimal] = {}
             for item in response:
-                symbol = str(item["symbol"]).upper()
+                if not isinstance(item, Mapping):
+                    raise ValueError("bulk mark-price item must be an object")
+                symbol = str(item.get("symbol", "")).upper()
+                if not symbol:
+                    raise ValueError("bulk mark-price item has no symbol")
+                if symbol in result:
+                    raise ValueError(f"duplicate bulk mark-price symbol: {symbol}")
                 price = _decimal(item["markPrice"], "markPrice")
                 if price <= 0:
                     continue
+                data_at = _exchange_timestamp(item.get("time"), "mark-price time")
                 result[symbol] = price
-                data_at = (
-                    _exchange_timestamp(item["time"], "mark-price time")
-                    if item.get("time") is not None else None
-                )
                 self.health.record_success("mark_price", symbol, data_at=data_at)
             if not result:
                 raise RuntimeError("Binance returned no usable mark prices")
@@ -399,15 +420,20 @@ class BinanceUsdMMarketData:
         symbol = symbol.upper()
         try:
             response = self.client.futures_open_interest(symbol=symbol)
+            if not isinstance(response, Mapping):
+                raise ValueError("open-interest response must be an object")
+            response_symbol = str(response.get("symbol", "")).upper()
+            if response_symbol != symbol:
+                raise ValueError("open-interest response symbol does not match request")
+            open_interest = _decimal(response["openInterest"], "openInterest")
+            if open_interest <= 0:
+                raise ValueError("openInterest must be positive")
+            data_at = _exchange_timestamp(response.get("time"), "open-interest time")
             result = {
                 "symbol": symbol,
-                "open_interest": _decimal(response["openInterest"], "openInterest"),
-                "time_ms": int(response.get("time", 0)),
+                "open_interest": open_interest,
+                "time_ms": int(response["time"]),
             }
-            data_at = (
-                _exchange_timestamp(response["time"], "open-interest time")
-                if response.get("time") not in (None, 0, "0") else None
-            )
             self.health.record_success("open_interest", symbol, data_at=data_at)
             return result
         except Exception as exc:
