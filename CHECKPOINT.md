@@ -446,3 +446,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47551904957 — Python 3.12 and 3.15 each passed 254 tests and 25/25 concurrency stress repetitions.
 - Test commit: `ad4aea710458e896e0d755e075d6eff41eb7ffbb`.
 - Next: review the execution simulator's market-order fill allocation and symbol-rule boundary handling, focusing on quantity rounding, minimum/maximum filters, depth participation, and chunk aggregation/replay. Confirm that no approved order can exceed the validated symbol limits or consume more displayed depth than exists.
+
+## Latest continuation checkpoint — execution quantity/chunk boundary audit — 2026-12-05
+- Reviewed the execution simulator's symbol-rule validation, market quantity rounding, chunk planning, shared-depth allocation, per-order fill/fee allocation, slippage, and freshness checks.
+- Cross-checked USDⓈ-M filter semantics against Binance's official common-definition documentation: MARKET_LOT_SIZE uses minimum/maximum quantity bounds and quantity step increments; market-order minimum notional is evaluated using mark price. The implementation's step rounding and mark-based per-chunk minimum sizing are consistent with those rules. https://developers.binance.com/zh-CN/docs/products/derivatives-trading-usds-futures/common-definition
+- Added a boundary-grid regression with a minimum quantity that is not a multiple of step size and a maximum quantity that is not a multiple of step size. It asserts every planned chunk is step-aligned, within min/max bounds, above minimum notional, and that chunks sum exactly to the executable quantity.
+- No execution-model code change was needed in this pass; the tested planner already fails closed on incompatible filters and preserves one shared visible-depth budget across chunks.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47552134408 — Python 3.12 and 3.15 each passed 255 tests and 25/25 concurrency stress repetitions.
+- Test commit: a13640d60f0b36aa89b0039270f8b63c5377a999.
+- Next: audit engine-level entry/exit transaction boundaries against execution fills, especially whether a successful simulated fill can be committed without its full execution-context snapshot, and whether partial fills/close-all retries preserve requested versus executable versus filled quantities across restart.
