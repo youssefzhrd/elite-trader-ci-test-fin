@@ -1,5 +1,6 @@
 """Tests for public USD-M market-data parsing and freshness controls."""
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import unittest
 
 from elite_trader_v10.market_data import BinanceUsdMMarketData, MarketDataHealth
