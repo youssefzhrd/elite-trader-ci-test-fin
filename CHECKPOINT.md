@@ -560,3 +560,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47557674375 — Python 3.12 and 3.15 each passed 277 tests and 25/25 concurrency stress repetitions.
 - Recent commits: strict exchange-info timestamp/expected-universe tests `b3e2b062d2ee4d74f1c900831ce13db3cf2ec0ff`; fixture timestamps `f72c826aa6139b17735fe7370d217471e005d412`; exchange-info validation `7ed5e7bc8c5b76ed6f99e5c47acbb2ae356c8f37`; README candle semantics `a965d7bfa588f812c781bca6236031b4c70a10fd`; candle validation implementation and tests are recorded in the preceding commits.
 - Next: audit market-data health failure semantics, cache invalidation, and recovery after endpoint outages; ensure failures never clear good data, stale data is not silently reused, and recovery requires a newly accepted exchange timestamp.
+
+
+## Latest continuation checkpoint — market-data health failure and cache recovery — 2026-12-05
+- Audited `MarketDataHealth`: failed requests preserve the last accepted data timestamp and increment failure/consecutive-failure counters; a later monotonic success clears the consecutive count and last error. Out-of-order single responses and mixed-timestamp batches are rejected without replacing accepted state. Existing tests cover these semantics and bulk-to-symbol fallback.
+- Found a cache publication race in funding interval metadata: `get_funding_info` replaced the cached map before `MarketDataHealth.record_success` accepted its receive timestamp. If the health layer rejected an out-of-order timestamp (for example after a local clock regression or concurrent fetch), the method raised but had already overwritten the last accepted cache.
+- Fixed the publication order under the funding-cache lock: validate response, obtain health acceptance, then replace cache and loaded timestamp as one serialized publication. A rejected refresh leaves the previous cache untouched.
+- Tightened cache expiry so a future-dated loaded timestamp is not considered fresh. An expired/future cache triggers a refresh; if refresh fails, the error propagates rather than silently using expired metadata.
+- Added regression tests for rejected refresh preserving the previous map and timestamp, and future-dated cache forcing a fetch.
+- README now documents channel failure retention, degraded health, monotonic recovery, atomic batches, and funding interval cache expiry/publication.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47557839407 — Python 3.12 and 3.15 each passed 279 tests and 25/25 concurrency stress repetitions.
+- Commits: cache publication/expiry fix `7d6bc7a27c79d460c189bb96d564d79ae4dc0d33`; regression tests `6c03dbd835f0f71e8c5e1132b95d922568679b9a`; README `a47593f04ec6754c1bbbb57e67580fb73fae38bd`.
+- Next: audit the paper engine's use of market-data health gates at entry, position management, and protective-stop execution, especially degraded/stale channels and recovery after a temporary outage.
