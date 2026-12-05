@@ -250,7 +250,8 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
     def test_ticker_freshness_uses_exchange_close_time(self):
         stale_ms = self.client.now_ms - 600000
         self.client.futures_ticker = lambda symbol=None: {
-            "symbol": symbol, "priceChangePercent": "1.2", "closeTime": stale_ms
+            "symbol": symbol, "priceChangePercent": "1.2",
+            "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": stale_ms
         }
         self.adapter.get_24h_ticker("BTCUSDT")
         state = self.health.snapshot("BTCUSDT", self.now)["channels"]["ticker_24h"]
