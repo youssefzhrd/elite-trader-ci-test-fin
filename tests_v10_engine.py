@@ -701,6 +701,20 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(position["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        stale_retry = restarted.process_protective_stops(
+            mark_prices={},
+            books_by_symbol={"BTCUSDT": self.make_book(
+                bids=[("97.95", "10")], asks=[("98.05", "10")],
+                mark="98", captured_at=self.now - timedelta(seconds=10),
+            )},
+            market_data_fresh=False,
+            at=self.now + timedelta(milliseconds=50),
+        )
+        self.assertEqual(len(stale_retry), 1)
+        self.assertFalse(stale_retry[0].accepted)
+        self.assertEqual(stale_retry[0].reason, "STALE_ORDER_BOOK")
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 1)
+
         recovered = restarted.process_protective_stops(
             mark_prices={},
             books_by_symbol={"BTCUSDT": self.make_book(
