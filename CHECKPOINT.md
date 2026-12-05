@@ -817,3 +817,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Hard risk policies and correlation mappings are immutable per ledger and restart-validated. A deliberate operator-approved append-only policy migration workflow is still not implemented; current behavior is fail-closed on any changed risk config.
 - The public market-data adapter, rules-aware simulator, risk engine, paper engine, and append-only accounting ledger now have end-to-end single- and multi-symbol integration coverage, including incomplete bulk data, stale/out-of-order symbol data, missing rules, partial fills, restarts, and replay integrity.
 - Next product-level work should move beyond the isolated core: design the full scan/strategy orchestration and validated market-regime/strategy-intelligence interfaces, then integrate them with the desktop/iPhone product and its operator controls. Preserve the current paper-only boundary until the separate safety, accounting, execution, and validation gates are all satisfied.
+
+
+## Continuation checkpoint — observation-only multi-symbol scanner — 2026-12-05
+- Added `elite_trader_v10.scanner.PaperMarketScanner` as the first product-orchestration layer beyond the isolated accounting/execution core.
+- The scanner requires complete expected-symbol coverage for exchange rules, bulk mark prices, and 24-hour tickers before ranking. It ranks deterministically by 24-hour quote volume with an operator-supplied minimum-volume threshold and optional maximum symbol count.
+- It then obtains each selected symbol's own order book and closed-candle history. Symbol-level failures are isolated and surfaced as explicit rejection reasons; universe-wide incomplete bulk data rejects the scan cycle before per-symbol processing.
+- Entry-data readiness requires the existing health gate plus fresh symbol-rule and 24-hour ticker channels. The mark passed downstream is aligned to the captured order-book snapshot; the bulk mark is retained separately for diagnostics.
+- The scanner is observation-only: no strategy signals, risk approvals, portfolio mutations, or order submission. Existing paper-engine risk, rules, freshness, accounting, and execution gates remain authoritative.
+- Added scanner regression tests for deterministic ranking, volume filters, incomplete universe coverage, per-symbol book/kline failures, unfinished candles, stale rules, and invalid inputs.
+- CI is now extended to compile and run `tests_v10_scanner.py` on Python 3.12 and 3.15 while retaining the 25-repeat concurrent-entry stress test.
+- Next: implement and test immutable per-symbol market-context records and versioned regime assessments on top of this scanner. Regime classification must remain advisory and cannot bypass the independent risk gate.

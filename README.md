@@ -77,3 +77,11 @@ python -m unittest -v tests_v10_accounting tests_v10_risk tests_v10_execution te
 ```
 
 Passing CI validates only these isolated unit tests. It does not establish profitability, production readiness, full v9.1 integration, or end-to-end operation.
+
+
+## Observation-only multi-symbol scanner
+- `PaperMarketScanner` validates complete caller-owned coverage for exchange rules, bulk mark prices, and 24-hour tickers before ranking the universe by quote volume.
+- Per-symbol order-book and closed-kline failures are isolated and retained as rejection reasons; they cannot silently inherit another symbol's data or become entry-ready.
+- Entry readiness requires fresh mark, order-book, kline, symbol-rule, and 24-hour ticker channels. The execution mark is taken from the same captured order-book snapshot; the bulk mark is retained separately for cross-checking.
+- The scanner is observation-only. It does not generate signals, approve risk, mutate the ledger, or submit orders. A downstream candidate must still pass the independent paper-engine risk and execution gates.
+- Run scanner tests with `python -m unittest -v tests_v10_scanner`.

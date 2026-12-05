@@ -7,6 +7,7 @@ from .risk import OpenPositionRisk, RiskConfig, RiskDecision, RiskGovernor, Risk
 from .execution import BookLevel, ExecutionConfig, FillSlice, OrderBookSnapshot, PaperExecutionSimulator, PaperFill, SymbolTradingRules
 from .paper_engine import PaperEngineResult, PaperTradingEngine, calculate_funding_cash_flow
 from .market_data import BinanceUsdMMarketData, MarketDataHealth
+from .scanner import PaperMarketScanner, ScanCycle, ScanCycleError, SymbolScan
 
 __all__ = [
     "AccountingLedger",
@@ -29,4 +30,8 @@ __all__ = [
     "calculate_funding_cash_flow",
     "BinanceUsdMMarketData",
     "MarketDataHealth",
+    "PaperMarketScanner",
+    "ScanCycle",
+    "ScanCycleError",
+    "SymbolScan",
 ]
