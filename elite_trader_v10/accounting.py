@@ -192,6 +192,13 @@ def _normalize_execution_order_fills(
         raise error_type("execution_order_fills do not reconcile with aggregate quantity and fee")
     if not close_enough(total_notional, aggregate_qty * aggregate_price):
         raise error_type("execution_order_fills notional does not reconcile with aggregate price")
+    if total_notional > 0:
+        effective_fee_rate = aggregate_fee / total_notional
+        for order in normalized:
+            order_notional = Decimal(order["notional_usdt"])
+            order_fee = Decimal(order["fee_usdt"])
+            if not close_enough(order_fee, order_notional * effective_fee_rate):
+                raise error_type("execution_order_fills fees do not follow a consistent fee rate")
     return normalized
 
 
