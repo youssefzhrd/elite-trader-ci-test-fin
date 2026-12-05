@@ -880,3 +880,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Selected candidates have no quantity and cannot approve risk, alter portfolio/accounting state, or execute orders. Existing independent risk/engine gates remain authoritative.
 - Added tests for no-signal retention, validation blocks, deduplication, opposing directions, correlation caps, evidence penalties, candidate caps, deterministic ordering, malformed inputs, and proposal-only boundaries.
 - Next: implement a decision journal that records every scan/evaluation/candidate outcome append-only, including rejected and no-signal decisions, before wiring candidate selection to the independent risk gate.
+
+- Candidate aggregation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567393677 completed successfully. Python 3.12 and Python 3.15 each passed all 365 unit tests; both 25/25 concurrency stress loops passed.
+- Candidate tests verify retained no-signal/rejection records, deterministic deduplication, direction separation, cost/evidence/correlation penalties, concentration caps, deterministic ordering, malformed-input rejection, and no execution/risk-approval surface.
+- Candidate implementation commit: `44bc54dcbac79199126a50f8433bdd446e1db45f`.
