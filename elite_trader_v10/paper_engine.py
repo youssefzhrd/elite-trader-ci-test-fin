@@ -345,7 +345,10 @@ class PaperTradingEngine:
                 and payload.get("position_id") == position_id
             )
             recorded_qty = _decimal(payload.get("qty"), "recorded close quantity") if same_close else None
-            same_quantity = quantity is None or _decimal(quantity, "close quantity") == recorded_qty
+            recorded_requested_qty = _decimal(
+                payload.get("requested_qty", payload.get("qty")), "recorded requested close quantity"
+            ) if same_close else None
+            same_quantity = quantity is None or _decimal(quantity, "close quantity") == recorded_requested_qty
             opening = next(
                 (
                     event["payload"] for event in self.ledger.events()
@@ -416,6 +419,7 @@ class PaperTradingEngine:
                 exit_price=fill.average_price,
                 exit_fee=fill.fee_usdt,
                 occurred_at=at.isoformat() if at is not None else None,
+                requested_qty=requested,
             )
         except LedgerValidationError as exc:
             return PaperEngineResult(
