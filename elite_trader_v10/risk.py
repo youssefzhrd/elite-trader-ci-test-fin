@@ -127,6 +127,7 @@ class RiskGovernor:
         self.peak_equity = self.config.initial_balance
         self.daily_start_equity = self.config.initial_balance
         self._utc_day: Optional[date] = None
+        self._last_update_at: Optional[datetime] = None
         self.emergency_stop_latched = False
         self.daily_loss_paused = False
 
@@ -154,14 +155,38 @@ class RiskGovernor:
         value = _d(equity, "equity")
         now = _now_utc(at)
         with self._lock:
+            if self._last_update_at is not None and now < self._last_update_at:
+                # Delayed market/account snapshots must never overwrite newer risk inputs.
+                current = self.current_equity
+                drawdown = (
+                    max(Decimal("0"), (self.peak_equity - current) / self.peak_equity)
+                    if self.peak_equity > 0 else Decimal("1")
+                )
+                daily_loss = (
+                    max(Decimal("0"), (self.daily_start_equity - current) / self.daily_start_equity)
+                    if self.daily_start_equity > 0 else Decimal("1")
+                )
+                return RiskStatus(
+                    current_equity=current,
+                    peak_equity=self.peak_equity,
+                    daily_start_equity=self.daily_start_equity,
+                    drawdown_pct=drawdown,
+                    daily_loss_pct=daily_loss,
+                    emergency_stop_latched=self.emergency_stop_latched,
+                    daily_loss_paused=self.daily_loss_paused,
+                    new_entries_allowed=(
+                        not self.emergency_stop_latched and not self.daily_loss_paused
+                    ),
+                    utc_day=self._utc_day.isoformat() if self._utc_day else now.date().isoformat(),
+                )
             if self._utc_day is None:
                 self._utc_day = now.date()
             elif now.date() > self._utc_day:
                 self._utc_day = now.date()
                 self.daily_start_equity = value
                 self.daily_loss_paused = False
-            # Older timestamps must never roll the risk day backward and clear a loss pause.
 
+            self._last_update_at = now
             self.current_equity = value
             if value > self.peak_equity:
                 self.peak_equity = value
@@ -210,6 +235,10 @@ class RiskGovernor:
                 "peak_equity": str(self.peak_equity),
                 "daily_start_equity": str(self.daily_start_equity),
                 "utc_day": self._utc_day.isoformat() if self._utc_day else None,
+                "last_update_at": (
+                    self._last_update_at.isoformat(timespec="microseconds").replace("+00:00", "Z")
+                    if self._last_update_at else None
+                ),
                 "emergency_stop_latched": self.emergency_stop_latched,
                 "daily_loss_paused": self.daily_loss_paused,
             }
@@ -232,6 +261,24 @@ class RiskGovernor:
             restored_day = date.fromisoformat(raw_day) if raw_day else None
         except (TypeError, ValueError) as exc:
             raise ValueError("persisted UTC day is invalid") from exc
+        raw_last_update = state.get("last_update_at")
+        if raw_last_update is not None:
+            if not isinstance(raw_last_update, str):
+                raise ValueError("persisted last_update_at must be an ISO timestamp")
+            try:
+                parsed_last_update = datetime.fromisoformat(
+                    raw_last_update.replace("Z", "+00:00")
+                )
+                restored_last_update = _now_utc(parsed_last_update)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("persisted last_update_at is invalid") from exc
+            if restored_day is None or restored_last_update.date() != restored_day:
+                raise ValueError("persisted last_update_at does not match the UTC day")
+        else:
+            restored_last_update = (
+                datetime.combine(restored_day, datetime.min.time(), tzinfo=timezone.utc)
+                if restored_day else None
+            )
 
         drawdown = (peak - current) / peak
         daily_loss = (daily_start - current) / daily_start
@@ -240,6 +287,7 @@ class RiskGovernor:
             self.peak_equity = peak
             self.daily_start_equity = daily_start
             self._utc_day = restored_day
+            self._last_update_at = restored_last_update
             self.emergency_stop_latched = emergency or (
                 drawdown >= self.config.emergency_drawdown_pct
             )
