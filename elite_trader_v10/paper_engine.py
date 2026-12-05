@@ -214,7 +214,8 @@ class PaperTradingEngine:
                 and payload.get("position_id") == position_id
                 and payload.get("symbol") == book.symbol
                 and payload.get("side") == side
-                and payload.get("stop_price") == _fmt(_decimal(stop_price, "stop_price"))
+                and _decimal(payload.get("stop_price"), "recorded stop price")
+                == _decimal(stop_price, "stop_price")
                 and requested_notional_matches
             )
             recorded_qty = _decimal(payload.get("qty"), "recorded entry quantity") if same_entry else None
@@ -241,34 +242,6 @@ class PaperTradingEngine:
                 and retry_fill.average_price == _decimal(payload.get("entry_price"), "recorded entry price")
                 and retry_fill.fee_usdt == _decimal(payload.get("entry_fee"), "recorded entry fee")
             )
-            if event_id == "chunked-entry-event":
-                print("CHUNK_RETRY_DEBUG", {
-                    "same_entry": same_entry,
-                    "same_execution": same_execution,
-                    "event_type": existing_event.get("event_type"),
-                    "position_id": payload.get("position_id"),
-                    "expected_position_id": position_id,
-                    "symbol": payload.get("symbol"),
-                    "expected_symbol": book.symbol,
-                    "side": payload.get("side"),
-                    "expected_side": side,
-                    "stop_price": payload.get("stop_price"),
-                    "expected_stop_price": _fmt(_decimal(stop_price, "stop_price")),
-                    "timestamp_matches": retry_timestamp_matches,
-                    "notional_matches": requested_notional_matches,
-                    "recorded_qty": str(recorded_qty),
-                    "recorded_executable_qty": str(recorded_executable_qty),
-                    "recorded_chunks": [str(value) for value in recorded_chunks or ()],
-                    "retry_accepted": bool(retry_fill and retry_fill.accepted),
-                    "retry_reason": retry_fill.reason if retry_fill else None,
-                    "retry_qty": str(retry_fill.filled_qty) if retry_fill else None,
-                    "retry_executable": str(retry_fill.executable_qty) if retry_fill else None,
-                    "retry_chunks": [str(value) for value in retry_fill.order_quantities] if retry_fill else None,
-                    "retry_price": str(retry_fill.average_price) if retry_fill else None,
-                    "entry_price": payload.get("entry_price"),
-                    "retry_fee": str(retry_fill.fee_usdt) if retry_fill else None,
-                    "entry_fee": payload.get("entry_fee"),
-                })
             if same_entry and same_execution:
                 return PaperEngineResult(
                     True, "ALREADY_RECORDED", position_id=position_id,
