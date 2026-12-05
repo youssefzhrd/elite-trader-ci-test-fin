@@ -2240,6 +2240,7 @@ class AccountingLedger:
             previous_risk_state_update_at: Optional[datetime] = None
             previous_risk_state: Optional[dict[str, Any]] = None
             applied_funding_sources: set[tuple[str, str]] = set()
+            used_close_execution_contexts: set[str] = set()
 
             for row in rows:
                 if row["account_id"] != self.account_id:
@@ -2318,11 +2319,17 @@ class AccountingLedger:
                         LedgerIntegrityError,
                         expected_symbol=payload["symbol"],
                     )
-                    _normalize_execution_context_fingerprint(
+                    close_execution_fingerprint = _normalize_execution_context_fingerprint(
                         payload.get("execution_context_fingerprint"),
                         execution_context,
                         LedgerIntegrityError,
                     )
+                    if close_execution_fingerprint is not None:
+                        if close_execution_fingerprint in used_close_execution_contexts:
+                            raise LedgerIntegrityError(
+                                "Captured execution context was reused for multiple closes on one symbol"
+                            )
+                        used_close_execution_contexts.add(close_execution_fingerprint)
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
