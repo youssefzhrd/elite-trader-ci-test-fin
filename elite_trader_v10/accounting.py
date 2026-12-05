@@ -755,7 +755,7 @@ class AccountingLedger:
                                 raise ValueError("UTC day does not match risk-state timestamp")
                         except ValueError as exc:
                             raise LedgerValidationError(
-                                "risk-state last_update_at is invalid"
+                                f"risk-state last_update_at is invalid: {exc}"
                             ) from exc
                         if previous_raw is not None:
                             try:
