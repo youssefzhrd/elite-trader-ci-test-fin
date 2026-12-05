@@ -39,6 +39,7 @@ class PaperExecutionTests(unittest.TestCase):
             market_max_qty=Decimal(max_qty),
             market_step_size=Decimal(step),
             min_notional=Decimal(min_notional),
+            fetched_at=self.now - timedelta(milliseconds=100),
         )
 
     def test_buy_walks_ask_depth_and_calculates_fee_and_slippage(self):
@@ -135,6 +136,32 @@ class PaperExecutionTests(unittest.TestCase):
         )
         self.assertEqual(fill.notional_usdt, Decimal("300.25"))
         self.assertEqual(fill.fee_usdt, Decimal("0.150125"))
+
+    def test_required_symbol_rules_reject_missing_future_and_stale_timestamps(self):
+        config = ExecutionConfig(
+            require_symbol_rules=True,
+            max_symbol_rules_age_seconds=60,
+            max_book_age_ms=1000,
+            assumed_latency_ms=0,
+        )
+        book = self.make_book()
+        for rules, reason in (
+            (self.make_rules().__class__(
+                **{**self.make_rules().__dict__, "fetched_at": None}
+            ), "SYMBOL_RULES_TIMESTAMP_MISSING"),
+            (self.make_rules().__class__(
+                **{**self.make_rules().__dict__, "fetched_at": self.now + timedelta(seconds=1)}
+            ), "SYMBOL_RULES_TIMESTAMP_IN_FUTURE"),
+            (self.make_rules().__class__(
+                **{**self.make_rules().__dict__, "fetched_at": self.now - timedelta(seconds=61)}
+            ), "SYMBOL_RULES_STALE"),
+        ):
+            simulator = PaperExecutionSimulator(config, symbol_rules={"BTCUSDT": rules})
+            fill = simulator.simulate_market_order(
+                book=book, side="BUY", quantity="1", now=self.now
+            )
+            self.assertFalse(fill.accepted)
+            self.assertEqual(fill.reason, reason)
 
     def test_required_symbol_rules_fail_closed_when_missing(self):
         config = ExecutionConfig(require_symbol_rules=True)
