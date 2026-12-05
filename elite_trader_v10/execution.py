@@ -65,6 +65,10 @@ class OrderBookSnapshot:
             raise ValueError("bids must be sorted from highest to lowest")
         if any(asks[i].price > asks[i + 1].price for i in range(len(asks) - 1)):
             raise ValueError("asks must be sorted from lowest to highest")
+        if any(bids[i].price == bids[i + 1].price for i in range(len(bids) - 1)):
+            raise ValueError("bid price levels must be unique")
+        if any(asks[i].price == asks[i + 1].price for i in range(len(asks) - 1)):
+            raise ValueError("ask price levels must be unique")
         if bids[0].price >= asks[0].price:
             raise ValueError("best bid must be below best ask")
         mark = _d(self.mark_price, "mark_price")
