@@ -14,7 +14,9 @@ from elite_trader_v10.execution import (
     ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator, SymbolTradingRules,
 )
 from elite_trader_v10.market_data import BinanceUsdMMarketData, MarketDataHealth
-from elite_trader_v10.paper_engine import PaperTradingEngine
+from elite_trader_v10.paper_engine import (
+    PaperTradingEngine, calculate_funding_cash_flow,
+)
 from elite_trader_v10.risk import RiskConfig, RiskGovernor
 
 
@@ -55,6 +57,46 @@ class PaperTradingEngineTests(unittest.TestCase):
             mark_price=mark,
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
+
+    def test_funding_cash_flow_uses_signed_quantity_and_event_mark(self):
+        self.assertEqual(
+            calculate_funding_cash_flow(
+                signed_position_qty="1.5", mark_price="100", funding_rate="0.001"
+            ),
+            Decimal("-0.1500"),
+        )
+        self.assertEqual(
+            calculate_funding_cash_flow(
+                signed_position_qty="-2", mark_price="100", funding_rate="0.001"
+            ),
+            Decimal("0.200"),
+        )
+        self.assertEqual(
+            calculate_funding_cash_flow(
+                signed_position_qty="2", mark_price="100", funding_rate="-0.001"
+            ),
+            Decimal("0.200"),
+        )
+        self.assertEqual(
+            calculate_funding_cash_flow(
+                signed_position_qty="-2", mark_price="100", funding_rate="-0.001"
+            ),
+            Decimal("-0.200"),
+        )
+
+    def test_funding_cash_flow_rejects_zero_quantity_and_invalid_mark(self):
+        with self.assertRaisesRegex(ValueError, "must be non-zero"):
+            calculate_funding_cash_flow(
+                signed_position_qty="0", mark_price="100", funding_rate="0.001"
+            )
+        with self.assertRaisesRegex(ValueError, "must be positive"):
+            calculate_funding_cash_flow(
+                signed_position_qty="1", mark_price="0", funding_rate="0.001"
+            )
+        with self.assertRaisesRegex(ValueError, "must be finite"):
+            calculate_funding_cash_flow(
+                signed_position_qty="1", mark_price="100", funding_rate="NaN"
+            )
 
     def test_chunked_protective_close_leaves_dust_and_flags_it_after_restart(self):
         class PublicExchangeInfoClient:
