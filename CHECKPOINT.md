@@ -1114,3 +1114,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - During validation, portfolio tests exposed a Decimal precision edge where maximum risk-sized notional could exceed the exact risk budget by a repeating-division fraction. PortfolioReplayRunner now requests a tiny downward sizing cushion while RiskGovernor remains the final approval authority. The equity reconciliation assertion uses a strict Decimal tolerance for unavoidable finite-context arithmetic.
 - Portfolio tests now verify shared slots, correlation caps, minimum-notional rejection, funding cashflow, synchronized candles, and ending-equity reconciliation.
 - Portfolio replay implementation commit: `170fa98234f2101b60ab6679ea6bc58896275e79`; risk-sizing precision correction: `616a737571d72f8802e87ebcad2c63d8bf0f1332`; verified test commit: `d88489749165f9827c97fae13d52d3393acc0737`.
+
+
+## Continuation checkpoint — portfolio replay integrated into research artifacts
+- Extended `HistoricalResearchJob` with an opt-in `include_portfolio=True` mode that runs synchronized multi-symbol candles through `PortfolioReplayRunner` after the independent strategy replay and walk-forward report.
+- Research JSON now includes shared starting/ending/peak equity, max drawdown, trade count, rejected entries and reasons, max concurrent positions, data fingerprint, assumptions, and per-trade fees/funding/slippage/net PnL/net R.
+- Portfolio mode remains opt-in because it requires identical candle timestamps across symbols. Incompatible windows fail closed rather than silently filling missing bars or inventing synchronization.
+- Added end-to-end test coverage for a two-symbol ingestion -> funding -> independent replay/validation -> shared-risk portfolio report and JSON artifact.
+- Next: run CI and harden the full orchestration path; then move to the actual operator app layer (desktop/mobile UI, API boundary, packaging and device tests).

@@ -5,6 +5,7 @@ import unittest
 from elite_trader_v10.market_data import BinanceUsdMMarketData
 from elite_trader_v10.historical_data import HistoricalDataError, HistoricalKlineFetcher, HistoricalFundingFetcher, HistoricalResearchJob
 from elite_trader_v10.replay import OHLCVReplayRunner
+from elite_trader_v10.portfolio_replay import PortfolioReplayRunner
 from elite_trader_v10.strategies import StrategyDefinition, StrategyRegistry
 from decimal import Decimal
 import json
@@ -183,7 +184,10 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
             )
         ])
         replay = OHLCVReplayRunner(registry=registry)
-        job = HistoricalResearchJob(fetcher, replay_runner=replay)
+        portfolio = PortfolioReplayRunner(registry=registry)
+        job = HistoricalResearchJob(
+            fetcher, replay_runner=replay, portfolio_runner=portfolio
+        )
         now = datetime.fromtimestamp((START + 100 * INTERVAL) / 1000, tz=timezone.utc)
         report = job.run(
             ["BTCUSDT", "ETHUSDT"], "5m",
@@ -192,6 +196,7 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
             page_limit=100,
             max_candles_per_symbol=100,
             now=now,
+            include_portfolio=True,
             funding_events_by_symbol={
                 "BTCUSDT": [{
                     "funding_time_ms": START + 60 * INTERVAL,
@@ -207,6 +212,9 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
         )
         self.assertEqual(len(report.datasets), 2)
         self.assertEqual(report.replay_report.combined_trade_count, 2)
+        self.assertIsNotNone(report.portfolio_report)
+        self.assertGreater(report.portfolio_report.trade_count, 0)
+        self.assertEqual(report.portfolio_report.symbols, ("BTCUSDT", "ETHUSDT"))
         self.assertEqual(
             [result.funding_event_count for result in report.replay_report.replay_results],
             [1, 1],
@@ -229,6 +237,8 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
         self.assertIn("actual_start_ms", artifact["datasets"][0])
         self.assertIn("actual_end_ms", artifact["datasets"][0])
         self.assertEqual(artifact["replay"]["combined_trade_count"], 2)
+        self.assertIsNotNone(artifact["portfolio"])
+        self.assertGreater(artifact["portfolio"]["trade_count"], 0)
         self.assertEqual(
             artifact["replay"]["symbols"][0]["funding_event_count"], 1
         )

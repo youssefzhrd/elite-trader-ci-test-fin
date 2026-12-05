@@ -15,6 +15,7 @@ from .market_data import (
 )
 from .replay import INTERVAL_MS, OHLCVReplayRunner, ReplayResearchReport, ReplayResearchRunner
 from .validation import WalkForwardValidator
+from .portfolio_replay import PortfolioReplayResult, PortfolioReplayRunner
 
 
 HISTORICAL_DATA_MODEL_VERSION = "binance-usdm-historical-klines-v1"
@@ -207,6 +208,7 @@ class HistoricalResearchReport:
     datasets: tuple[HistoricalKlineDataset, ...]
     funding_datasets: tuple[HistoricalFundingDataset, ...]
     replay_report: ReplayResearchReport
+    portfolio_report: Optional[PortfolioReplayResult]
     model_version: str
 
     def to_dict(self) -> dict[str, Any]:
@@ -306,6 +308,44 @@ class HistoricalResearchReport:
                     ],
                 },
             },
+            "portfolio": None if self.portfolio_report is None else {
+                "report_id": self.portfolio_report.report_id,
+                "model_version": self.portfolio_report.model_version,
+                "timeframe": self.portfolio_report.timeframe,
+                "symbols": list(self.portfolio_report.symbols),
+                "initial_equity": format(self.portfolio_report.initial_equity, "f"),
+                "ending_equity": format(self.portfolio_report.ending_equity, "f"),
+                "peak_equity": format(self.portfolio_report.peak_equity, "f"),
+                "max_drawdown_pct": format(self.portfolio_report.max_drawdown_pct, "f"),
+                "trade_count": self.portfolio_report.trade_count,
+                "rejected_entry_count": self.portfolio_report.rejected_entry_count,
+                "max_open_positions_observed": self.portfolio_report.max_open_positions_observed,
+                "rejection_reasons": list(self.portfolio_report.rejection_reasons),
+                "assumptions": dict(self.portfolio_report.assumptions),
+                "data_fingerprint": self.portfolio_report.data_fingerprint,
+                "trades": [
+                    {
+                        "position_id": trade.evidence.position_id,
+                        "symbol": trade.evidence.symbol,
+                        "strategy_id": trade.evidence.strategy_id,
+                        "regime": trade.evidence.regime,
+                        "entry_time_ms": trade.entry_time_ms,
+                        "exit_time_ms": trade.exit_time_ms,
+                        "entry_price": format(trade.entry_price, "f"),
+                        "exit_price": format(trade.exit_price, "f"),
+                        "quantity": format(trade.quantity, "f"),
+                        "exit_reason": trade.exit_reason,
+                        "gross_pnl": format(trade.gross_pnl, "f"),
+                        "fees": format(trade.fees, "f"),
+                        "funding": format(trade.funding, "f"),
+                        "slippage_cost": format(trade.slippage_cost, "f"),
+                        "net_pnl": format(trade.evidence.net_pnl, "f"),
+                        "risk_amount": format(trade.evidence.risk_amount, "f"),
+                        "net_r": format(trade.evidence.net_r, "f"),
+                    }
+                    for trade in self.portfolio_report.trades
+                ],
+            },
         }
 
     def to_json(self) -> str:
@@ -324,16 +364,23 @@ class HistoricalResearchJob:
         replay_runner: Optional[OHLCVReplayRunner] = None,
         validator: Optional[WalkForwardValidator] = None,
         funding_fetcher: Optional[HistoricalFundingFetcher] = None,
+        portfolio_runner: Optional[PortfolioReplayRunner] = None,
     ) -> None:
         if not isinstance(fetcher, HistoricalKlineFetcher):
             raise TypeError("fetcher must be a HistoricalKlineFetcher")
         if funding_fetcher is not None and not isinstance(funding_fetcher, HistoricalFundingFetcher):
             raise TypeError("funding_fetcher must be a HistoricalFundingFetcher")
+        if portfolio_runner is not None and not isinstance(portfolio_runner, PortfolioReplayRunner):
+            raise TypeError("portfolio_runner must be a PortfolioReplayRunner")
         self.fetcher = fetcher
         self.funding_fetcher = funding_fetcher or HistoricalFundingFetcher(fetcher.market_data)
+        self.replay_engine = replay_runner or OHLCVReplayRunner()
         self.replay_research = ReplayResearchRunner(
-            replay_runner=replay_runner,
+            replay_runner=self.replay_engine,
             validator=validator,
+        )
+        self.portfolio_runner = portfolio_runner or PortfolioReplayRunner(
+            registry=self.replay_engine.registry
         )
 
     def run(
@@ -348,14 +395,15 @@ class HistoricalResearchJob:
         now: Optional[datetime] = None,
         funding_events_by_symbol: Optional[Mapping[str, Any]] = None,
         include_funding: bool = True,
+        include_portfolio: bool = False,
     ) -> HistoricalResearchReport:
         if not isinstance(symbols, (list, tuple)) or not symbols:
             raise HistoricalDataError("symbols must be a non-empty list or tuple")
         normalized = tuple(_normalize_symbol(item) for item in symbols)
         if len(set(normalized)) != len(normalized):
             raise HistoricalDataError("symbols must be unique after normalization")
-        if not isinstance(include_funding, bool):
-            raise HistoricalDataError("include_funding must be boolean")
+        if not isinstance(include_funding, bool) or not isinstance(include_portfolio, bool):
+            raise HistoricalDataError("include_funding and include_portfolio must be boolean")
         generated_at_ms = int(_utc(now).timestamp() * 1000)
         generated_at = datetime.fromtimestamp(generated_at_ms / 1000, tz=timezone.utc)
         datasets = tuple(
@@ -396,12 +444,20 @@ class HistoricalResearchJob:
             timeframe=timeframe,
             funding_by_symbol=effective_funding,
         )
+        portfolio_report = None
+        if include_portfolio:
+            portfolio_report = self.portfolio_runner.run(
+                {item.symbol: item.candles for item in datasets},
+                timeframe=timeframe,
+                funding_by_symbol=effective_funding,
+            )
         payload = {
             "model_version": self.MODEL_VERSION,
             "generated_at_ms": generated_at_ms,
             "datasets": [(item.symbol, item.fingerprint) for item in datasets],
             "funding_datasets": [(item.symbol, item.fingerprint) for item in funding_datasets],
             "replay_report_id": replay.report_id,
+            "portfolio_report_id": None if portfolio_report is None else portfolio_report.report_id,
         }
         job_id = hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -412,6 +468,7 @@ class HistoricalResearchJob:
             datasets=datasets,
             funding_datasets=funding_datasets,
             replay_report=replay,
+            portfolio_report=portfolio_report,
             model_version=self.MODEL_VERSION,
         )
 

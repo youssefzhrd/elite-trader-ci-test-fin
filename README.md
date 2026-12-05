@@ -249,3 +249,9 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Every entry is approved by the existing `RiskGovernor` using shared marked-to-market equity, current open-position stop risk/notional, daily trade count, same-symbol exposure, correlation groups, leverage, and portfolio stop-risk limits. At most one position per symbol is held, with a separate configurable total position cap.
 - Funding settlements are applied at aligned candle opens before new entries. Fees, slippage, conservative stop-first intrabar ordering, stop-gap fills, and explicit data-end liquidation are included. Ending equity reconciles to the sum of trade net PnL.
 - This remains historical paper simulation; it does not touch the accounting ledger or paper engine, and does not submit orders. Queue position, full depth/market impact, partial fills, and intra-candle funding/stop ordering remain approximations.
+
+
+### Portfolio replay in the end-to-end research job
+- `HistoricalResearchJob.run(include_portfolio=True)` adds an optional synchronized shared-capital portfolio simulation alongside the independent per-strategy/symbol replay and walk-forward report.
+- The portfolio report includes shared ending equity, peak equity, maximum drawdown, approved/rejected entries, open-position high-water mark, per-trade fees/funding/slippage/net R, and risk-gate rejection reasons.
+- Portfolio replay is opt-in because symbols must have identical candle timestamps. If listing dates, missing candles, or data gaps prevent synchronization, the portfolio job fails closed instead of silently aligning or filling missing bars.
