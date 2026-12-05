@@ -2115,6 +2115,36 @@ class AccountingLedgerTests(unittest.TestCase):
             "reason": "APPLICATION_MISSING_SOURCE_LINK",
         }])
 
+    def test_atomic_write_reservation_serializes_independent_ledger_connections(self):
+        first = self.make_ledger("100")
+        second = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(second.close)
+        first_acquired = threading.Event()
+        release_first = threading.Event()
+        second_acquired = threading.Event()
+
+        def hold_first():
+            with first.atomic_write():
+                first_acquired.set()
+                if not release_first.wait(timeout=5):
+                    raise TimeoutError("test did not release first ledger reservation")
+
+        def acquire_second():
+            if not first_acquired.wait(timeout=2):
+                raise TimeoutError("first ledger reservation was not acquired")
+            with second.atomic_write():
+                second_acquired.set()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first_future = pool.submit(hold_first)
+            second_future = pool.submit(acquire_second)
+            self.assertTrue(first_acquired.wait(timeout=2))
+            self.assertFalse(second_acquired.wait(timeout=0.1))
+            release_first.set()
+            first_future.result(timeout=3)
+            second_future.result(timeout=3)
+        self.assertTrue(second_acquired.is_set())
+
     def test_concurrent_close_and_later_funding_application_are_serialized_across_connections(self):
         ledger = self.make_ledger("100")
         opened_at = "2026-12-05T12:00:00+00:00"
