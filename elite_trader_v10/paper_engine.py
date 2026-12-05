@@ -280,6 +280,23 @@ class PaperTradingEngine:
         )
         if self.risk.config.initial_balance != ledger_initial:
             raise ValueError("risk config initial_balance must match the accounting ledger")
+        correlation_policy_event = self.ledger.get_event(
+            "correlation-policy-config:v1"
+        )
+        if self.risk.config.correlation_limit > 0:
+            if not normalized_groups:
+                raise ValueError(
+                    "correlation_groups are required when correlation_limit is enabled"
+                )
+            self.ledger.record_correlation_policy_config(
+                event_id="correlation-policy-config:v1",
+                correlation_limit=self.risk.config.correlation_limit,
+                groups=normalized_groups,
+            )
+        elif correlation_policy_event is not None:
+            raise ValueError(
+                "durable correlation policy cannot be disabled or changed on restart"
+            )
         persisted = self.ledger.latest_risk_state()
         if persisted is not None:
             self.risk.restore_state(persisted)
