@@ -293,6 +293,42 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate bulk mark-price symbol"):
             self.adapter.get_mark_prices()
 
+    def test_bulk_and_exchange_info_responses_reject_invalid_symbol_fields_atomically(self):
+        for invalid_symbol in (None, "   ", 123):
+            self.client.futures_mark_price = lambda symbol=None, value=invalid_symbol: [
+                {"symbol": value, "markPrice": "100.25", "time": self.client.now_ms}
+            ]
+            with self.subTest(endpoint="mark-price", symbol=invalid_symbol):
+                with self.assertRaisesRegex(
+                    ValueError, "bulk mark-price item symbol must be a non-empty symbol string"
+                ):
+                    self.adapter.get_mark_prices()
+                self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
+
+            self.client.futures_ticker = lambda symbol=None, value=invalid_symbol: [
+                {"symbol": value, "priceChangePercent": "1.2",
+                 "lastPrice": "100.25", "quoteVolume": "12345",
+                 "closeTime": self.client.now_ms}
+            ]
+            with self.subTest(endpoint="ticker", symbol=invalid_symbol):
+                with self.assertRaisesRegex(
+                    ValueError, "24h ticker item symbol must be a non-empty symbol string"
+                ):
+                    self.adapter.get_24h_ticker()
+                self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
+
+            invalid_exchange_info = self._exchange_info_symbol("BTCUSDT")
+            invalid_exchange_info["symbol"] = invalid_symbol
+            self.client.futures_exchange_info = lambda value=invalid_exchange_info: {
+                "symbols": [value]
+            }
+            with self.subTest(endpoint="exchange-info", symbol=invalid_symbol):
+                with self.assertRaisesRegex(
+                    ValueError, "exchange-info symbol entry symbol must be a non-empty symbol string"
+                ):
+                    self.adapter.get_all_symbol_rules()
+                self.assertFalse(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
+
     def test_bulk_mark_price_rejects_incomplete_expected_symbol_coverage_atomically(self):
         self.client.futures_mark_price = lambda symbol=None: [
             {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.client.now_ms},
