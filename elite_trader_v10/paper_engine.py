@@ -143,10 +143,20 @@ class PaperTradingEngine:
         risk_governor: Optional[RiskGovernor] = None,
         execution: Optional[PaperExecutionSimulator] = None,
     ) -> None:
+        if not isinstance(ledger, AccountingLedger):
+            raise TypeError("ledger must be an AccountingLedger")
+        if risk_governor is None:
+            risk_governor = RiskGovernor()
+        elif not isinstance(risk_governor, RiskGovernor):
+            raise TypeError("risk_governor must be a RiskGovernor")
+        if execution is None:
+            execution = PaperExecutionSimulator()
+        elif not isinstance(execution, PaperExecutionSimulator):
+            raise TypeError("execution must be a PaperExecutionSimulator")
         self._operation_lock = threading.RLock()
         self.ledger = ledger
-        self.risk = risk_governor or RiskGovernor()
-        self.execution = execution or PaperExecutionSimulator()
+        self.risk = risk_governor
+        self.execution = execution
         ledger_initial = _decimal(
             self.ledger.snapshot({})["initial_balance"], "ledger initial balance"
         )
