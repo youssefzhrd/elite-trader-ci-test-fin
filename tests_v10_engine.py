@@ -2599,6 +2599,60 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(len(ledger.events()), event_count_before_retry)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_close_execution_policy_change_conflicts_when_replayed_fill_is_identical(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        entry_args = dict(
+            event_id="close-policy-entry",
+            position_id="close-policy-position",
+            book=self.make_book(captured_at=self.now - timedelta(milliseconds=100)),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+
+        close_at = self.now + timedelta(seconds=1)
+        close_args = dict(
+            event_id="close-policy-close",
+            position_id="close-policy-position",
+            book=self.make_book(captured_at=close_at - timedelta(milliseconds=100)),
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        closed = engine.close_position(**close_args)
+        self.assertTrue(closed.accepted, closed.reason)
+        original_payload = ledger.get_event("close-policy-close")["payload"]
+        event_count_before_retry = len(ledger.events())
+
+        changed_execution = PaperExecutionSimulator(
+            replace(self.execution.config, max_spread_bps="30")
+        )
+        same_book_fill = changed_execution.simulate_market_order(
+            book=close_args["book"],
+            side="SELL",
+            quantity=original_payload["executable_qty"],
+            now=close_at,
+        )
+        self.assertTrue(same_book_fill.accepted, same_book_fill.reason)
+        self.assertEqual(same_book_fill.filled_qty, Decimal(original_payload["qty"]))
+        self.assertEqual(
+            same_book_fill.average_price, Decimal(original_payload["exit_price"])
+        )
+        self.assertEqual(same_book_fill.fee_usdt, Decimal(original_payload["exit_fee"]))
+
+        changed_engine = PaperTradingEngine(
+            ledger, RiskGovernor(), changed_execution
+        )
+        retry = changed_engine.close_position(**close_args)
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(len(ledger.events()), event_count_before_retry)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_symbol_filter_change_conflicts_even_when_executable_fill_is_identical(self):
         ledger = self.make_ledger("1000")
         risk_config = RiskConfig(initial_balance="1000")
