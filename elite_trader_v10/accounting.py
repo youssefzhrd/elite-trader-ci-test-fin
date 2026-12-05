@@ -1191,9 +1191,21 @@ class AccountingLedger:
                     raw_day = state.get("utc_day")
                     if raw_day is not None:
                         try:
-                            datetime.fromisoformat(str(raw_day))
+                            date.fromisoformat(str(raw_day))
                         except ValueError as exc:
                             raise LedgerIntegrityError("Risk-state UTC day is invalid") from exc
+                    raw_last_update = state.get("last_update_at")
+                    if raw_last_update is not None:
+                        try:
+                            parsed_last_update = datetime.fromisoformat(
+                                str(raw_last_update).replace("Z", "+00:00")
+                            )
+                            if parsed_last_update.tzinfo is None or parsed_last_update.utcoffset() is None:
+                                raise ValueError("timezone is required")
+                            if raw_day is None or parsed_last_update.date().isoformat() != str(raw_day):
+                                raise ValueError("UTC day does not match timestamp")
+                        except ValueError as exc:
+                            raise LedgerIntegrityError("Risk-state last_update_at is invalid") from exc
                     continue
 
                 if event_type == "FUNDING_APPLIED":
