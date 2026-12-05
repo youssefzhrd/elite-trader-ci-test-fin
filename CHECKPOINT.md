@@ -108,9 +108,11 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Model-version fixture/assertion commits: `93e776eb4f8f8e18f25abfbab96a4cbc473193d5`, `f09f30add744ea145932947397c46994f53700e3`, `79339227fd7800c4bd1eff1430b21d34c83ee157`.
 - README execution model-version/bump policy commit: `6f1717dfbc1c54e33b5b592e51bbfa2e934b0844`.
 - Model-version bump/idempotent-retry regression-test commit: `49e8cdf98bd346d8a64c0b47e0b4de204d3acc21`.
+- Execution-context semantic value validation implementation commit: `89080e81642d3feb5c3fe9e183eb244742565871`.
+- Execution-context invalid config/filter regression-test commit: `0e94ba9dd952c1fadd5bea8530dbb1ddf8ac6557`.
 - README readable-context audit trail documentation commit: `f79c692bea82206d7b75594834029a5dc4a667a6`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47544038629
-- Run ID: `47544038629`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47544211409
+- Run ID: `47544211409`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 200 unit tests passed on each Python version.
@@ -199,7 +201,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, and aggregate-vs-per-order depth reconciliation checks are complete. Entry/exit events store a readable `execution_context` snapshot plus SHA-256 fingerprint; replay validates the snapshot and recomputes the digest. The snapshot includes `PAPER_EXECUTION_MODEL_VERSION = "paper-depth-v1"`, with a documented bump policy. A regression patches the model version to `paper-depth-v2` and proves the same config, filters, and fill still produce `EVENT_ID_CONFLICT` on retry. Latest CI: 200 tests on each Python version and 25/25 concurrency repetitions. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Next harden inner execution-context value validation: decimal fields must be finite/valid, integer/boolean config types exact, rule symbol/status valid, and all filter bounds semantically consistent—not merely key-complete and JSON-serializable.
+1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, aggregate-vs-per-order depth reconciliation, execution-policy/filter fingerprinting, and model-version bump checks are complete. The model-version bump regression confirms changing `paper-depth-v1` to `paper-depth-v2` conflicts even with unchanged config, filters, and fills. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Execution-context validation now checks decimal strings/ranges, exact integer and boolean types, uppercase symbol/status, tick/step positivity, price and quantity bound consistency, minimum notional, and that rules exist whenever the context requires them. Tests cover invalid booleans-as-integers, zero market step, and missing required rules. Latest CI: 201 tests on both Python versions and 25/25 concurrency repetitions. Next update README to document semantic validation of the human-readable execution context, then audit context/event symbol consistency and the close-path fingerprint tests.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
