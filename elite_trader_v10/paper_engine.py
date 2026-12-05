@@ -1048,7 +1048,7 @@ class PaperTradingEngine:
         return applied
 
     @_engine_serialized
-    @_engine_serialized
+    @_ledger_atomic_operation
     def process_protective_stops(
         self,
         *,
