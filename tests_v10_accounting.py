@@ -1827,6 +1827,40 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(event["occurred_at"], "2026-12-05T12:00:10.000000Z")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_execution_context_rejects_mark_book_timestamp_skew(self):
+        ledger = self.make_ledger("100")
+        context = {
+            "model_version": "paper-execution-v1",
+            "config": {
+                "taker_fee_rate": "0.0005",
+                "max_spread_bps": "20",
+                "max_slippage_bps": "50",
+                "max_book_age_ms": 1000,
+                "assumed_latency_ms": 0,
+                "depth_participation_rate": "1",
+                "require_symbol_rules": False,
+                "allow_order_chunking": False,
+                "max_symbol_rules_age_seconds": "30",
+            },
+            "symbol_rules": None,
+            "market_snapshot": {
+                "symbol": "BTCUSDT",
+                "captured_at": "2026-12-05T12:00:00Z",
+                "mark_price_at": "2026-12-05T12:00:03Z",
+                "mark_price": "100",
+                "bids": [{"price": "99.95", "quantity": "1"}],
+                "asks": [{"price": "100.05", "quantity": "1"}],
+            },
+        }
+        with self.assertRaisesRegex(LedgerValidationError, "timestamp skew is too large"):
+            ledger.record_position_open(
+                event_id="skewed-market-snapshot-open",
+                position_id="skewed-market-snapshot-position",
+                symbol="BTCUSDT", side="LONG", qty="1",
+                entry_price="100", entry_fee="0", stop_price="98",
+                execution_context=context,
+            )
+
     def test_execution_context_rejects_unsorted_orderbook_snapshot(self):
         ledger = self.make_ledger("100")
         context = {
