@@ -2789,7 +2789,7 @@ class AccountingLedgerTests(unittest.TestCase):
         attempted_clear = dict(state)
         attempted_clear["emergency_stop_latched"] = False
         with self.assertRaisesRegex(
-            LedgerValidationError, "emergency_stop_latched cannot be cleared"
+            LedgerValidationError, "emergency stop cannot be cleared without operator approval"
         ):
             ledger.record_risk_state(
                 event_id="risk-latched-clear-at-same-time",
