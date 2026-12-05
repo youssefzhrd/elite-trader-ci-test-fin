@@ -939,3 +939,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Verified explicit correlation-group limits across symbols and that all 12 strategy evaluations plus the full candidate batch are durably journaled.
 - Added crash-window recovery test: journal request persisted, paper engine successfully opened a position in the accounting ledger, result-journal write failed, executor restarted, pending request rediscovered, and result reconciled from the verified ledger.
 - These are regression tests of the isolated paper core, not proof of full application integration or profitability. Next work: audited strategy evidence extraction from completed paper-ledger events, regime/strategy performance segmentation, and walk-forward validation.
+
+- Multi-symbol and crash-window recovery verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47568539182 completed successfully. Python 3.12 and Python 3.15 each passed all 396 unit tests; both 25/25 concurrency stress loops passed.
+- The new multi-symbol test confirms independent BTC/ETH contexts and regimes, with explicit correlation-group concentration limits. The crash-window test confirms a paper position persisted to the accounting ledger can be reconciled into the decision journal after a simulated journal outage and executor restart.
+- Test expansion commit: `b27931ecd812bc171a057fde769cab10e78cd655`.
