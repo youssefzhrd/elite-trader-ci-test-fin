@@ -32,26 +32,29 @@ def _utc(value: Optional[datetime] = None) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def _exchange_timestamp(value: Any, field: str) -> datetime:
+def _integer_value(value: Any, field: str) -> int:
     if isinstance(value, bool):
-        raise ValueError(f"{field} must be a valid Unix-millisecond timestamp")
+        raise ValueError(f"{field} must be an integer")
     if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
-        raise ValueError(f"{field} must be an integer Unix-millisecond timestamp")
+        raise ValueError(f"{field} must be an integer")
     if isinstance(value, Decimal) and (
         not value.is_finite() or value != value.to_integral_value()
     ):
-        raise ValueError(f"{field} must be an integer Unix-millisecond timestamp")
+        raise ValueError(f"{field} must be an integer")
     try:
-        milliseconds = int(value)
+        return int(value)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(f"{field} must be a valid Unix-millisecond timestamp") from exc
+        raise ValueError(f"{field} must be an integer") from exc
+
+
+def _exchange_timestamp(value: Any, field: str) -> datetime:
+    milliseconds = _integer_value(value, field)
     if milliseconds <= 0:
         raise ValueError(f"{field} must be positive")
     try:
         return datetime.fromtimestamp(milliseconds / 1000, tz=timezone.utc)
     except (OverflowError, OSError, ValueError) as exc:
         raise ValueError(f"{field} is outside the supported timestamp range") from exc
-
 
 def _interval_seconds(interval: str) -> int:
     """Convert a Binance kline interval to seconds for candle-age validation."""
@@ -353,14 +356,16 @@ class BinanceUsdMMarketData:
             raw = self.client.futures_klines(
                 symbol=symbol, interval=interval, limit=limit
             )
+            if not isinstance(raw, (list, tuple)):
+                raise ValueError("kline response must be a list of rows")
             current_ms = int(_utc(now).timestamp() * 1000)
             rows: list[dict[str, Any]] = []
             for row in raw:
-                if len(row) < 12:
-                    continue
-                open_time = int(row[0])
-                close_time = int(row[6])
-                if open_time < 0 or close_time < open_time:
+                if not isinstance(row, (list, tuple)) or len(row) != 12:
+                    raise ValueError("each kline row must contain exactly 12 fields")
+                open_time = _integer_value(row[0], "kline open time")
+                close_time = _integer_value(row[6], "kline close time")
+                if open_time <= 0 or close_time <= open_time:
                     raise ValueError("kline timestamps are invalid")
                 if closed_only and close_time >= current_ms:
                     continue
@@ -373,7 +378,7 @@ class BinanceUsdMMarketData:
                     "volume": _decimal(row[5], "kline volume"),
                     "close_time_ms": close_time,
                     "quote_volume": _decimal(row[7], "kline quote volume"),
-                    "trades": int(row[8]),
+                    "trades": _integer_value(row[8], "kline trade count"),
                     "taker_buy_base": _decimal(row[9], "taker buy base"),
                     "taker_buy_quote": _decimal(row[10], "taker buy quote"),
                 }
@@ -389,7 +394,10 @@ class BinanceUsdMMarketData:
                 if (candle["taker_buy_base"] > candle["volume"]
                         or candle["taker_buy_quote"] > candle["quote_volume"]):
                     raise ValueError("kline taker-buy volume exceeds total volume")
-                if rows and open_time <= rows[-1]["open_time_ms"]:
+                if rows and (
+                    open_time <= rows[-1]["open_time_ms"]
+                    or close_time <= rows[-1]["close_time_ms"]
+                ):
                     raise ValueError("klines must be strictly chronological without duplicates")
                 rows.append(candle)
             if not rows:
