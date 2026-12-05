@@ -61,14 +61,6 @@ FORBIDDEN_ORDER_CALLS = {
 }
 
 
-def _called_name(node):
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    if isinstance(node, ast.Name):
-        return node.id
-    return None
-
-
 def _find_violations(source, relative="<test>"):
     violations = []
     tree = ast.parse(source, filename=relative)
@@ -104,7 +96,7 @@ def test_runtime_source_has_no_exchange_order_submission_calls():
         violations.extend(
             _find_violations(path.read_text(encoding="utf-8"), str(relative))
         )
-    assert not violations, "Paper-only runtime contains exchange order calls:\\n" + "\\n".join(violations)
+    assert not violations, "Paper-only runtime contains exchange order calls:\n" + "\n".join(violations)
 
 class PaperOnlyStaticGuardTests(unittest.TestCase):
     def test_guard_detects_common_exchange_order_submission_patterns(self):
