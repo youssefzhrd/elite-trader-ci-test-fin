@@ -109,7 +109,7 @@ class PaperTradingEngine:
             str(symbol).upper(): value
             for symbol, value in (mark_prices or {}).items()
         }
-        if book is not None:
+        if book is not None and book.symbol not in marks:
             marks[book.symbol] = book.mark_price
         return marks
 
@@ -238,6 +238,9 @@ class PaperTradingEngine:
             raise ValueError("market_data_fresh must be a boolean")
         if not market_data_fresh:
             return PaperEngineResult(False, "MARKET_DATA_STALE", position_id=position_id)
+        book_is_fresh, freshness_reason, _ = self.execution.book_freshness(book, now=at)
+        if not book_is_fresh:
+            return PaperEngineResult(False, freshness_reason, position_id=position_id)
         before = self.ledger.snapshot(marks)
         if not before["accounting_complete"]:
             return PaperEngineResult(
