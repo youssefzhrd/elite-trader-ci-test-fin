@@ -21,8 +21,8 @@ def _d(value: Any, field: str) -> Decimal:
 def _now_utc(value: Optional[datetime] = None) -> datetime:
     if value is None:
         return datetime.now(timezone.utc)
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp must be a timezone-aware datetime")
     return value.astimezone(timezone.utc)
 
 
