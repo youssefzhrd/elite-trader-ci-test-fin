@@ -31,6 +31,8 @@ class HistoricalKlineDataset:
     requested_start_ms: int
     requested_end_ms: int
     fetched_at_ms: int
+    actual_start_ms: int
+    actual_end_ms: int
     candles: tuple[Mapping[str, Any], ...]
     source: str
     fingerprint: str
@@ -188,6 +190,8 @@ class HistoricalKlineFetcher:
             requested_start_ms=start_time_ms,
             requested_end_ms=end_time_ms,
             fetched_at_ms=now_ms,
+            actual_start_ms=int(rows[0]["open_time_ms"]),
+            actual_end_ms=int(rows[-1]["close_time_ms"]),
             candles=tuple(rows),
             source=self.SOURCE,
             fingerprint=fingerprint,
@@ -216,6 +220,8 @@ class HistoricalResearchReport:
                     "requested_start_ms": item.requested_start_ms,
                     "requested_end_ms": item.requested_end_ms,
                     "fetched_at_ms": item.fetched_at_ms,
+                    "actual_start_ms": item.actual_start_ms,
+                    "actual_end_ms": item.actual_end_ms,
                     "candle_count": len(item.candles),
                     "source": item.source,
                     "fingerprint": item.fingerprint,

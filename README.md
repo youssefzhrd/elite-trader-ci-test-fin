@@ -227,3 +227,5 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - `HistoricalResearchJob` performs the public historical fetch for each requested symbol, runs independent next-bar replays, aggregates all trades, and creates one chronological walk-forward/multiple-testing report.
 - The JSON report artifact includes per-symbol source fingerprints and requested time windows, replay assumptions, individual trade net PnL/fees/slippage/net R, and validation statuses/q-values. It is deterministic for identical inputs and a fixed generation timestamp.
 - The report explicitly identifies the simulation as independent symbol replay, not a shared-capital portfolio backtest. Insufficient samples remain insufficient; the job cannot promote strategies or submit orders.
+
+- Dataset provenance also reports actual first-open and last-closed timestamps separately from the requested window, so consumers can distinguish requested coverage from the candles actually returned.

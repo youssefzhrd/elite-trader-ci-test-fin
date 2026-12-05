@@ -1063,3 +1063,10 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - End-to-end research-job verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571460876 completed successfully. Python 3.12 and Python 3.15 each passed all 463 tests; both 25/25 concurrency stress loops passed.
 - The end-to-end integration test fetches two symbol datasets through an offline public-kline client, replays each with the extensible strategy registry, aggregates the resulting trade evidence into one walk-forward/BH report, and verifies deterministic JSON artifact fields and no order endpoint usage.
 - Reproducible research-job commit: `1019fffd9f0c622875a59d7fc68ca4b0a2a143d9`.
+
+
+## Continuation checkpoint — historical dataset coverage metadata — 2026-12-05
+- Historical dataset records and JSON artifacts now include actual first candle open and last candle close timestamps separately from the requested start/end window.
+- This makes partial coverage explicit instead of implying that the exchange returned every candle through the requested end boundary.
+- Added assertions for actual coverage metadata in fetcher and end-to-end report tests.
+- Next: run the expanded cross-version suite, then continue improving portfolio realism and the operator-facing product layers.
