@@ -10,6 +10,7 @@ from elite_trader_v10.execution import PaperExecutionSimulator
 class FakeBinanceClient:
     def __init__(self, now_ms):
         self.now_ms = now_ms
+        self.kline_now_ms = now_ms - (now_ms % 300000)
         self.fail_mark = False
 
     def futures_mark_price(self, symbol=None):
@@ -33,15 +34,15 @@ class FakeBinanceClient:
 
     def futures_klines(self, symbol, interval, limit):
         closed = [
-            self.now_ms - 300000,
+            self.kline_now_ms - 300000,
             "100", "101", "99", "100.5", "10",
-            self.now_ms - 1,
+            self.kline_now_ms - 1,
             "1000", 20, "5", "500", "0",
         ]
         open_candle = [
-            self.now_ms,
+            self.kline_now_ms,
             "100.5", "102", "100", "101", "12",
-            self.now_ms + 299999,
+            self.kline_now_ms + 299999,
             "1200", 22, "6", "600", "0",
         ]
         return [closed, open_candle]
@@ -734,7 +735,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.can_manage_position("BTCUSDT"))
 
     def test_klines_can_include_current_candle_without_future_dating_freshness(self):
-        open_time = self.client.now_ms - 300000
+        open_time = self.client.kline_now_ms - 300000
         close_time = open_time + 300000 - 1
         current = [
             open_time, "100", "101", "99", "100.5", "10",
@@ -754,7 +755,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(state["last_data_at"], self.now.isoformat())
 
     def test_kline_rejects_misaligned_open_time_and_unsupported_interval(self):
-        open_time = self.client.now_ms - 300000 + 1000
+        open_time = self.client.kline_now_ms - 300000 + 1000
         misaligned = [
             open_time, "100", "101", "99", "100.5", "10",
             open_time + 300000 - 1, "1000", 20, "5", "500", "0",
@@ -772,7 +773,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             )
 
     def test_kline_rejects_more_rows_than_requested_limit(self):
-        now_ms = self.client.now_ms
+        now_ms = self.client.kline_now_ms
         first = [
             now_ms - 600000, "100", "101", "99", "100.5", "10",
             now_ms - 300001, "1000", 20, "5", "500", "0",
@@ -799,12 +800,12 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
 
     def test_invalid_kline_ohlc_and_volume_are_rejected(self):
         invalid_rows = [
-            [self.client.now_ms - 300000, "100", "99", "98", "100.5", "10",
-             self.client.now_ms - 1, "1000", 20, "5", "500", "0"],
-            [self.client.now_ms - 300000, "100", "101", "99", "100.5", "-1",
-             self.client.now_ms - 1, "1000", 20, "0", "500", "0"],
-            [self.client.now_ms - 300000, "100", "101", "99", "100.5", "10",
-             self.client.now_ms - 1, "1000", 20, "11", "500", "0"],
+            [self.client.kline_now_ms - 300000, "100", "99", "98", "100.5", "10",
+             self.client.kline_now_ms - 1, "1000", 20, "5", "500", "0"],
+            [self.client.kline_now_ms - 300000, "100", "101", "99", "100.5", "-1",
+             self.client.kline_now_ms - 1, "1000", 20, "0", "500", "0"],
+            [self.client.kline_now_ms - 300000, "100", "101", "99", "100.5", "10",
+             self.client.kline_now_ms - 1, "1000", 20, "11", "500", "0"],
         ]
         for row in invalid_rows:
             self.client.futures_klines = lambda symbol, interval, limit, row=row: [row]
@@ -812,7 +813,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                 self.adapter.get_klines("BTCUSDT", interval="5m", limit=1, now=self.now)
 
     def test_duplicate_or_out_of_order_klines_are_rejected(self):
-        now_ms = self.client.now_ms
+        now_ms = self.client.kline_now_ms
         first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
                  now_ms - 300001, "1000", 20, "5", "500", "0"]
         duplicate = list(first)
@@ -821,7 +822,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
 
     def test_kline_rejects_malformed_rows_fractional_fields_and_non_monotonic_closes(self):
-        now_ms = self.client.now_ms
+        now_ms = self.client.kline_now_ms
         valid = [now_ms - 300000, "100", "101", "99", "100.5", "10",
                  now_ms - 1, "1000", 20, "5", "500", "0"]
         self.client.futures_klines = lambda symbol, interval, limit: [valid, ["short"]]
@@ -849,7 +850,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
 
     def test_kline_gaps_are_rejected_before_marking_channel_fresh(self):
-        now_ms = self.client.now_ms
+        now_ms = self.client.kline_now_ms
         first = [now_ms - 900000, "100", "101", "99", "100.5", "10",
                  now_ms - 600001, "1000", 20, "5", "500", "0"]
         second = [now_ms - 300000, "100", "101", "99", "100.5", "10",
@@ -860,7 +861,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertFalse(self.health.is_fresh("klines", "BTCUSDT", self.now))
 
     def test_contiguous_closed_klines_are_accepted(self):
-        now_ms = self.client.now_ms
+        now_ms = self.client.kline_now_ms
         first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
                  now_ms - 300001, "1000", 20, "5", "500", "0"]
         second = [now_ms - 300000, "100", "101", "99", "100.5", "10",
@@ -871,7 +872,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.is_fresh("klines", "BTCUSDT", self.now))
 
     def test_kline_rejects_candle_duration_that_does_not_match_requested_interval(self):
-        now_ms = self.client.now_ms
+        now_ms = self.client.kline_now_ms
         malformed = [
             now_ms - 3600000, "100", "101", "99", "100.5", "10",
             now_ms - 1, "1000", 20, "5", "500", "0",
@@ -909,7 +910,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(state["fresh"])
 
     def test_old_closed_candles_are_stale_after_successful_request(self):
-        now_ms = int(self.now.timestamp() * 1000)
+        now_ms = self.client.kline_now_ms
         stale_row = [
             now_ms - 1500000,
             "100", "101", "99", "100", "1",
