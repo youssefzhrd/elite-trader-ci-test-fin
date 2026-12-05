@@ -54,10 +54,10 @@ class FakeBinanceClient:
 
     def futures_ticker(self, symbol=None):
         if symbol:
-            return {"symbol": symbol, "priceChangePercent": "1.2", "closeTime": self.now_ms}
+            return {"symbol": symbol, "priceChangePercent": "1.2", "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": self.now_ms}
         return [
-            {"symbol": "BTCUSDT", "priceChangePercent": "1.2", "closeTime": self.now_ms},
-            {"symbol": "ETHUSDT", "priceChangePercent": "-0.5", "closeTime": self.now_ms},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2", "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": self.now_ms},
+            {"symbol": "ETHUSDT", "priceChangePercent": "-0.5", "lastPrice": "50.5", "quoteVolume": "6789", "closeTime": self.now_ms},
         ]
 
 
@@ -442,6 +442,31 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.adapter.get_24h_ticker()
         self.assertTrue(self.health.is_fresh("ticker_24h", "BTCUSDT"))
         self.assertTrue(self.health.is_fresh("ticker_24h", "ETHUSDT"))
+
+    def test_24h_ticker_validates_numeric_fields_before_marking_batch_fresh(self):
+        self.client.futures_ticker = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2",
+             "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": self.client.now_ms},
+            {"symbol": "ETHUSDT", "priceChangePercent": "bad",
+             "lastPrice": "50.5", "quoteVolume": "6789", "closeTime": self.client.now_ms},
+        ]
+        with self.assertRaisesRegex(ValueError, "priceChangePercent"):
+            self.adapter.get_24h_ticker()
+        self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("ticker_24h", "ETHUSDT", self.now))
+
+    def test_24h_ticker_rejects_nonpositive_price_and_negative_quote_volume(self):
+        invalid = (
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2",
+             "lastPrice": "0", "quoteVolume": "12345", "closeTime": self.client.now_ms},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2",
+             "lastPrice": "100", "quoteVolume": "-1", "closeTime": self.client.now_ms},
+        )
+        for payload in invalid:
+            self.client.futures_ticker = lambda symbol=None, payload=payload: payload
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                self.adapter.get_24h_ticker("BTCUSDT")
+        self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
 
     def test_market_data_failure_is_recorded_and_propagated(self):
         self.client.fail_mark = True
