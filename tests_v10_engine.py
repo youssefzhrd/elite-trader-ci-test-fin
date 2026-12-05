@@ -2506,6 +2506,69 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_protective_stop_sweep_allocates_one_symbol_book_fairly_across_positions(self):
+        ledger = self.make_ledger("100")
+        for position_id in ("a-stop-position", "b-stop-position"):
+            ledger.record_position_open(
+                event_id=f"{position_id}-open",
+                position_id=position_id,
+                symbol="BTCUSDT", side="LONG", qty="4",
+                entry_price="100", entry_fee="0",
+                stop_price="98", occurred_at=self.now.isoformat(),
+            )
+        execution = PaperExecutionSimulator(ExecutionConfig(
+            max_spread_bps="20",
+            max_slippage_bps="50",
+            max_book_age_ms=1000,
+            assumed_latency_ms=0,
+            depth_participation_rate="0.25",
+        ))
+        risk = RiskGovernor(RiskConfig(
+            initial_balance="100",
+            max_daily_loss_pct="0.50",
+            emergency_drawdown_pct="0.50",
+        ))
+        engine = PaperTradingEngine(ledger, risk, execution)
+        first_book = self.make_book(
+            bids=[("97.45", "4")], asks=[("97.55", "4")], mark="97.5"
+        )
+        first_sweep = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={"BTCUSDT": first_book},
+            market_data_fresh=True,
+            at=self.now,
+        )
+        self.assertEqual(sum(result.accepted for result in first_sweep), 1)
+        self.assertTrue(any(
+            result.reason == "SHARED_BOOK_DEPTH_ALREADY_ALLOCATED"
+            for result in first_sweep
+        ))
+        first_snapshot = ledger.snapshot({"BTCUSDT": "97.5"})
+        by_id = {p["position_id"]: p for p in first_snapshot["open_positions"]}
+        self.assertEqual(by_id["a-stop-position"]["remaining_qty"], "3.00")
+        self.assertEqual(by_id["b-stop-position"]["remaining_qty"], "4.00")
+        self.assertTrue(all(
+            p["stop_reason"] == "PROTECTIVE_STOP_TRIGGERED"
+            for p in first_snapshot["open_positions"]
+        ))
+
+        second_book = self.make_book(
+            bids=[("97.45", "4")], asks=[("97.55", "4")], mark="97.5",
+            captured_at=self.now + timedelta(milliseconds=100),
+        )
+        second_sweep = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={"BTCUSDT": second_book},
+            market_data_fresh=True,
+            at=self.now + timedelta(milliseconds=100),
+        )
+        self.assertEqual(sum(result.accepted for result in second_sweep), 1)
+        second_snapshot = ledger.snapshot({"BTCUSDT": "97.5"})
+        by_id = {p["position_id"]: p for p in second_snapshot["open_positions"]}
+        self.assertEqual(by_id["a-stop-position"]["remaining_qty"], "3.00")
+        self.assertEqual(by_id["b-stop-position"]["remaining_qty"], "3.00")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_concurrent_protective_stop_sweeps_do_not_reuse_same_book_depth(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
