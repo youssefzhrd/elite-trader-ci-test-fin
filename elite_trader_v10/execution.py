@@ -351,12 +351,22 @@ class PaperExecutionSimulator:
         config: Optional[ExecutionConfig] = None,
         symbol_rules: Optional[Mapping[str, SymbolTradingRules]] = None,
     ) -> None:
-        self.config = config or ExecutionConfig()
+        if config is None:
+            config = ExecutionConfig()
+        elif not isinstance(config, ExecutionConfig):
+            raise TypeError("config must be an ExecutionConfig")
+        self.config = config
+        if symbol_rules is None:
+            symbol_rules = {}
+        elif not isinstance(symbol_rules, Mapping):
+            raise TypeError("symbol_rules must be a mapping")
         self.symbol_rules: dict[str, SymbolTradingRules] = {}
-        for symbol, rules in (symbol_rules or {}).items():
+        for symbol, rules in symbol_rules.items():
+            if not isinstance(symbol, str) or not symbol.strip():
+                raise ValueError("symbol_rules keys must be non-empty strings")
             if not isinstance(rules, SymbolTradingRules):
                 raise ValueError("symbol_rules values must be SymbolTradingRules")
-            normalized = str(symbol).upper()
+            normalized = symbol.strip().upper()
             if normalized != rules.symbol:
                 raise ValueError("symbol_rules key must match the rules symbol")
             if normalized in self.symbol_rules:
@@ -369,7 +379,12 @@ class PaperExecutionSimulator:
         market_data: Any,
         config: Optional[ExecutionConfig] = None,
     ) -> "PaperExecutionSimulator":
-        effective_config = config or ExecutionConfig(require_symbol_rules=True)
+        if config is None:
+            effective_config = ExecutionConfig(require_symbol_rules=True)
+        elif not isinstance(config, ExecutionConfig):
+            raise TypeError("config must be an ExecutionConfig")
+        else:
+            effective_config = config
         if not effective_config.require_symbol_rules:
             raise ValueError("from_market_data requires require_symbol_rules=True")
         simulator = cls(effective_config)
