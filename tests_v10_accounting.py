@@ -2964,6 +2964,43 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertFalse(ledger.latest_risk_state()["daily_loss_paused"])
         self.assertTrue(ledger.verify_integrity())
 
+    def test_close_transaction_rolls_back_event_and_projection_after_commit_failure(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="close-rollback-open", position_id="close-rollback-position",
+            symbol="BTCUSDT", side="LONG", qty="1",
+            entry_price="100", entry_fee="0.1",
+            occurred_at="2026-12-05T12:00:00Z",
+        )
+        before = ledger.snapshot({"BTCUSDT": "100"})
+        original_commit = ledger._commit_write_locked
+
+        def fail_close_commit(nested, savepoint):
+            if savepoint == "position_close_write":
+                raise RuntimeError("injected close commit failure")
+            return original_commit(nested, savepoint)
+
+        ledger._commit_write_locked = fail_close_commit
+        with self.assertRaisesRegex(RuntimeError, "injected close commit failure"):
+            ledger.record_position_close(
+                event_id="close-rollback-event",
+                position_id="close-rollback-position",
+                qty="1", exit_price="101", exit_fee="0.01",
+                occurred_at="2026-12-05T12:00:10Z",
+            )
+        ledger._commit_write_locked = original_commit
+
+        after = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(after["cash"], before["cash"])
+        self.assertEqual(after["realized_net_pnl"], before["realized_net_pnl"])
+        self.assertEqual(after["open_position_count"], 1)
+        self.assertEqual(
+            after["open_positions"][0]["remaining_qty"],
+            before["open_positions"][0]["remaining_qty"],
+        )
+        self.assertIsNone(ledger.get_event("close-rollback-event"))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_close_write_rejects_reusing_captured_book_context_across_positions(self):
         ledger = self.make_ledger("1000")
         for position_id in ("write-context-a", "write-context-b"):
