@@ -460,6 +460,7 @@ class BinanceUsdMMarketData:
             raise
 
     def get_funding_rate(self, symbol: str) -> dict[str, Any]:
+        """Return the most recent settled funding event from funding-rate history."""
         symbol = symbol.upper()
         try:
             response = self.client.futures_funding_rate(symbol=symbol, limit=1)
