@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from elite_trader_v10.accounting import AccountingLedger
+from elite_trader_v10.accounting import AccountingLedger, LedgerValidationError
 from elite_trader_v10.execution import ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator
 from elite_trader_v10.paper_engine import PaperTradingEngine
 from elite_trader_v10.risk import RiskConfig, RiskGovernor
@@ -819,6 +819,62 @@ class PaperTradingEngineTests(unittest.TestCase):
             Decimal("1.5"),
         )
         self.assertTrue(ledger.verify_integrity())
+
+    def test_entry_close_and_funding_retries_are_idempotent_after_restart(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        entry_args = dict(
+            event_id="restart-entry-retry",
+            position_id="restart-retry-position",
+            book=self.make_book(captured_at=self.now - timedelta(milliseconds=100)),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        entry = engine.open_position(**entry_args)
+        self.assertTrue(entry.accepted, entry.reason)
+
+        close_at = self.now + timedelta(seconds=1)
+        close_args = dict(
+            event_id="restart-close-retry",
+            position_id="restart-retry-position",
+            book=self.make_book(captured_at=close_at - timedelta(milliseconds=100)),
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        close = engine.close_position(**close_args)
+        self.assertTrue(close.accepted, close.reason)
+
+        funding_at = self.now + timedelta(milliseconds=500)
+        funding_args = dict(
+            event_id="restart-funding-retry",
+            amount="0.05",
+            position_id="restart-retry-position",
+            at=funding_at,
+        )
+        self.assertTrue(engine.apply_funding(**funding_args))
+        before_retry = ledger.snapshot({})
+        self.assertTrue(ledger.verify_integrity())
+
+        recovered = AccountingLedger(self.path, "paper-engine-account")
+        self.addCleanup(recovered.close)
+        recovered_engine = PaperTradingEngine(recovered, RiskGovernor(), self.execution)
+        entry_retry = recovered_engine.open_position(**entry_args)
+        self.assertTrue(entry_retry.accepted, entry_retry.reason)
+        self.assertEqual(entry_retry.reason, "ALREADY_RECORDED")
+        close_retry = recovered_engine.close_position(**close_args)
+        self.assertTrue(close_retry.accepted, close_retry.reason)
+        self.assertEqual(close_retry.reason, "ALREADY_RECORDED")
+        self.assertFalse(recovered_engine.apply_funding(**funding_args))
+        with self.assertRaises(LedgerValidationError):
+            recovered_engine.apply_funding(**{**funding_args, "amount": "0.10"})
+
+        after_retry = recovered.snapshot({})
+        for field in ("cash", "realized_net_pnl", "total_fees", "equity", "total_pnl"):
+            self.assertEqual(after_retry[field], before_retry[field])
+        self.assertTrue(recovered.verify_integrity())
 
     def test_close_retry_is_idempotent_after_position_is_closed(self):
         ledger = self.make_ledger("100")
