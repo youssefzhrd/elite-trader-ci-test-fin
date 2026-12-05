@@ -334,20 +334,33 @@ class BinanceUsdMMarketData:
             raise ValueError("unsupported USD-M order-book depth limit")
         try:
             raw = self.client.futures_order_book(symbol=symbol, limit=limit)
+            received_at = datetime.now(timezone.utc)
             if not isinstance(raw, Mapping):
                 raise ValueError("order-book response must be an object")
             raw_symbol = raw.get("symbol")
             if raw_symbol is not None and str(raw_symbol).upper() != symbol:
                 raise ValueError("order-book response symbol does not match request")
-            captured_at = datetime.now(timezone.utc)
+            transaction_at = _exchange_timestamp(
+                raw.get("T"), "order-book transaction time"
+            )
+            if transaction_at > received_at:
+                raise ValueError("order-book transaction time cannot be in the future")
+            if raw.get("E") is not None:
+                event_at = _exchange_timestamp(raw.get("E"), "order-book event time")
+                if event_at > received_at:
+                    raise ValueError("order-book event time cannot be in the future")
+                if event_at < transaction_at:
+                    raise ValueError("order-book event time cannot precede transaction time")
             mark = self.get_mark_price(symbol)
             book = OrderBookSnapshot.from_raw(
                 symbol,
                 raw,
                 mark_price=mark,
-                captured_at=captured_at,
+                captured_at=transaction_at,
             )
-            self.health.record_success("order_book", symbol, at=captured_at)
+            self.health.record_success(
+                "order_book", symbol, at=received_at, data_at=transaction_at
+            )
             return book
         except Exception as exc:
             self.health.record_failure("order_book", exc, symbol)
