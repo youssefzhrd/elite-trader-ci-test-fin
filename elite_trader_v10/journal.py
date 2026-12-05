@@ -388,6 +388,50 @@ class DecisionJournal:
             ).fetchall()
             return tuple(self._row_to_event(row) for row in rows)
 
+    def read_consistent_snapshot(self, *, recent_limit: int = 10) -> dict[str, Any]:
+        """Capture journal integrity, head, recent events, and pending requests atomically."""
+        if isinstance(recent_limit, bool) or not isinstance(recent_limit, int) or not 1 <= recent_limit <= 10000:
+            raise JournalValidationError("recent_limit must be between 1 and 10000")
+        with self._lock:
+            nested = self._conn.in_transaction
+            savepoint = "dashboard_consistent_snapshot"
+            if nested:
+                self._conn.execute(f"SAVEPOINT {savepoint}")
+            else:
+                self._conn.execute("BEGIN")
+            try:
+                integrity = bool(self.verify_integrity())
+                count = self.event_count
+                recent = (
+                    self.read(after_sequence=max(0, count - recent_limit), limit=recent_limit)
+                    if count else ()
+                )
+                head = self._conn.execute(
+                    "SELECT sequence, event_hash FROM decision_events "
+                    "ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+                pending = self.unresolved_paper_execution_requests()
+                result = {
+                    "integrity": integrity,
+                    "event_count": count,
+                    "recent_events": recent,
+                    "head_sequence": 0 if head is None else int(head["sequence"]),
+                    "head_hash": ZERO_HASH if head is None else str(head["event_hash"]),
+                    "pending_requests": pending,
+                }
+                if nested:
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                else:
+                    self._conn.execute("COMMIT")
+                return result
+            except Exception:
+                if nested:
+                    self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                elif self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
     def verify_integrity(self) -> bool:
         with self._lock:
             rows = self._conn.execute(
