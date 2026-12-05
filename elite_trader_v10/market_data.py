@@ -11,7 +11,7 @@ import threading
 import math
 from typing import Any, Mapping, Optional
 
-from .execution import OrderBookSnapshot
+from .execution import OrderBookSnapshot, SymbolTradingRules
 
 
 def _decimal(value: Any, field: str) -> Decimal:
@@ -80,6 +80,7 @@ class MarketDataHealth:
         "premium_index": 10.0,
         "open_interest": 30.0,
         "ticker_24h": 300.0,
+        "symbol_rules": 86400.0,
     }
     ENTRY_REQUIRED = ("mark_price", "order_book", "klines")
     POSITION_REQUIRED = ("mark_price", "order_book")
@@ -264,6 +265,88 @@ class BinanceUsdMMarketData:
             client = Client(requests_params={"timeout": 10})
         self.client = client
         self.health = health or MarketDataHealth()
+
+    def get_all_symbol_rules(self) -> dict[str, SymbolTradingRules]:
+        """Fetch and validate all active USD-M symbol filters as one snapshot."""
+        try:
+            response = self.client.futures_exchange_info()
+            received_at = datetime.now(timezone.utc)
+            if not isinstance(response, Mapping):
+                raise ValueError("exchange-info response must be an object")
+            raw_symbols = response.get("symbols")
+            if not isinstance(raw_symbols, list) or not raw_symbols:
+                raise ValueError("exchange-info symbols must be a non-empty list")
+
+            rules: dict[str, SymbolTradingRules] = {}
+            seen_symbols: set[str] = set()
+            required_filters = {"PRICE_FILTER", "MARKET_LOT_SIZE", "MIN_NOTIONAL"}
+            for item in raw_symbols:
+                if not isinstance(item, Mapping):
+                    raise ValueError("exchange-info symbol entry must be an object")
+                symbol = str(item.get("symbol", "")).upper()
+                if not symbol:
+                    raise ValueError("exchange-info symbol entry has no symbol")
+                if symbol in seen_symbols:
+                    raise ValueError(f"duplicate exchange-info symbol: {symbol}")
+                seen_symbols.add(symbol)
+                status = str(item.get("status", "")).upper()
+                if not status:
+                    raise ValueError(f"exchange-info symbol {symbol} has no status")
+                if status != "TRADING":
+                    continue
+                raw_filters = item.get("filters")
+                if not isinstance(raw_filters, list):
+                    raise ValueError(f"exchange-info filters for {symbol} must be a list")
+                filters: dict[str, Mapping[str, Any]] = {}
+                for raw_filter in raw_filters:
+                    if not isinstance(raw_filter, Mapping):
+                        raise ValueError(f"exchange-info filter for {symbol} must be an object")
+                    filter_type = str(raw_filter.get("filterType", "")).upper()
+                    if filter_type not in required_filters:
+                        continue
+                    if filter_type in filters:
+                        raise ValueError(f"duplicate {filter_type} for {symbol}")
+                    filters[filter_type] = raw_filter
+                missing = required_filters - filters.keys()
+                if missing:
+                    raise ValueError(
+                        f"exchange-info filters for {symbol} missing: {', '.join(sorted(missing))}"
+                    )
+                price_filter = filters["PRICE_FILTER"]
+                market_filter = filters["MARKET_LOT_SIZE"]
+                notional_filter = filters["MIN_NOTIONAL"]
+                rules[symbol] = SymbolTradingRules(
+                    symbol=symbol,
+                    status=status,
+                    price_tick_size=_decimal(price_filter.get("tickSize"), "tickSize"),
+                    min_price=_decimal(price_filter.get("minPrice"), "minPrice"),
+                    max_price=_decimal(price_filter.get("maxPrice"), "maxPrice"),
+                    market_min_qty=_decimal(market_filter.get("minQty"), "market minQty"),
+                    market_max_qty=_decimal(market_filter.get("maxQty"), "market maxQty"),
+                    market_step_size=_decimal(market_filter.get("stepSize"), "market stepSize"),
+                    min_notional=_decimal(notional_filter.get("notional"), "minimum notional"),
+                )
+            if not rules:
+                raise ValueError("exchange-info returned no active USD-M trading symbols")
+            # Publish freshness only after every active symbol's required filters validate.
+            for symbol in rules:
+                self.health.record_success("symbol_rules", symbol, at=received_at)
+            return rules
+        except Exception as exc:
+            self.health.record_failure("symbol_rules", exc)
+            raise
+
+    def get_symbol_rules(self, symbol: str) -> SymbolTradingRules:
+        """Return one active symbol's rules; prefer get_all_symbol_rules for scans."""
+        normalized = str(symbol).upper()
+        if not normalized:
+            raise ValueError("symbol must be non-empty")
+        rules = self.get_all_symbol_rules()
+        if normalized not in rules:
+            error = ValueError(f"no active USD-M trading rules for {normalized}")
+            self.health.record_failure("symbol_rules", error, normalized)
+            raise error
+        return rules[normalized]
 
     def get_mark_price(self, symbol: str) -> Decimal:
         symbol = symbol.upper()
