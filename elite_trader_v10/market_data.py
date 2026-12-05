@@ -340,6 +340,13 @@ class BinanceUsdMMarketData:
             raw_symbol = raw.get("symbol")
             if raw_symbol is not None and str(raw_symbol).upper() != symbol:
                 raise ValueError("order-book response symbol does not match request")
+            update_id = _integer_value(raw.get("lastUpdateId"), "order-book lastUpdateId")
+            if update_id <= 0:
+                raise ValueError("order-book lastUpdateId must be positive")
+            for side_name in ("bids", "asks"):
+                levels = raw.get(side_name)
+                if isinstance(levels, (list, tuple)) and len(levels) > limit:
+                    raise ValueError(f"order-book {side_name} exceed requested depth limit")
             transaction_at = _exchange_timestamp(
                 raw.get("T"), "order-book transaction time"
             )
