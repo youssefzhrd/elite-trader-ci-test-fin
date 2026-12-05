@@ -1466,6 +1466,31 @@ class AccountingLedger:
                     raise LedgerValidationError(
                         "a different risk policy is already durable in this ledger"
                     )
+                correlation_row = self._conn.execute(
+                    "SELECT payload_json FROM ledger_events "
+                    "WHERE event_type = 'CORRELATION_POLICY_CONFIGURED' LIMIT 1"
+                ).fetchone()
+                if normalized["correlation_limit"] > 0:
+                    if correlation_row is None:
+                        raise LedgerValidationError(
+                            "enabled correlation limit requires a durable correlation-group policy"
+                        )
+                    correlation_payload = json.loads(correlation_row["payload_json"])
+                    if correlation_payload.get("correlation_limit") != normalized["correlation_limit"]:
+                        raise LedgerValidationError(
+                            "risk and correlation policy limits do not match"
+                        )
+                elif correlation_row is not None:
+                    raise LedgerValidationError(
+                        "correlation-group policy exists while the risk policy disables correlation limits"
+                    )
+                stored_initial = self._meta("initial_balance")
+                if stored_initial is None or Decimal(normalized["initial_balance"]) != _decimal(
+                    stored_initial, "initial_balance"
+                ):
+                    raise LedgerValidationError(
+                        "risk policy initial balance does not match account initialization"
+                    )
                 prior_risk_states = self._conn.execute(
                     "SELECT payload_json FROM ledger_events "
                     "WHERE event_type = 'RISK_STATE_SNAPSHOT'"
@@ -3064,6 +3089,20 @@ class AccountingLedger:
 
             if init_count != 1:
                 raise LedgerIntegrityError("Ledger must contain exactly one account initialization event")
+            if risk_policy_config is not None:
+                configured_correlation_limit = risk_policy_config["correlation_limit"]
+                if configured_correlation_limit > 0:
+                    if (
+                        correlation_policy_config is None
+                        or correlation_policy_config["correlation_limit"] != configured_correlation_limit
+                    ):
+                        raise LedgerIntegrityError(
+                            "Risk and correlation policy configuration do not reconcile"
+                        )
+                elif correlation_policy_config is not None:
+                    raise LedgerIntegrityError(
+                        "Correlation policy exists while durable risk policy disables it"
+                    )
             if risk_policy_config is not None:
                 for risk_state in risk_states_for_policy:
                     _validate_risk_state_against_policy(
