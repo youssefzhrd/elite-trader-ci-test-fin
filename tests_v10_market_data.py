@@ -174,6 +174,71 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.health = MarketDataHealth()
         self.adapter = BinanceUsdMMarketData(self.client, self.health)
 
+    def _exchange_info_symbol(self, symbol, status="TRADING", *, step="0.001", include_filters=True):
+        filters = [
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01",
+             "maxPrice": "1000000", "tickSize": "0.01"},
+            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001",
+             "maxQty": "100000", "stepSize": step},
+            {"filterType": "MIN_NOTIONAL", "notional": "5"},
+        ]
+        return {
+            "symbol": symbol,
+            "status": status,
+            "filters": filters if include_filters else filters[:1],
+        }
+
+    def test_exchange_info_parses_active_symbol_rules_and_ignores_inactive_symbols(self):
+        self.client.futures_exchange_info = lambda: {
+            "symbols": [
+                self._exchange_info_symbol("BTCUSDT"),
+                self._exchange_info_symbol("OLDUSDT", status="SETTLING", include_filters=False),
+                self._exchange_info_symbol("ETHUSDT", step="0.01"),
+            ]
+        }
+        rules = self.adapter.get_all_symbol_rules()
+        self.assertEqual(set(rules), {"BTCUSDT", "ETHUSDT"})
+        self.assertEqual(rules["BTCUSDT"].price_tick_size, Decimal("0.01"))
+        self.assertEqual(rules["BTCUSDT"].market_min_qty, Decimal("0.001"))
+        self.assertEqual(rules["BTCUSDT"].market_step_size, Decimal("0.001"))
+        self.assertEqual(rules["BTCUSDT"].min_notional, Decimal("5"))
+        self.assertEqual(self.adapter.get_symbol_rules("ETHUSDT").market_step_size, Decimal("0.01"))
+        self.assertTrue(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
+
+    def test_exchange_info_rejects_duplicate_symbols_and_filters_atomically(self):
+        valid = self._exchange_info_symbol("BTCUSDT")
+        self.client.futures_exchange_info = lambda: {
+            "symbols": [valid, self._exchange_info_symbol("BTCUSDT")]
+        }
+        with self.assertRaisesRegex(ValueError, "duplicate exchange-info symbol"):
+            self.adapter.get_all_symbol_rules()
+        self.assertFalse(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
+
+        self.client.futures_exchange_info = lambda: {
+            "symbols": [
+                self._exchange_info_symbol("BTCUSDT"),
+                self._exchange_info_symbol("ETHUSDT", include_filters=False),
+            ]
+        }
+        with self.assertRaisesRegex(ValueError, "missing: MARKET_LOT_SIZE"):
+            self.adapter.get_all_symbol_rules()
+        self.assertFalse(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("symbol_rules", "ETHUSDT", self.now))
+
+    def test_exchange_info_rejects_invalid_market_steps_and_unknown_symbols(self):
+        self.client.futures_exchange_info = lambda: {
+            "symbols": [self._exchange_info_symbol("BTCUSDT", step="0")]
+        }
+        with self.assertRaisesRegex(ValueError, "market step size must be positive"):
+            self.adapter.get_all_symbol_rules()
+        self.assertFalse(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
+
+        self.client.futures_exchange_info = lambda: {
+            "symbols": [self._exchange_info_symbol("BTCUSDT")]
+        }
+        with self.assertRaisesRegex(ValueError, "no active USD-M trading rules for OLDUSDT"):
+            self.adapter.get_symbol_rules("OLDUSDT")
+
     def test_mark_price_uses_mark_price_field_and_bulk_maps_symbols(self):
         self.assertEqual(str(self.adapter.get_mark_price("btcusdt")), "100.25")
         bulk = self.adapter.get_mark_prices()
