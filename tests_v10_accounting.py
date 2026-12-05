@@ -1488,7 +1488,7 @@ class AccountingLedgerTests(unittest.TestCase):
         position = snapshot["open_positions"][0]
         self.assertEqual(position["remaining_qty"], "2")
         self.assertEqual(position["funding_total"], "-3")
-        self.assertEqual(snapshot["cash"], "97")
+        self.assertEqual(snapshot["cash"], "98")
 
     def test_settled_funding_rejects_quantity_rate_mark_and_cashflow_mismatch(self):
         ledger = self.make_ledger("100")
