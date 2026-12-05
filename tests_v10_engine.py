@@ -330,9 +330,9 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertTrue(first.accepted, first.reason)
         changed_book = self.make_book(
-            bids=[("99.80", "10")],
-            asks=[("100.20", "10")],
-            mark="100",
+            bids=[("99.90", "10")],
+            asks=[("100.00", "10")],
+            mark="99.95",
         )
         retry = engine.close_position(
             event_id="close-price-conflict",
