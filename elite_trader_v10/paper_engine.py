@@ -63,6 +63,31 @@ def _fmt(value: Decimal) -> str:
     return format(normalized, "f")
 
 
+def _execution_market_snapshot(book: OrderBookSnapshot) -> dict[str, Any]:
+    return {
+        "symbol": book.symbol,
+        "captured_at": book.captured_at.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+        "mark_price": format(book.mark_price, "f"),
+        "bids": [
+            {"price": format(level.price, "f"), "quantity": format(level.quantity, "f")}
+            for level in book.bids
+        ],
+        "asks": [
+            {"price": format(level.price, "f"), "quantity": format(level.quantity, "f")}
+            for level in book.asks
+        ],
+    }
+
+
+def _execution_market_snapshot_id(book: OrderBookSnapshot) -> str:
+    encoded = json.dumps(
+        _execution_market_snapshot(book),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def _execution_context_snapshot(
     execution: PaperExecutionSimulator,
     symbol: str,
@@ -100,19 +125,7 @@ def _execution_context_snapshot(
         "symbol_rules": rules_data,
     }
     if book is not None:
-        snapshot["market_snapshot"] = {
-            "symbol": book.symbol,
-            "captured_at": book.captured_at.isoformat(timespec="microseconds").replace("+00:00", "Z"),
-            "mark_price": format(book.mark_price, "f"),
-            "bids": [
-                {"price": format(level.price, "f"), "quantity": format(level.quantity, "f")}
-                for level in book.bids
-            ],
-            "asks": [
-                {"price": format(level.price, "f"), "quantity": format(level.quantity, "f")}
-                for level in book.asks
-            ],
-        }
+        snapshot["market_snapshot"] = _execution_market_snapshot(book)
     return snapshot
 
 
@@ -826,6 +839,7 @@ class PaperTradingEngine:
             "positions": positions,
         }
 
+    @_engine_serialized
     def update_stop(
         self,
         *,
@@ -959,6 +973,7 @@ class PaperTradingEngine:
         return applied
 
     @_engine_serialized
+    @_engine_serialized
     def process_protective_stops(
         self,
         *,
@@ -1010,7 +1025,7 @@ class PaperTradingEngine:
                 continue
             if not stop_latched:
                 self.ledger.record_position_stop_update(
-                    event_id=f"protective-stop-trigger:{uuid.uuid4().hex}",
+                    event_id=f"protective-stop-trigger:{position['position_id']}",
                     position_id=position["position_id"],
                     new_stop_price=stop,
                     reason="PROTECTIVE_STOP_TRIGGERED",
@@ -1029,7 +1044,10 @@ class PaperTradingEngine:
                 continue
             results.append(
                 self.close_position(
-                    event_id=f"protective-stop:{uuid.uuid4().hex}",
+                    event_id=(
+                        f"protective-stop-close:{position['position_id']}:"
+                        f"{_execution_market_snapshot_id(book)}"
+                    ),
                     position_id=position["position_id"],
                     book=book,
                     mark_prices=mark_prices,
