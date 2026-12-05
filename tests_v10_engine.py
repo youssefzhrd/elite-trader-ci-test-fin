@@ -837,6 +837,15 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(len(recovered), 1)
         self.assertTrue(recovered[0].accepted, recovered[0].reason)
         self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        recovered_close = next(
+            event for event in ledger.events()
+            if event["event_type"] == "POSITION_CLOSED"
+            and event["payload"].get("position_id") == "restart-stop-position"
+        )
+        self.assertTrue(recovered_close["payload"]["close_all"])
+        self.assertEqual(
+            Decimal(recovered_close["payload"]["requested_qty"]), Decimal("1")
+        )
         self.assertTrue(ledger.verify_integrity())
 
     def test_partial_protective_stop_remains_latched_after_price_rebounds(self):
@@ -878,6 +887,16 @@ class PaperTradingEngineTests(unittest.TestCase):
         remaining = ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]
         self.assertEqual(Decimal(remaining["remaining_qty"]), Decimal("3"))
         self.assertEqual(remaining["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+        first_close = next(
+            event for event in ledger.events()
+            if event["event_type"] == "POSITION_PARTIALLY_CLOSED"
+            and event["payload"].get("position_id") == "position-1"
+        )
+        self.assertTrue(first_close["payload"]["close_all"])
+        self.assertEqual(Decimal(first_close["payload"]["requested_qty"]), Decimal("4"))
+
+        # Restart after a partial stop fill; the latch and close-all intent must survive.
+        engine = PaperTradingEngine(ledger, RiskGovernor(), partial_execution)
 
         # Price rebounds above the original stop, but the triggered exit remains active.
         second = engine.process_protective_stops(
@@ -895,6 +914,16 @@ class PaperTradingEngineTests(unittest.TestCase):
         remaining = ledger.snapshot({"BTCUSDT": "100.5"})["open_positions"][0]
         self.assertEqual(Decimal(remaining["remaining_qty"]), Decimal("2"))
         self.assertEqual(remaining["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+        protective_closes = [
+            event for event in ledger.events()
+            if event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
+            and event["payload"].get("position_id") == "position-1"
+        ]
+        self.assertEqual(
+            [Decimal(event["payload"]["requested_qty"]) for event in protective_closes],
+            [Decimal("4"), Decimal("3")],
+        )
+        self.assertTrue(all(event["payload"]["close_all"] for event in protective_closes))
 
         # Once triggered, a fresh executable book is enough to continue closing;
         # a missing mark feed must not cancel the already-latched exit.
@@ -911,6 +940,16 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(third[0].accepted, third[0].reason)
         remaining = ledger.snapshot({"BTCUSDT": "100.5"})["open_positions"][0]
         self.assertEqual(Decimal(remaining["remaining_qty"]), Decimal("1"))
+        protective_closes = [
+            event for event in ledger.events()
+            if event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
+            and event["payload"].get("position_id") == "position-1"
+        ]
+        self.assertEqual(
+            [Decimal(event["payload"]["requested_qty"]) for event in protective_closes],
+            [Decimal("4"), Decimal("3"), Decimal("2")],
+        )
+        self.assertTrue(all(event["payload"]["close_all"] for event in protective_closes))
         with self.assertRaisesRegex(Exception, "protective stop is triggered"):
             engine.update_stop(
                 event_id="forbidden-stop-change",
