@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Optional
 import threading
 import uuid
+from datetime import datetime, timezone
 
 from .accounting import AccountingLedger, LedgerValidationError
 from .execution import OrderBookSnapshot, PaperExecutionSimulator, PaperFill
@@ -181,8 +182,13 @@ class PaperTradingEngine:
         existing_event = self.ledger.get_event(event_id)
         if existing_event is not None:
             payload = existing_event["payload"]
+            retry_timestamp_matches = at is None or (
+                isinstance(at, datetime)
+                and existing_event.get("occurred_at") == at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            )
             same_entry = (
-                existing_event["event_type"] == "POSITION_OPENED"
+                retry_timestamp_matches
+                and existing_event["event_type"] == "POSITION_OPENED"
                 and payload.get("position_id") == position_id
                 and payload.get("symbol") == book.symbol
                 and payload.get("side") == side
@@ -327,8 +333,13 @@ class PaperTradingEngine:
         existing_event = self.ledger.get_event(event_id)
         if existing_event is not None:
             payload = existing_event["payload"]
+            retry_timestamp_matches = at is None or (
+                isinstance(at, datetime)
+                and existing_event.get("occurred_at") == at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            )
             same_close = (
-                existing_event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
+                retry_timestamp_matches
+                and existing_event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
                 and payload.get("position_id") == position_id
             )
             recorded_qty = _decimal(payload.get("qty"), "recorded close quantity") if same_close else None
