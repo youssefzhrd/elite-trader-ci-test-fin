@@ -11,7 +11,7 @@ import threading
 import math
 from typing import Any, Iterable, Mapping, Optional
 
-from .execution import OrderBookSnapshot, SymbolTradingRules
+from .execution import MAX_MARK_BOOK_SKEW_MS, OrderBookSnapshot, SymbolTradingRules
 
 
 def _decimal(value: Any, field: str) -> Decimal:
@@ -440,10 +440,12 @@ class BinanceUsdMMarketData:
             raise error
         return rules[normalized]
 
-    def get_mark_price(self, symbol: str) -> Decimal:
+    def get_mark_price_snapshot(self, symbol: str) -> dict[str, Any]:
+        """Fetch a mark price together with its exchange timestamp."""
         symbol = _normalize_symbol(symbol)
         try:
             response = self.client.futures_mark_price(symbol=symbol)
+            received_at = datetime.now(timezone.utc)
             if not isinstance(response, Mapping):
                 raise ValueError("mark-price response must be an object")
             response_symbol = _normalize_response_symbol(
@@ -455,11 +457,18 @@ class BinanceUsdMMarketData:
             if price <= 0:
                 raise ValueError("markPrice must be positive")
             data_at = _exchange_timestamp(response.get("time"), "mark-price time")
-            self.health.record_success("mark_price", symbol, data_at=data_at)
-            return price
+            if data_at > received_at:
+                raise ValueError("mark-price time cannot be in the future")
+            self.health.record_success(
+                "mark_price", symbol, at=received_at, data_at=data_at
+            )
+            return {"symbol": symbol, "mark_price": price, "time": data_at}
         except Exception as exc:
             self.health.record_failure("mark_price", exc, symbol)
             raise
+
+    def get_mark_price(self, symbol: str) -> Decimal:
+        return self.get_mark_price_snapshot(symbol)["mark_price"]
 
     def get_mark_prices(
         self,
@@ -557,12 +566,19 @@ class BinanceUsdMMarketData:
                     raise ValueError("order-book event time cannot be in the future")
                 if event_at < transaction_at:
                     raise ValueError("order-book event time cannot precede transaction time")
-            mark = self.get_mark_price(symbol)
+            mark_snapshot = self.get_mark_price_snapshot(symbol)
+            mark_at = mark_snapshot["time"]
+            mark_book_skew_ms = abs((mark_at - transaction_at).total_seconds() * 1000)
+            if mark_book_skew_ms > MAX_MARK_BOOK_SKEW_MS:
+                raise ValueError(
+                    "mark-price and order-book timestamps exceed allowed skew"
+                )
             book = OrderBookSnapshot.from_raw(
                 symbol,
                 raw,
-                mark_price=mark,
+                mark_price=mark_snapshot["mark_price"],
                 captured_at=transaction_at,
+                mark_price_at=mark_at,
             )
             self.health.record_success(
                 "order_book", symbol, at=received_at, data_at=transaction_at
