@@ -151,6 +151,22 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertFalse(reset.daily_loss_paused)
         self.assertEqual(reset.daily_start_equity, __import__("decimal").Decimal("90"))
 
+    def test_entry_sizing_uses_latest_equity_when_request_timestamp_is_stale(self):
+        governor = RiskGovernor()
+        newest = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        governor.update_equity("90", at=newest)
+        decision = governor.approve_entry(
+            symbol="BTCUSDT",
+            side="LONG",
+            entry_price="100",
+            stop_price="98",
+            equity="120",
+            at=datetime(2026, 12, 5, 11, 59, tzinfo=timezone.utc),
+        )
+        self.assertTrue(decision.approved, decision.reason)
+        self.assertEqual(decision.per_trade_budget_usdt, __import__("decimal").Decimal("0.315"))
+        self.assertEqual(decision.notional_usdt, __import__("decimal").Decimal("15.75"))
+
     def test_older_equity_update_is_ignored_even_after_restart(self):
         original = RiskGovernor()
         newest = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
