@@ -217,15 +217,20 @@ class PaperTradingEngine:
                 and requested_notional_matches
             )
             recorded_qty = _decimal(payload.get("qty"), "recorded entry quantity") if same_entry else None
+            recorded_executable_qty = _decimal(
+                payload.get("executable_qty", payload.get("requested_qty", payload.get("qty"))),
+                "recorded executable entry quantity",
+            ) if same_entry else None
             retry_side = "BUY" if side == "LONG" else "SELL"
             retry_fill = (
                 self.execution.simulate_market_order(
-                    book=book, side=retry_side, quantity=recorded_qty, now=at
+                    book=book, side=retry_side, quantity=recorded_executable_qty, now=at
                 )
                 if same_entry else None
             )
             same_execution = bool(
                 retry_fill and retry_fill.accepted
+                and retry_fill.executable_qty == recorded_executable_qty
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("entry_price"), "recorded entry price")
                 and retry_fill.fee_usdt == _decimal(payload.get("entry_fee"), "recorded entry fee")
@@ -346,6 +351,7 @@ class PaperTradingEngine:
                 stop_price=stop,
                 occurred_at=at.isoformat() if at is not None else None,
                 requested_qty=decision.quantity,
+                executable_qty=fill.executable_qty if fill.executable_qty is not None else decision.quantity,
                 requested_notional=requested_notional,
             )
         except LedgerValidationError as exc:
@@ -397,6 +403,10 @@ class PaperTradingEngine:
             recorded_requested_qty = _decimal(
                 payload.get("requested_qty", payload.get("qty")), "recorded requested close quantity"
             ) if same_close else None
+            recorded_executable_qty = _decimal(
+                payload.get("executable_qty", payload.get("requested_qty", payload.get("qty"))),
+                "recorded executable close quantity",
+            ) if same_close else None
             same_quantity = (
                 payload.get("close_all", False) == (quantity is None)
                 and (quantity is None or _decimal(quantity, "close quantity") == recorded_requested_qty)
@@ -414,13 +424,14 @@ class PaperTradingEngine:
             )
             retry_fill = (
                 self.execution.simulate_market_order(
-                    book=book, side=retry_side, quantity=recorded_qty, now=at
+                    book=book, side=retry_side, quantity=recorded_executable_qty, now=at
                 )
                 if same_close and opening and opening.get("symbol") == book.symbol
                 else None
             )
             same_execution = bool(
                 retry_fill and retry_fill.accepted
+                and retry_fill.executable_qty == recorded_executable_qty
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("exit_price"), "recorded exit price")
                 and retry_fill.fee_usdt == _decimal(payload.get("exit_fee"), "recorded exit fee")
@@ -476,6 +487,7 @@ class PaperTradingEngine:
                 exit_fee=fill.fee_usdt,
                 occurred_at=at.isoformat() if at is not None else None,
                 requested_qty=requested,
+                executable_qty=fill.executable_qty if fill.executable_qty is not None else requested,
                 close_all=quantity is None,
             )
         except LedgerValidationError as exc:
