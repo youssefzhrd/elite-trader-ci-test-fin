@@ -54,10 +54,10 @@ class FakeBinanceClient:
 
     def futures_ticker(self, symbol=None):
         if symbol:
-            return {"symbol": symbol, "priceChangePercent": "1.2"}
+            return {"symbol": symbol, "priceChangePercent": "1.2", "closeTime": self.now_ms}
         return [
-            {"symbol": "BTCUSDT", "priceChangePercent": "1.2"},
-            {"symbol": "ETHUSDT", "priceChangePercent": "-0.5"},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2", "closeTime": self.now_ms},
+            {"symbol": "ETHUSDT", "priceChangePercent": "-0.5", "closeTime": self.now_ms},
         ]
 
 
@@ -227,10 +227,23 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symbol does not match"):
             self.adapter.get_24h_ticker("BTCUSDT")
 
+    def test_ticker_freshness_uses_exchange_close_time(self):
+        stale_ms = self.client.now_ms - 600000
+        self.client.futures_ticker = lambda symbol=None: {
+            "symbol": symbol, "priceChangePercent": "1.2", "closeTime": stale_ms
+        }
+        self.adapter.get_24h_ticker("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["ticker_24h"]
+        self.assertEqual(
+            state["last_data_at"],
+            datetime.fromtimestamp(stale_ms / 1000, tz=timezone.utc).isoformat(),
+        )
+        self.assertFalse(state["fresh"])
+
     def test_bulk_ticker_rejects_duplicate_symbols(self):
         self.client.futures_ticker = lambda symbol=None: [
-            {"symbol": "BTCUSDT", "priceChangePercent": "1.2"},
-            {"symbol": "BTCUSDT", "priceChangePercent": "1.3"},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2", "closeTime": self.client.now_ms},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.3", "closeTime": self.client.now_ms},
         ]
         with self.assertRaisesRegex(ValueError, "duplicate bulk 24h ticker symbol"):
             self.adapter.get_24h_ticker()
