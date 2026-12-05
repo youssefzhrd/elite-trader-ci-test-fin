@@ -1475,6 +1475,69 @@ class AccountingLedger:
             for row in rows
         ]
 
+    def signed_position_quantity_at(
+        self,
+        *,
+        position_id: str,
+        at: str,
+    ) -> Decimal:
+        """Return signed position quantity held at an unambiguous event timestamp.
+
+        The calculation replays the position's opening and close quantities by
+        event time, not current remaining quantity. Exact timestamp ties with
+        an open/close event are rejected because event ordering at settlement
+        precision is ambiguous.
+        """
+        if not isinstance(position_id, str) or not position_id.strip():
+            raise LedgerValidationError("position_id must be a non-empty string")
+        timestamp = _utc_iso(at)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT sequence, event_type, occurred_at, payload_json "
+                "FROM ledger_events WHERE event_type IN "
+                "('POSITION_OPENED', 'POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED') "
+                "ORDER BY occurred_at, sequence"
+            ).fetchall()
+        opening = None
+        closes = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            if payload.get("position_id") != position_id:
+                continue
+            if row["event_type"] == "POSITION_OPENED":
+                if opening is not None:
+                    raise LedgerIntegrityError("Position has multiple opening events")
+                opening = (str(row["occurred_at"]), payload)
+            else:
+                closes.append((str(row["occurred_at"]), int(row["sequence"]), payload))
+        if opening is None:
+            raise LedgerValidationError("position does not exist in the ledger")
+        opened_at, open_payload = opening
+        if timestamp < opened_at:
+            raise LedgerValidationError("funding timestamp predates position open")
+        if timestamp == opened_at:
+            raise LedgerValidationError("funding timestamp ties position open; quantity is ambiguous")
+        side = open_payload.get("side")
+        if side not in ("LONG", "SHORT"):
+            raise LedgerIntegrityError("Position opening side is invalid")
+        remaining = _decimal(open_payload.get("qty"), "opening quantity")
+        if remaining <= 0:
+            raise LedgerIntegrityError("Position opening quantity is invalid")
+        for close_at, _, payload in closes:
+            if close_at < opened_at:
+                raise LedgerIntegrityError("Position close predates position open")
+            if close_at == timestamp:
+                raise LedgerValidationError("funding timestamp ties a position close; quantity is ambiguous")
+            if close_at > timestamp:
+                break
+            close_qty = _decimal(payload.get("qty"), "historical close quantity")
+            if close_qty <= 0 or close_qty > remaining:
+                raise LedgerIntegrityError("Historical close quantity is inconsistent")
+            remaining -= close_qty
+        if remaining <= 0:
+            raise LedgerValidationError("position was not open at the funding timestamp")
+        return remaining if side == "LONG" else -remaining
+
     def verify_integrity(self) -> bool:
         """Verify the hash chain and replay both account and position projections."""
         with self._lock:
