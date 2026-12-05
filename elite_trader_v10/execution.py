@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 import math
 from typing import Any, Mapping, Optional
 
@@ -154,6 +154,32 @@ class SymbolTradingRules:
         if self.min_notional <= 0:
             raise ValueError("minimum notional must be positive")
 
+    def executable_market_quantity(
+        self, requested: Any, mark_price: Any
+    ) -> tuple[Decimal, str]:
+        requested_qty = _d(requested, "requested quantity")
+        mark = _d(mark_price, "mark price")
+        executable = (
+            requested_qty / self.market_step_size
+        ).to_integral_value(rounding=ROUND_DOWN) * self.market_step_size
+        if executable <= 0 or executable < self.market_min_qty:
+            return Decimal("0"), "BELOW_MINIMUM_QUANTITY"
+        if self.market_max_qty > 0 and executable > self.market_max_qty:
+            return Decimal("0"), "ABOVE_MAXIMUM_QUANTITY"
+        if executable * mark < self.min_notional:
+            return Decimal("0"), "BELOW_MINIMUM_NOTIONAL"
+        return executable, ""
+
+    def price_filter_reason(self, price: Any) -> Optional[str]:
+        value = _d(price, "order-book price")
+        if self.min_price > 0 and value < self.min_price:
+            return "PRICE_BELOW_MINIMUM"
+        if self.max_price > 0 and value > self.max_price:
+            return "PRICE_ABOVE_MAXIMUM"
+        if (value - self.min_price) % self.price_tick_size != 0:
+            return "PRICE_TICK_SIZE_VIOLATION"
+        return None
+
 
 @dataclass(frozen=True)
 class ExecutionConfig:
@@ -163,6 +189,7 @@ class ExecutionConfig:
     max_book_age_ms: int = 2000
     assumed_latency_ms: int = 150
     depth_participation_rate: Decimal = Decimal("0.25")
+    require_symbol_rules: bool = False
 
     def __post_init__(self) -> None:
         for field in (
@@ -186,6 +213,8 @@ class ExecutionConfig:
             raise ValueError("assumed_latency_ms must be a non-negative integer")
         if not (Decimal("0") < self.depth_participation_rate <= Decimal("1")):
             raise ValueError("depth_participation_rate must be in (0, 1]")
+        if not isinstance(self.require_symbol_rules, bool):
+            raise ValueError("require_symbol_rules must be a boolean")
 
 
 @dataclass(frozen=True)
@@ -212,13 +241,35 @@ class PaperFill:
     slippage_bps: Optional[Decimal]
     effective_book_age_ms: int
     fills: tuple[FillSlice, ...]
+    executable_qty: Optional[Decimal] = None
 
 
 class PaperExecutionSimulator:
     """Simulate marketable orders against a captured book; contains no exchange client."""
 
-    def __init__(self, config: Optional[ExecutionConfig] = None) -> None:
+    def __init__(
+        self,
+        config: Optional[ExecutionConfig] = None,
+        symbol_rules: Optional[Mapping[str, SymbolTradingRules]] = None,
+    ) -> None:
         self.config = config or ExecutionConfig()
+        self.symbol_rules: dict[str, SymbolTradingRules] = {}
+        for symbol, rules in (symbol_rules or {}).items():
+            if not isinstance(rules, SymbolTradingRules):
+                raise ValueError("symbol_rules values must be SymbolTradingRules")
+            normalized = str(symbol).upper()
+            if normalized != rules.symbol:
+                raise ValueError("symbol_rules key must match the rules symbol")
+            self.symbol_rules[normalized] = rules
+
+    def symbol_rules_available(self, symbol: str) -> bool:
+        return not self.config.require_symbol_rules or str(symbol).upper() in self.symbol_rules
+
+    def price_filter_reason(self, symbol: str, price: Any) -> Optional[str]:
+        rules = self.symbol_rules.get(str(symbol).upper())
+        if rules is None:
+            return "SYMBOL_RULES_UNAVAILABLE" if self.config.require_symbol_rules else None
+        return rules.price_filter_reason(price)
 
     @staticmethod
     def _rejected(
@@ -229,6 +280,7 @@ class PaperExecutionSimulator:
         mid: Decimal,
         spread_bps: Decimal,
         age_ms: int,
+        executable_qty: Optional[Decimal] = None,
     ) -> PaperFill:
         return PaperFill(
             accepted=False,
@@ -247,6 +299,7 @@ class PaperExecutionSimulator:
             slippage_bps=None,
             effective_book_age_ms=age_ms,
             fills=(),
+            executable_qty=executable_qty,
         )
 
     def book_freshness(
@@ -295,14 +348,42 @@ class PaperExecutionSimulator:
                 book, side, requested, "SPREAD_TOO_WIDE", mid, spread_bps, age_ms
             )
 
+        rules = self.symbol_rules.get(book.symbol)
+        if rules is None and self.config.require_symbol_rules:
+            return self._rejected(
+                book, side, requested, "SYMBOL_RULES_UNAVAILABLE",
+                mid, spread_bps, age_ms,
+            )
+        executable = requested
+        if rules is not None:
+            executable, rules_error = rules.executable_market_quantity(
+                requested, book.mark_price
+            )
+            if rules_error:
+                return self._rejected(
+                    book, side, requested, rules_error, mid, spread_bps, age_ms,
+                    executable,
+                )
+            for level in (*book.bids, *book.asks):
+                price_error = rules.price_filter_reason(level.price)
+                if price_error:
+                    return self._rejected(
+                        book, side, requested, price_error, mid, spread_bps, age_ms,
+                        executable,
+                    )
+
         levels = book.asks if side == "BUY" else book.bids
-        remaining = requested
+        remaining = executable
         filled = Decimal("0")
         notional = Decimal("0")
         slices: list[FillSlice] = []
 
         for level in levels:
             available = level.quantity * self.config.depth_participation_rate
+            if rules is not None:
+                available = (
+                    available / rules.market_step_size
+                ).to_integral_value(rounding=ROUND_DOWN) * rules.market_step_size
             take = min(remaining, available)
             if take <= 0:
                 continue
@@ -326,20 +407,31 @@ class PaperExecutionSimulator:
 
         if slippage_bps > self.config.max_slippage_bps:
             return self._rejected(
-                book, side, requested, "SLIPPAGE_LIMIT_EXCEEDED", mid, spread_bps, age_ms
+                book, side, requested, "SLIPPAGE_LIMIT_EXCEEDED", mid, spread_bps, age_ms,
+                executable,
             )
 
         fee = notional * self.config.taker_fee_rate
-        complete = remaining == 0
+        unfilled = requested - filled
+        complete = unfilled == 0
+        depth_unfilled = executable - filled
+        if complete:
+            reason = "FILLED"
+        elif depth_unfilled > 0 and executable < requested:
+            reason = "QUANTITY_STEP_AND_VISIBLE_DEPTH"
+        elif depth_unfilled > 0:
+            reason = "INSUFFICIENT_VISIBLE_DEPTH"
+        else:
+            reason = "QUANTITY_STEP_ROUNDED"
         return PaperFill(
             accepted=True,
             status="FILLED" if complete else "PARTIAL",
-            reason="FILLED" if complete else "INSUFFICIENT_VISIBLE_DEPTH",
+            reason=reason,
             symbol=book.symbol,
             side=side,
             requested_qty=requested,
             filled_qty=filled,
-            unfilled_qty=remaining,
+            unfilled_qty=unfilled,
             average_price=average,
             notional_usdt=notional,
             fee_usdt=fee,
@@ -348,4 +440,5 @@ class PaperExecutionSimulator:
             slippage_bps=slippage_bps,
             effective_book_age_ms=age_ms,
             fills=tuple(slices),
+            executable_qty=executable,
         )
