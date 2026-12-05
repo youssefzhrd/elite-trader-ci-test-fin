@@ -1588,7 +1588,7 @@ class AccountingLedgerTests(unittest.TestCase):
         ledger = self.make_ledger("100")
         before = ledger.snapshot()
         args = {
-            "event_id": "funding-observation:BTCUSDT:1796472010000",
+            "event_id": "BTCUSDT:1796472010000",
             "symbol": "btcusdt",
             "funding_time_ms": 1796472010000,
             "funding_rate": Decimal("0.0001"),
@@ -1615,7 +1615,7 @@ class AccountingLedgerTests(unittest.TestCase):
 
     def test_funding_observation_replay_rejects_timestamp_metadata_mismatch(self):
         ledger = self.make_ledger("100")
-        event_id = "funding-observation:ETHUSDT:1796472010000"
+        event_id = "ETHUSDT:1796472010000"
         ledger.record_funding_observation(
             event_id=event_id, symbol="ETHUSDT",
             funding_time_ms=1796472010000, funding_rate="0.0001",
