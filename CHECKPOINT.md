@@ -943,3 +943,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Multi-symbol and crash-window recovery verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47568539182 completed successfully. Python 3.12 and Python 3.15 each passed all 396 unit tests; both 25/25 concurrency stress loops passed.
 - The new multi-symbol test confirms independent BTC/ETH contexts and regimes, with explicit correlation-group concentration limits. The crash-window test confirms a paper position persisted to the accounting ledger can be reconciled into the decision journal after a simulated journal outage and executor restart.
 - Test expansion commit: `b27931ecd812bc171a057fde769cab10e78cd655`.
+
+
+## Continuation checkpoint — ledger-audited strategy performance evidence — 2026-12-05
+- Added `StrategyPerformanceAnalyzer`, which verifies the accounting ledger and decision journal before calculating strategy evidence.
+- A completed paper position is attributed only when a durable handoff request links its position ID to a journaled strategy evaluation and a recorded independent RiskDecision. Unattributed closes and incomplete open positions are counted separately and never silently included.
+- Partial closes are aggregated to one completed trade; ledger-recorded funding cash flows are included in net PnL. Risk-scored R multiples use the independent risk decision's total risk amount.
+- Metrics are segmented by strategy ID/family, symbol, timeframe, and regime; report includes sample size, wins/losses/flats, win rate, net PnL, average net PnL, expectancy R, profit factor, and max drawdown R.
+- Analyzer exposes exact-context history mappings for StrategyEvaluator. Positive expectancy remains review-required, small samples insufficient, and no report automatically declares a strategy validated.
+- Added tests for completed-trade attribution, partial-close aggregation, exclusion of open positions, exact-context history lookup, and no automatic validation.
+- Next: add rigorous historical validation workflows (chronological train/validation/test splits, walk-forward windows, fees/slippage, multiple-testing correction, robustness by symbol/regime) before any strategy promotion or adaptive learning.

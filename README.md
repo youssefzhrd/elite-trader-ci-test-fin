@@ -152,3 +152,13 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Correlation-group caps are exercised across simultaneously proposed candidates from different symbols.
 - A crash-window test simulates durable request -> paper engine ledger open -> decision-journal result failure -> process restart -> reconciliation from the verified accounting ledger.
 - The recovery test confirms the executor detects pending requests after restart and blocks subsequent handoffs until the ledger result is reconciled into the decision journal.
+
+
+## Ledger-audited strategy performance evidence
+- `StrategyPerformanceAnalyzer` verifies both the append-only decision journal and accounting ledger before deriving any evidence.
+- A trade is eligible only after the paper ledger records a completed position close and the journal links its position ID to the original strategy evaluation and independent risk decision.
+- Partial closes are aggregated into one completed position; funding cash flows are included. Open positions are excluded from completed-trade sample counts.
+- Results are segmented by exact strategy ID, family, symbol, timeframe, and market regime. Metrics include completed sample count, win/loss/breakeven counts, net PnL, average net PnL, net expectancy in R, profit factor, and max drawdown in R.
+- History can be supplied to the strategy evaluator by exact symbol/timeframe/regime. Only closed, attributed, risk-scored trades count.
+- Positive historical expectancy is marked `EVIDENCE_REVIEW_REQUIRED`, never automatically `VALIDATED`. Small samples remain `INSUFFICIENT_SAMPLE`; negative expectancy is surfaced. Walk-forward and multiple-testing validation remain separate required work.
+- Run tests with `python -m unittest -v tests_v10_performance`.
