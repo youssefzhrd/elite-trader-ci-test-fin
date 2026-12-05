@@ -129,6 +129,22 @@ class MarketDataHealthTests(unittest.TestCase):
         self.assertEqual(state["consecutive_failures"], 1)
         self.assertEqual(state["last_error"], "transient error")
 
+    def test_health_success_batch_is_atomic_on_timestamp_regression(self):
+        newer = self.now
+        older = newer - timedelta(seconds=1)
+        self.health.record_success(
+            "mark_price", "BTCUSDT", at=newer, data_at=newer
+        )
+        accepted = self.health.record_success_batch(
+            "mark_price",
+            {"BTCUSDT": older, "ETHUSDT": newer},
+            at=newer + timedelta(seconds=1),
+        )
+        self.assertFalse(accepted)
+        self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", newer))
+        state = self.health.snapshot("BTCUSDT", newer)["channels"]["mark_price"]
+        self.assertEqual(state["last_data_at"], newer.isoformat())
+
     def test_receive_time_only_success_cannot_erase_exchange_timestamp(self):
         health = MarketDataHealth()
         health.record_success(
@@ -248,6 +264,20 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no active USD-M trading rules for OLDUSDT"):
             self.adapter.get_symbol_rules("OLDUSDT")
 
+    def test_single_mark_price_rejects_out_of_order_exchange_timestamp(self):
+        self.health.record_success(
+            "mark_price", "BTCUSDT", at=self.now, data_at=self.now
+        )
+        self.client.futures_mark_price = lambda symbol: {
+            "symbol": symbol,
+            "markPrice": "99.5",
+            "time": self.client.now_ms - 1000,
+        }
+        with self.assertRaisesRegex(ValueError, "out-of-order mark-price timestamp"):
+            self.adapter.get_mark_price("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]
+        self.assertEqual(state["last_data_at"], self.now.isoformat())
+
     def test_mark_price_uses_mark_price_field_and_bulk_maps_symbols(self):
         self.assertEqual(str(self.adapter.get_mark_price("btcusdt")), "100.25")
         bulk = self.adapter.get_mark_prices()
@@ -279,6 +309,21 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         # the same bulk snapshot.
         self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
         self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", self.now))
+
+    def test_bulk_mark_price_rejects_out_of_order_symbol_batch_atomically(self):
+        self.health.record_success(
+            "mark_price", "BTCUSDT", at=self.now, data_at=self.now
+        )
+        older_ms = self.client.now_ms - 1000
+        self.client.futures_mark_price = lambda: [
+            {"symbol": "BTCUSDT", "markPrice": "100.1", "time": older_ms},
+            {"symbol": "ETHUSDT", "markPrice": "50.1", "time": self.client.now_ms},
+        ]
+        with self.assertRaisesRegex(ValueError, "out-of-order symbol data"):
+            self.adapter.get_mark_prices(expected_symbols={"BTCUSDT", "ETHUSDT"})
+        self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", self.now))
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]
+        self.assertEqual(state["last_data_at"], self.now.isoformat())
 
     def test_bulk_mark_price_rejects_future_timestamp_before_any_symbol_is_fresh(self):
         future_ms = self.client.now_ms + 60000
