@@ -1283,6 +1283,19 @@ class AccountingLedger:
                     raise LedgerValidationError("stop update position is missing or not open")
                 if timestamp < str(row["opened_at"]):
                     raise LedgerValidationError("stop-update timestamp predates position open")
+                prior_close_events = self._conn.execute(
+                    "SELECT occurred_at, payload_json FROM ledger_events "
+                    "WHERE event_type IN ('POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED')"
+                ).fetchall()
+                for prior_close_event in prior_close_events:
+                    close_payload = json.loads(prior_close_event["payload_json"])
+                    if (
+                        close_payload.get("position_id") == position_id
+                        and str(prior_close_event["occurred_at"]) > timestamp
+                    ):
+                        raise LedgerValidationError(
+                            "stop-update timestamp predates a previously recorded close event"
+                        )
                 prior_stop_updates = self._conn.execute(
                     "SELECT occurred_at, payload_json FROM ledger_events "
                     "WHERE event_type = 'POSITION_STOP_UPDATED'"
