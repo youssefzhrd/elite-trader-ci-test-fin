@@ -102,9 +102,15 @@ def _normalize_execution_order_fills(
         )
         return abs(left - right) <= tolerance
 
+    allowed_order_fields = {
+        "requested_qty", "filled_qty", "unfilled_qty", "average_price",
+        "notional_usdt", "fee_usdt", "status", "fills",
+    }
     for index, (record, expected_requested) in enumerate(zip(records, execution_chunks)):
         if not isinstance(record, Mapping):
             raise error_type("execution_order_fills entries must be mappings")
+        if set(record.keys()) != allowed_order_fields:
+            raise error_type("execution_order_fills entries contain unknown or missing fields")
         try:
             requested = _decimal(record.get("requested_qty"), "order requested_qty")
             filled = _decimal(record.get("filled_qty"), "order filled_qty")
@@ -130,6 +136,8 @@ def _normalize_execution_order_fills(
         for fill_slice in raw_fills:
             if not isinstance(fill_slice, Mapping):
                 raise error_type("execution_order_fills fill slices must be mappings")
+            if set(fill_slice.keys()) != {"price", "quantity"}:
+                raise error_type("execution_order_fills fill slices contain unknown or missing fields")
             try:
                 slice_price = _decimal(fill_slice.get("price"), "order fill price")
                 slice_quantity = _decimal(fill_slice.get("quantity"), "order fill quantity")
