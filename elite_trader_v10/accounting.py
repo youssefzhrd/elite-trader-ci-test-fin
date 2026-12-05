@@ -1315,6 +1315,62 @@ class AccountingLedger:
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def reconcile_funding_observation(self, event_id: str) -> dict[str, Any]:
+        """Return a read-only per-position funding allocation report for one observation."""
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise LedgerValidationError("funding observation event_id must be non-empty")
+        event = self.get_event(event_id)
+        if event is None or event["event_type"] != "FUNDING_EVENT_OBSERVED":
+            raise LedgerValidationError("funding observation event does not exist")
+        payload = event["payload"]
+        symbol = str(payload["symbol"])
+        funding_at = str(event["occurred_at"])
+        rate = _decimal(payload["funding_rate"], "observed funding rate")
+        mark = _decimal(payload["mark_price"], "observed funding mark price")
+        eligible: list[dict[str, str]] = []
+        excluded: list[dict[str, str]] = []
+        with self._lock:
+            positions = self._conn.execute(
+                "SELECT position_id, side FROM positions WHERE symbol = ? ORDER BY opened_at, position_id",
+                (symbol,),
+            ).fetchall()
+        for row in positions:
+            position_id = str(row["position_id"])
+            try:
+                signed_qty = self.signed_position_quantity_at(
+                    position_id=position_id, at=funding_at
+                )
+            except LedgerValidationError as exc:
+                message = str(exc)
+                if "predates position open" in message:
+                    reason = "NOT_OPEN_YET"
+                elif "ties position open" in message or "ties a position close" in message:
+                    reason = "AMBIGUOUS_EVENT_TIMESTAMP"
+                elif "not open at the funding timestamp" in message:
+                    reason = "NOT_OPEN_AT_EVENT"
+                else:
+                    reason = "INVALID_POSITION_HISTORY"
+                excluded.append({"position_id": position_id, "reason": reason})
+                continue
+            cash_flow = -(signed_qty * mark * rate)
+            eligible.append({
+                "position_id": position_id,
+                "side": str(row["side"]),
+                "signed_position_qty": _fmt(signed_qty),
+                "expected_cash_flow": _fmt(cash_flow),
+            })
+        return {
+            "event_id": event_id,
+            "symbol": symbol,
+            "funding_time_ms": int(payload["funding_time_ms"]),
+            "funding_rate": _fmt(rate),
+            "mark_price": _fmt(mark),
+            "rate_type": str(payload["rate_type"]),
+            "eligible_positions": eligible,
+            "excluded_positions": excluded,
+            "accounting_changed": False,
+        }
+
     def record_funding(
         self,
         *,
