@@ -130,19 +130,20 @@ class MarketDataHealthTests(unittest.TestCase):
         self.assertEqual(state["last_error"], "transient error")
 
     def test_health_success_batch_is_atomic_on_timestamp_regression(self):
+        health = MarketDataHealth()
         newer = self.now
         older = newer - timedelta(seconds=1)
-        self.health.record_success(
+        health.record_success(
             "mark_price", "BTCUSDT", at=newer, data_at=newer
         )
-        accepted = self.health.record_success_batch(
+        accepted = health.record_success_batch(
             "mark_price",
             {"BTCUSDT": older, "ETHUSDT": newer},
             at=newer + timedelta(seconds=1),
         )
         self.assertFalse(accepted)
-        self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", newer))
-        state = self.health.snapshot("BTCUSDT", newer)["channels"]["mark_price"]
+        self.assertFalse(health.is_fresh("mark_price", "ETHUSDT", newer))
+        state = health.snapshot("BTCUSDT", newer)["channels"]["mark_price"]
         self.assertEqual(state["last_data_at"], newer.isoformat())
 
     def test_receive_time_only_success_cannot_erase_exchange_timestamp(self):
