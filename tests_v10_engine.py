@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from elite_trader_v10.accounting import AccountingLedger, LedgerValidationError
 from elite_trader_v10.execution import (
@@ -2584,6 +2585,17 @@ class PaperTradingEngineTests(unittest.TestCase):
         retry = changed_engine.open_position(**entry_args)
         self.assertFalse(retry.accepted)
         self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(len(ledger.events()), event_count_before_retry)
+
+        with patch(
+            "elite_trader_v10.paper_engine.PAPER_EXECUTION_MODEL_VERSION",
+            "paper-depth-v2",
+        ):
+            version_retry = PaperTradingEngine(
+                ledger, RiskGovernor(), self.execution
+            ).open_position(**entry_args)
+        self.assertFalse(version_retry.accepted)
+        self.assertEqual(version_retry.reason, "EVENT_ID_CONFLICT")
         self.assertEqual(len(ledger.events()), event_count_before_retry)
         self.assertTrue(ledger.verify_integrity())
 
