@@ -1122,3 +1122,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Portfolio mode remains opt-in because it requires identical candle timestamps across symbols. Incompatible windows fail closed rather than silently filling missing bars or inventing synchronization.
 - Added end-to-end test coverage for a two-symbol ingestion -> funding -> independent replay/validation -> shared-risk portfolio report and JSON artifact.
 - Next: run CI and harden the full orchestration path; then move to the actual operator app layer (desktop/mobile UI, API boundary, packaging and device tests).
+
+- Portfolio-in-research-job verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47573228945 completed successfully. Python 3.12 and Python 3.15 each passed all 478 tests; both 25/25 concurrency stress loops passed.
+- End-to-end coverage now verifies public candle + funding ingestion, independent replay and walk-forward reporting, and optional synchronized shared-risk portfolio replay in the same JSON artifact.
+- Portfolio research integration commit: `c90896251a07924aa477a6aa99916cb8428ccb34`.
