@@ -199,6 +199,42 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate bulk mark-price symbol"):
             self.adapter.get_mark_prices()
 
+    def test_funding_rate_requires_matching_symbol_and_valid_event_time(self):
+        self.client.futures_funding_rate = lambda symbol, limit: [{
+            "symbol": "ETHUSDT", "fundingRate": "0.0001",
+            "fundingTime": self.client.now_ms,
+        }]
+        with self.assertRaisesRegex(ValueError, "symbol does not match"):
+            self.adapter.get_funding_rate("BTCUSDT")
+        self.client.futures_funding_rate = lambda symbol, limit: [{
+            "symbol": symbol, "fundingRate": "0.0001",
+            "fundingTime": self.client.now_ms + 0.5,
+        }]
+        with self.assertRaisesRegex(ValueError, "integer Unix-millisecond timestamp"):
+            self.adapter.get_funding_rate("BTCUSDT")
+
+    def test_order_book_and_ticker_responses_must_match_requested_symbol(self):
+        self.client.futures_order_book = lambda symbol, limit: {
+            "symbol": "ETHUSDT",
+            "bids": [["100.20", "5"]],
+            "asks": [["100.30", "6"]],
+        }
+        with self.assertRaisesRegex(ValueError, "symbol does not match"):
+            self.adapter.get_order_book("BTCUSDT")
+        self.client.futures_ticker = lambda symbol=None: {
+            "symbol": "ETHUSDT", "priceChangePercent": "1.2"
+        }
+        with self.assertRaisesRegex(ValueError, "symbol does not match"):
+            self.adapter.get_24h_ticker("BTCUSDT")
+
+    def test_bulk_ticker_rejects_duplicate_symbols(self):
+        self.client.futures_ticker = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2"},
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.3"},
+        ]
+        with self.assertRaisesRegex(ValueError, "duplicate bulk 24h ticker symbol"):
+            self.adapter.get_24h_ticker()
+
     def test_open_interest_requires_matching_symbol_and_exchange_timestamp(self):
         self.client.futures_open_interest = lambda symbol: {
             "symbol": "ETHUSDT", "openInterest": "1234.5", "time": self.client.now_ms
