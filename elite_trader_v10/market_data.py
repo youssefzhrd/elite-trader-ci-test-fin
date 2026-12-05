@@ -111,6 +111,8 @@ class MarketDataHealth:
         key = self._key(channel, symbol)
         now = _utc(at)
         data_timestamp = _utc(data_at) if data_at is not None else None
+        if data_timestamp is not None and data_timestamp > now:
+            raise ValueError("exchange data timestamp cannot be in the future")
         freshness_limit = self._max_age[channel] if max_age_seconds is None else float(max_age_seconds)
         if not math.isfinite(freshness_limit) or freshness_limit <= 0:
             raise ValueError("max_age_seconds must be finite and positive")
@@ -433,7 +435,7 @@ class BinanceUsdMMarketData:
                 "funding_rate": _decimal(item["fundingRate"], "fundingRate"),
                 "funding_time_ms": int(item["fundingTime"]),
             }
-            self.health.record_success("funding", symbol)
+            self.health.record_success("funding", symbol, data_at=funding_time)
             return result
         except Exception as exc:
             self.health.record_failure("funding", exc, symbol)
