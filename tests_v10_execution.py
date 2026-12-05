@@ -180,6 +180,20 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(set(simulator.symbol_rules), {"BTCUSDT"})
         self.assertEqual(simulator.symbol_rules["BTCUSDT"].market_step_size, Decimal("0.01"))
 
+        missing_timestamp = replacement.__class__(
+            **{**replacement.__dict__, "fetched_at": None}
+        )
+        market_data.rules = {"BTCUSDT": missing_timestamp}
+        with self.assertRaisesRegex(ValueError, "symbol rules timestamp missing"):
+            simulator.refresh_symbol_rules(market_data)
+        self.assertEqual(simulator.symbol_rules["BTCUSDT"].market_step_size, Decimal("0.01"))
+
+        with self.assertRaisesRegex(ValueError, "duplicate symbol-rules key"):
+            PaperExecutionSimulator(
+                config,
+                symbol_rules={"BTCUSDT": replacement, "btcusdt": replacement},
+            )
+
     def test_required_symbol_rules_reject_missing_future_and_stale_timestamps(self):
         config = ExecutionConfig(
             require_symbol_rules=True,
