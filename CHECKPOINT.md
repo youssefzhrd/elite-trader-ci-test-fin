@@ -54,14 +54,16 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous stale-rule protective-stop integration regression-test commit: `d8e03e82554e5b384ed248c71f1f99da1aff433f`.
 - Previous close operator-action flag implementation commit: `95c78e2b05a6ebe7aa2b633c1fa2f0b919058dae`.
 - Previous operator-action classification implementation commit: `d3e0d1264863a215ee44a7d5ee3fc1e6950d2ebd`.
-- Latest symbol-rule status/quantity assessment implementation commit: `0d712ae1a91df15ef68ad0befe189716436ad44d`.
-- Latest persisted-position execution-health implementation commit: `1202c6a0c3dd345f9883dd1a366843969daab863`.
-- Latest residual diagnostics/restart regression-test commit: `df186fbbfd648f75b059fa1e725a855f1d8d297f`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47535726140
-- Run ID: `47535726140`
+- Previous symbol-rule status/quantity assessment implementation commit: `0d712ae1a91df15ef68ad0befe189716436ad44d`.
+- Previous persisted-position execution-health implementation commit: `1202c6a0c3dd345f9883dd1a366843969daab863`.
+- Latest strict refresh/diagnostic edge-case implementation commit: `f5817f59ca353e7c37963ffdcccbd8c71ce9077e`.
+- Latest diagnostic and strict-refresh regression-test commit: `29757e8ff82b5a48d3b85569f61808cec104e272`.
+- Latest README execution-health documentation commit: `aee2e748cbacffeb3bb9825383256f8b8f1983a9`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47535907428
+- Run ID: `47535907428`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 170 unit tests passed on each Python version.
+- 171 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -150,7 +152,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. The engine now exposes `execution_health(mark_prices, now)`, reporting each persisted position's rule availability/freshness, current executable close quantity, residual quantity, stop latch, and operator-action flag. A regression proves changed-filter dust diagnostics survive a ledger restart. Next audit diagnostic edge cases (missing marks, stale/missing rules, max-quantity splitting) and align factory refresh validation with the simulator's strict timestamp policy; do not invent an emergency filter bypass.
+4. The engine exposes `execution_health(mark_prices, now)` for rule availability/freshness, executable close quantity, residual quantity, stop latch, and operator-action status. Diagnostics survive restart. Factory refresh now rejects missing/future/stale timestamps and normalized duplicate symbols atomically. Next test diagnostic completeness with missing marks and missing required rules, then review max-quantity splitting and whether the engine should safely chunk oversized closes rather than flagging operator action.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
