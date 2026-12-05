@@ -1006,3 +1006,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Snapshot is read-only and exposes no credentials, exchange secrets, direct order methods, or live-trading capability. It is a backend contract for future desktop/mobile apps, not a completed UI, installable package, QR code, or device-tested app.
 - Added tests for dashboard completeness, unvalidated opt-in behavior, missing marks, open-position display, retired candidate suppression, journal integrity failure, deterministic snapshots, and no execution/credential surface.
 - Next: implement a deterministic OHLCV historical replay/backtest runner with explicit next-bar fills, conservative intrabar stop/target ordering, fees, slippage, and walk-forward integration; then use the snapshot contract to build actual desktop/mobile interfaces.
+
+- Operator dashboard contract verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47570348309 completed successfully. Python 3.12 and Python 3.15 each passed all 441 tests; both 25/25 concurrency stress loops passed.
+- Dashboard tests verify read-only account/market/strategy/candidate/health projections, explicit unvalidated-paper opt-in, missing-mark suppression, open-position visibility, retired-strategy suppression, journal-failure fail-closed controls, deterministic snapshots, and absence of credentials/direct execution actions.
+- Dashboard contract implementation commit: `0ae5eeae6132f0095ed36fdf9fdb49974bfe1a25`.
