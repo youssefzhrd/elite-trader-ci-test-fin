@@ -1642,6 +1642,8 @@ class PaperTradingEngineTests(unittest.TestCase):
                 "SOLUSDT": "ALT",
             },
         )
+        with self.assertRaises(TypeError):
+            engine.correlation_groups["BTCUSDT"] = "ALT"
         btc = engine.open_position(
             event_id="derived-correlation-btc", position_id="derived-correlation-btc",
             book=self.make_book(), side="LONG", stop_price="98",
