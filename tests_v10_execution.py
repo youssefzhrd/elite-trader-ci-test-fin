@@ -211,7 +211,9 @@ class PaperExecutionTests(unittest.TestCase):
             depth_participation_rate="0.25", require_symbol_rules=True,
         )
         simulator = PaperExecutionSimulator(
-            config, symbol_rules={"BTCUSDT": self.make_rules(step="0.01")}
+            config, symbol_rules={"BTCUSDT": self.make_rules(
+                step="0.01", min_qty="0.01", min_notional="1"
+            )}
         )
         book = self.make_book(
             bids=[("99.95", "0.08")], asks=[("100.05", "0.08")]
