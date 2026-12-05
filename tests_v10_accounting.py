@@ -307,6 +307,12 @@ class AccountingLedgerTests(unittest.TestCase):
             new_stop_price="99", reason="trailing",
             occurred_at="2026-12-05T12:00:10+00:00",
         )
+        with self.assertRaisesRegex(LedgerValidationError, "predates a previously recorded stop update"):
+            ledger.record_position_stop_update(
+                event_id="stop-time-backwards", position_id="position-stop-order",
+                new_stop_price="99.5", reason="second trailing update",
+                occurred_at="2026-12-05T12:00:09+00:00",
+            )
         with self.assertRaisesRegex(LedgerValidationError, "predates an already-recorded stop update"):
             ledger.record_position_close(
                 event_id="close-before-stop", position_id="position-stop-order",
