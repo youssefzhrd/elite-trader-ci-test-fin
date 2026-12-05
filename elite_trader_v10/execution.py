@@ -8,6 +8,7 @@ import math
 from typing import Any, Mapping, Optional
 
 
+# Bump when depth walking, chunk allocation, fees, or other fill semantics change.
 PAPER_EXECUTION_MODEL_VERSION = "paper-depth-v1"
 
 
