@@ -1068,8 +1068,23 @@ class PaperTradingEngine:
         if market_data_fresh:
             self.mark_to_market(marks, market_data_fresh=True, at=at)
         snapshot = self.ledger.snapshot(marks)
+        last_close_sequence: dict[str, int] = {}
+        for event in self.ledger.events():
+            if event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED"):
+                position_id = event["payload"].get("position_id")
+                if isinstance(position_id, str):
+                    last_close_sequence[position_id] = event["sequence"]
+        positions = sorted(
+            snapshot["open_positions"],
+            key=lambda position: (
+                last_close_sequence.get(position["position_id"], 0),
+                position["opened_at"],
+                position["position_id"],
+            ),
+        )
         results: list[PaperEngineResult] = []
-        for position in snapshot["open_positions"]:
+        used_book_symbols: set[str] = set()
+        for position in positions:
             symbol = position["symbol"]
             if selected_symbols is not None and symbol not in selected_symbols:
                 continue
@@ -1117,17 +1132,27 @@ class PaperTradingEngine:
                     False, "ORDER_BOOK_SYMBOL_MISMATCH", position_id=position["position_id"]
                 ))
                 continue
-            results.append(
-                self.close_position(
-                    event_id=(
-                        f"protective-stop-close:{position['position_id']}:"
-                        f"{_execution_market_snapshot_id(book)}"
-                    ),
+            if symbol in used_book_symbols:
+                results.append(PaperEngineResult(
+                    False, "SHARED_BOOK_DEPTH_ALREADY_ALLOCATED",
                     position_id=position["position_id"],
-                    book=book,
-                    mark_prices=mark_prices,
-                    quantity=None,
-                    at=at,
-                )
+                ))
+                continue
+            close_result = self.close_position(
+                event_id=(
+                    f"protective-stop-close:{position['position_id']}:"
+                    f"{_execution_market_snapshot_id(book)}"
+                ),
+                position_id=position["position_id"],
+                book=book,
+                mark_prices=mark_prices,
+                quantity=None,
+                at=at,
             )
+            results.append(close_result)
+            if close_result.accepted or (
+                close_result.reason.startswith("LEDGER_REJECTED:")
+                and "execution context was already used" in close_result.reason
+            ):
+                used_book_symbols.add(symbol)
         return results
