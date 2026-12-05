@@ -301,7 +301,7 @@ class BinanceUsdMMarketData:
                 seen_symbols.add(symbol)
                 price = _decimal(item["markPrice"], "markPrice")
                 if price <= 0:
-                    continue
+                    raise ValueError(f"bulk mark-price value must be positive for {symbol}")
                 data_at = _exchange_timestamp(item.get("time"), "mark-price time")
                 result[symbol] = price
                 self.health.record_success("mark_price", symbol, data_at=data_at)
