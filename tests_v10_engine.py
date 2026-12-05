@@ -129,10 +129,6 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(triggered[0].accepted, triggered[0].reason)
         self.assertEqual(triggered[0].fill.reason, "MAXIMUM_ORDER_QTY_PARTIAL")
         self.assertEqual(triggered[0].fill.filled_qty, Decimal("1.00"))
-        partial_event = next(
-            event for event in ledger.events()
-            if event["event_id"] == triggered[0].fill and False
-        ) if False else ledger.get_event("chunk-dust-stop-entry")
         close_events = [
             event for event in ledger.events()
             if event["event_type"] == "POSITION_PARTIALLY_CLOSED"
