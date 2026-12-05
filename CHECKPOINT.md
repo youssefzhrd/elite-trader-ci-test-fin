@@ -927,3 +927,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Exact handoff retries consult the journal result and do not open a duplicate position.
 - Added tests for default validation blocking, explicit paper-only opt-in, selected-candidate enforcement, independent risk approval, journal-before-engine behavior, idempotent retries, and pending-request reconciliation.
 - Next: complete integration tests across multi-symbol scans, per-symbol correlation metadata, ledger restarts, and recovery of interrupted handoffs; then implement audited historical strategy performance evidence and validation.
+
+- Paper-handoff CI initially exposed a journal-availability check that leaked a raw SQLite closed-connection exception. The pre-execution journal lookup is now wrapped as a fail-closed handoff error; the paper engine remains uncalled when the journal cannot be read.
+- Corrected handoff verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47568390624 completed successfully. Python 3.12 and Python 3.15 each passed all 394 tests; both 25/25 concurrency stress loops passed.
+- Handoff tests verify explicit paper-only opt-in for unvalidated strategies, independent RiskGovernor approval, durable request-before-engine ordering, no duplicate on retry, and pending-request reconciliation against the accounting ledger.
+- Handoff implementation commit: `3328c0a59176ce658b20799489c9c3f04e7d948b`; fail-closed journal lookup fix: `ce028169f4e583db3ed7d01bd0bf964c36abb704`.
