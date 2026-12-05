@@ -191,8 +191,13 @@ class RiskGovernor:
                 self._utc_day = now.date()
             elif now.date() > self._utc_day:
                 self._utc_day = now.date()
-                self.daily_start_equity = value
-                self.daily_loss_paused = False
+                if value > 0:
+                    self.daily_start_equity = value
+                    self.daily_loss_paused = False
+                else:
+                    # Never persist a non-positive daily baseline. Keep the last
+                    # valid reference and fail closed until equity recovers.
+                    self.daily_loss_paused = True
 
             self._last_update_at = now
             self.current_equity = value
