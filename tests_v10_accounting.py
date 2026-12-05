@@ -288,6 +288,38 @@ class AccountingLedgerTests(unittest.TestCase):
         )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_stop_update_timestamps_must_fit_position_lifetime(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="open-stop-order", position_id="position-stop-order",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0.01", stop_price="98",
+            occurred_at="2026-12-05T12:00:00+00:00",
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "predates position open"):
+            ledger.record_position_stop_update(
+                event_id="stop-before-open", position_id="position-stop-order",
+                new_stop_price="99", reason="trailing",
+                occurred_at="2026-12-05T11:59:59+00:00",
+            )
+        ledger.record_position_stop_update(
+            event_id="stop-after-open", position_id="position-stop-order",
+            new_stop_price="99", reason="trailing",
+            occurred_at="2026-12-05T12:00:10+00:00",
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "predates an already-recorded stop update"):
+            ledger.record_position_close(
+                event_id="close-before-stop", position_id="position-stop-order",
+                qty="1", exit_price="101", exit_fee="0.01",
+                occurred_at="2026-12-05T12:00:05+00:00",
+            )
+        ledger.record_position_close(
+            event_id="close-after-stop", position_id="position-stop-order",
+            qty="1", exit_price="101", exit_fee="0.01",
+            occurred_at="2026-12-05T12:00:11+00:00",
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_entry_fee_cannot_overdraw_account_cash(self):
         ledger = self.make_ledger("0.05")
         with self.assertRaises(LedgerValidationError):
