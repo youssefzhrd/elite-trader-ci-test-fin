@@ -234,6 +234,16 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             self.adapter.get_premium_index("BTCUSDT")
         self.assertFalse(self.health.is_fresh("premium_index", "BTCUSDT", self.now))
 
+    def test_premium_index_rejects_expired_next_funding_time(self):
+        self.client.futures_mark_price = lambda symbol=None: {
+            "symbol": symbol, "markPrice": "100.25", "indexPrice": "100.10",
+            "lastFundingRate": "0.0001", "nextFundingTime": self.client.now_ms - 1,
+            "time": self.client.now_ms,
+        }
+        with self.assertRaisesRegex(ValueError, "must be after the premium-index snapshot"):
+            self.adapter.get_premium_index("BTCUSDT")
+        self.assertFalse(self.health.is_fresh("premium_index", "BTCUSDT", self.now))
+
     def test_funding_rate_rejects_empty_or_ambiguous_response(self):
         for response in ([], [
             {"symbol": "BTCUSDT", "fundingRate": "0.0001", "fundingTime": self.client.now_ms},
