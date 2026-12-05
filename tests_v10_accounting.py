@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from decimal import Decimal
 
 from elite_trader_v10.accounting import (
     AccountingLedger,
