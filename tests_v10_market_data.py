@@ -14,10 +14,10 @@ class FakeBinanceClient:
         if self.fail_mark:
             raise RuntimeError("simulated mark-price outage")
         if symbol:
-            return {"symbol": symbol, "markPrice": "100.25"}
+            return {"symbol": symbol, "markPrice": "100.25", "time": self.now_ms}
         return [
-            {"symbol": "BTCUSDT", "markPrice": "100.25"},
-            {"symbol": "ETHUSDT", "markPrice": "50.5"},
+            {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.now_ms},
+            {"symbol": "ETHUSDT", "markPrice": "50.5", "time": self.now_ms},
         ]
 
     def futures_order_book(self, symbol, limit):
@@ -100,6 +100,39 @@ class MarketDataHealthTests(unittest.TestCase):
         self.assertEqual(state["consecutive_failures"], 0)
         self.assertIsNone(state["last_error"])
 
+    def test_out_of_order_success_cannot_replace_newer_exchange_timestamp(self):
+        health = MarketDataHealth()
+        health.record_success(
+            "mark_price", "BTCUSDT", self.now, data_at=self.now
+        )
+        health.record_failure("mark_price", "transient error", "BTCUSDT")
+        health.record_success(
+            "mark_price", "BTCUSDT",
+            at=self.now + timedelta(seconds=1),
+            data_at=self.now - timedelta(seconds=1),
+        )
+        state = health.snapshot(
+            "BTCUSDT", self.now + timedelta(seconds=1)
+        )["channels"]["mark_price"]
+        self.assertEqual(state["last_data_at"], self.now.isoformat())
+        self.assertEqual(state["failures"], 1)
+        self.assertEqual(state["consecutive_failures"], 1)
+        self.assertEqual(state["last_error"], "transient error")
+
+    def test_receive_time_only_success_cannot_erase_exchange_timestamp(self):
+        health = MarketDataHealth()
+        health.record_success(
+            "mark_price", "BTCUSDT", self.now, data_at=self.now
+        )
+        health.record_success(
+            "mark_price", "BTCUSDT", at=self.now + timedelta(seconds=1)
+        )
+        state = health.snapshot(
+            "BTCUSDT", self.now + timedelta(seconds=11)
+        )["channels"]["mark_price"]
+        self.assertEqual(state["last_data_at"], self.now.isoformat())
+        self.assertFalse(state["fresh"])
+
     def test_bulk_health_success_falls_back_when_symbol_state_is_absent(self):
         health = MarketDataHealth()
         health.record_success("mark_price", at=self.now)
@@ -144,6 +177,39 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(str(bulk["BTCUSDT"]), "100.25")
         self.assertEqual(str(bulk["ETHUSDT"]), "50.5")
         self.assertTrue(self.health.is_fresh("mark_price", "BTCUSDT"))
+
+    def test_mark_price_requires_matching_symbol_and_exchange_timestamp(self):
+        self.client.futures_mark_price = lambda symbol=None: {
+            "symbol": symbol, "markPrice": "100.25"
+        }
+        with self.assertRaisesRegex(ValueError, "Unix-millisecond timestamp"):
+            self.adapter.get_mark_price("BTCUSDT")
+
+        self.client.futures_mark_price = lambda symbol=None: {
+            "symbol": "ETHUSDT", "markPrice": "100.25", "time": self.client.now_ms
+        }
+        with self.assertRaisesRegex(ValueError, "symbol does not match"):
+            self.adapter.get_mark_price("BTCUSDT")
+
+    def test_bulk_mark_price_rejects_duplicate_symbols(self):
+        self.client.futures_mark_price = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.client.now_ms},
+            {"symbol": "BTCUSDT", "markPrice": "100.30", "time": self.client.now_ms},
+        ]
+        with self.assertRaisesRegex(ValueError, "duplicate bulk mark-price symbol"):
+            self.adapter.get_mark_prices()
+
+    def test_open_interest_requires_matching_symbol_and_exchange_timestamp(self):
+        self.client.futures_open_interest = lambda symbol: {
+            "symbol": "ETHUSDT", "openInterest": "1234.5", "time": self.client.now_ms
+        }
+        with self.assertRaisesRegex(ValueError, "symbol does not match"):
+            self.adapter.get_open_interest("BTCUSDT")
+        self.client.futures_open_interest = lambda symbol: {
+            "symbol": symbol, "openInterest": "1234.5"
+        }
+        with self.assertRaisesRegex(ValueError, "Unix-millisecond timestamp"):
+            self.adapter.get_open_interest("BTCUSDT")
 
     def test_mark_price_health_uses_exchange_data_timestamp(self):
         stale_ms = self.client.now_ms - 60000
