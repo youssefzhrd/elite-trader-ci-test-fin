@@ -1345,6 +1345,91 @@ class AccountingLedger:
                 self._rollback_write_locked(nested_transaction, "position_stop_update_write")
                 raise
 
+    def record_correlation_policy_config(
+        self,
+        *,
+        event_id: str,
+        correlation_limit: int,
+        groups: Mapping[str, str],
+        occurred_at: Optional[str] = None,
+    ) -> bool:
+        """Persist the immutable operator correlation policy for restart validation."""
+        if (
+            isinstance(correlation_limit, bool)
+            or not isinstance(correlation_limit, int)
+            or correlation_limit <= 0
+        ):
+            raise LedgerValidationError("correlation_limit must be a positive integer")
+        if not isinstance(groups, Mapping) or not groups:
+            raise LedgerValidationError("correlation groups must be a non-empty mapping")
+        normalized: dict[str, str] = {}
+        for raw_symbol, raw_group in groups.items():
+            if (
+                not isinstance(raw_symbol, str) or not raw_symbol.strip()
+                or raw_symbol != raw_symbol.strip().upper()
+            ):
+                raise LedgerValidationError("correlation group symbols must be normalized uppercase")
+            if (
+                not isinstance(raw_group, str) or not raw_group.strip()
+                or raw_group != raw_group.strip().upper()
+            ):
+                raise LedgerValidationError("correlation group names must be normalized uppercase")
+            if raw_symbol in normalized:
+                raise LedgerValidationError("duplicate correlation group symbol")
+            normalized[raw_symbol] = raw_group
+        core = {
+            "correlation_limit": correlation_limit,
+            "groups": dict(sorted(normalized.items())),
+        }
+        payload = {
+            **core,
+            "fingerprint": hashlib.sha256(
+                _canonical(core).encode("utf-8")
+            ).hexdigest(),
+        }
+        timestamp = _utc_iso(occurred_at)
+        with self._lock:
+            nested_transaction = self._begin_write_locked("correlation_policy_write")
+            try:
+                existing = self._existing_event(event_id)
+                if existing is not None:
+                    existing_type, existing_payload = existing
+                    if existing_type == "CORRELATION_POLICY_CONFIGURED" and existing_payload == payload:
+                        if (
+                            occurred_at is not None
+                            and self._existing_event_timestamp(event_id) != timestamp
+                        ):
+                            raise LedgerValidationError(
+                                "correlation policy event ID was reused with a different timestamp"
+                            )
+                        self._rollback_write_locked(
+                            nested_transaction, "correlation_policy_write"
+                        )
+                        return False
+                    raise LedgerValidationError(
+                        "correlation policy configuration conflicts with the durable ledger"
+                    )
+                prior = self._conn.execute(
+                    "SELECT event_id FROM ledger_events "
+                    "WHERE event_type = 'CORRELATION_POLICY_CONFIGURED' LIMIT 1"
+                ).fetchone()
+                if prior is not None:
+                    raise LedgerValidationError(
+                        "a different correlation policy is already durable in this ledger"
+                    )
+                self._insert_event_locked(
+                    event_id, "CORRELATION_POLICY_CONFIGURED", payload, timestamp
+                )
+                self._commit_write_locked(
+                    nested_transaction, "correlation_policy_write"
+                )
+                return True
+            except Exception:
+                self._rollback_write_locked(
+                    nested_transaction, "correlation_policy_write"
+                )
+                raise
+
     def record_risk_state(
         self,
         *,
@@ -2280,6 +2365,7 @@ class AccountingLedger:
             previous_risk_state: Optional[dict[str, Any]] = None
             applied_funding_sources: set[tuple[str, str]] = set()
             used_close_execution_contexts: set[str] = set()
+            correlation_policy_config: Optional[dict[str, Any]] = None
 
             for row in rows:
                 if row["account_id"] != self.account_id:
@@ -2568,6 +2654,44 @@ class AccountingLedger:
                     if (previous_stop_update_at is None
                             or stop_update_at > previous_stop_update_at):
                         position["last_stop_update_at"] = stop_update_at
+                    continue
+
+                if event_type == "CORRELATION_POLICY_CONFIGURED":
+                    if correlation_policy_config is not None:
+                        raise LedgerIntegrityError("Duplicate correlation policy configuration event")
+                    if set(payload) != {"correlation_limit", "groups", "fingerprint"}:
+                        raise LedgerIntegrityError("Correlation policy configuration schema is invalid")
+                    correlation_limit = payload.get("correlation_limit")
+                    groups = payload.get("groups")
+                    fingerprint = payload.get("fingerprint")
+                    if (
+                        isinstance(correlation_limit, bool)
+                        or not isinstance(correlation_limit, int)
+                        or correlation_limit <= 0
+                        or not isinstance(groups, dict)
+                        or not groups
+                    ):
+                        raise LedgerIntegrityError("Correlation policy configuration values are invalid")
+                    normalized_groups: dict[str, str] = {}
+                    for symbol, group in groups.items():
+                        if (
+                            not isinstance(symbol, str) or not symbol
+                            or symbol != symbol.strip().upper()
+                            or not isinstance(group, str) or not group
+                            or group != group.strip().upper()
+                        ):
+                            raise LedgerIntegrityError("Correlation policy group mapping is invalid")
+                        normalized_groups[symbol] = group
+                    core = {
+                        "correlation_limit": correlation_limit,
+                        "groups": dict(sorted(normalized_groups.items())),
+                    }
+                    expected_fingerprint = hashlib.sha256(
+                        _canonical(core).encode("utf-8")
+                    ).hexdigest()
+                    if fingerprint != expected_fingerprint:
+                        raise LedgerIntegrityError("Correlation policy fingerprint mismatch")
+                    correlation_policy_config = core
                     continue
 
                 if event_type == "RISK_STATE_SNAPSHOT":
