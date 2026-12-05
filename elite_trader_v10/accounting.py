@@ -1295,6 +1295,7 @@ class AccountingLedger:
                         except ValueError as exc:
                             raise LedgerIntegrityError("Risk-state UTC day is invalid") from exc
                     raw_last_update = state.get("last_update_at")
+                    parsed_last_update: Optional[datetime] = None
                     if raw_last_update is not None:
                         try:
                             parsed_last_update = datetime.fromisoformat(
