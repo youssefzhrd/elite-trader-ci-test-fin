@@ -535,6 +535,60 @@ def _normalize_execution_context_fingerprint(
     return value
 
 
+_RISK_POLICY_DECIMAL_FIELDS = {
+    "initial_balance",
+    "risk_per_trade_pct",
+    "max_portfolio_stop_risk_pct",
+    "max_daily_loss_pct",
+    "emergency_drawdown_pct",
+    "max_leverage",
+    "min_notional",
+}
+_RISK_POLICY_INTEGER_FIELDS = {
+    "max_daily_trades",
+    "max_same_symbol",
+    "correlation_limit",
+}
+_RISK_POLICY_FIELDS = _RISK_POLICY_DECIMAL_FIELDS | _RISK_POLICY_INTEGER_FIELDS
+
+
+def _normalize_risk_policy_config(
+    value: Any,
+    error_type: type[Exception] = LedgerValidationError,
+) -> dict[str, Any]:
+    if not isinstance(value, Mapping) or set(value) != _RISK_POLICY_FIELDS:
+        raise error_type("risk policy configuration has unknown or missing fields")
+    normalized: dict[str, Any] = {}
+    try:
+        for field in _RISK_POLICY_DECIMAL_FIELDS:
+            normalized[field] = _fmt(_decimal(value[field], field))
+    except LedgerValidationError as exc:
+        raise error_type("risk policy configuration contains invalid decimal values") from exc
+    for field in _RISK_POLICY_INTEGER_FIELDS:
+        raw = value[field]
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            raise error_type(f"risk policy {field} must be a non-negative integer")
+        normalized[field] = raw
+
+    decimals = {
+        field: Decimal(normalized[field])
+        for field in _RISK_POLICY_DECIMAL_FIELDS
+    }
+    if decimals["initial_balance"] <= 0 or decimals["min_notional"] <= 0:
+        raise error_type("risk policy initial balance and minimum notional must be positive")
+    for field in (
+        "risk_per_trade_pct",
+        "max_portfolio_stop_risk_pct",
+        "max_daily_loss_pct",
+        "emergency_drawdown_pct",
+    ):
+        if decimals[field] <= 0 or decimals[field] > 1:
+            raise error_type(f"risk policy {field} must be in (0, 1]")
+    if decimals["max_leverage"] < 1:
+        raise error_type("risk policy max_leverage must be at least 1")
+    return normalized
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -1343,6 +1397,58 @@ class AccountingLedger:
                 return True
             except Exception:
                 self._rollback_write_locked(nested_transaction, "position_stop_update_write")
+                raise
+
+    def record_risk_policy_config(
+        self,
+        *,
+        event_id: str,
+        config: Mapping[str, Any],
+        occurred_at: Optional[str] = None,
+    ) -> bool:
+        """Persist the immutable hard risk configuration for restart validation."""
+        normalized = _normalize_risk_policy_config(config)
+        payload = {
+            "config": normalized,
+            "fingerprint": hashlib.sha256(
+                _canonical(normalized).encode("utf-8")
+            ).hexdigest(),
+        }
+        timestamp = _utc_iso(occurred_at)
+        with self._lock:
+            nested_transaction = self._begin_write_locked("risk_policy_write")
+            try:
+                existing = self._existing_event(event_id)
+                if existing is not None:
+                    existing_type, existing_payload = existing
+                    if existing_type == "RISK_POLICY_CONFIGURED" and existing_payload == payload:
+                        if (
+                            occurred_at is not None
+                            and self._existing_event_timestamp(event_id) != timestamp
+                        ):
+                            raise LedgerValidationError(
+                                "risk policy event ID was reused with a different timestamp"
+                            )
+                        self._rollback_write_locked(nested_transaction, "risk_policy_write")
+                        return False
+                    raise LedgerValidationError(
+                        "risk policy configuration conflicts with the durable ledger"
+                    )
+                prior = self._conn.execute(
+                    "SELECT event_id FROM ledger_events "
+                    "WHERE event_type = 'RISK_POLICY_CONFIGURED' LIMIT 1"
+                ).fetchone()
+                if prior is not None:
+                    raise LedgerValidationError(
+                        "a different risk policy is already durable in this ledger"
+                    )
+                self._insert_event_locked(
+                    event_id, "RISK_POLICY_CONFIGURED", payload, timestamp
+                )
+                self._commit_write_locked(nested_transaction, "risk_policy_write")
+                return True
+            except Exception:
+                self._rollback_write_locked(nested_transaction, "risk_policy_write")
                 raise
 
     def record_correlation_policy_config(
@@ -2366,6 +2472,7 @@ class AccountingLedger:
             applied_funding_sources: set[tuple[str, str]] = set()
             used_close_execution_contexts: set[str] = set()
             correlation_policy_config: Optional[dict[str, Any]] = None
+            risk_policy_config: Optional[dict[str, Any]] = None
 
             for row in rows:
                 if row["account_id"] != self.account_id:
@@ -2654,6 +2761,23 @@ class AccountingLedger:
                     if (previous_stop_update_at is None
                             or stop_update_at > previous_stop_update_at):
                         position["last_stop_update_at"] = stop_update_at
+                    continue
+
+                if event_type == "RISK_POLICY_CONFIGURED":
+                    if risk_policy_config is not None:
+                        raise LedgerIntegrityError("Duplicate risk policy configuration event")
+                    if set(payload) != {"config", "fingerprint"}:
+                        raise LedgerIntegrityError("Risk policy configuration schema is invalid")
+                    config = _normalize_risk_policy_config(
+                        payload.get("config"), LedgerIntegrityError
+                    )
+                    fingerprint = payload.get("fingerprint")
+                    expected_fingerprint = hashlib.sha256(
+                        _canonical(config).encode("utf-8")
+                    ).hexdigest()
+                    if fingerprint != expected_fingerprint:
+                        raise LedgerIntegrityError("Risk policy fingerprint mismatch")
+                    risk_policy_config = config
                     continue
 
                 if event_type == "CORRELATION_POLICY_CONFIGURED":
