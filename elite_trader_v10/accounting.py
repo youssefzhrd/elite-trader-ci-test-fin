@@ -245,8 +245,12 @@ def _normalize_execution_market_snapshot(
     error_type: type[Exception] = LedgerValidationError,
     expected_symbol: Optional[str] = None,
 ) -> dict[str, Any]:
-    fields = {"symbol", "captured_at", "mark_price", "bids", "asks"}
-    if not isinstance(value, Mapping) or set(value.keys()) != fields:
+    legacy_fields = {"symbol", "captured_at", "mark_price", "bids", "asks"}
+    fields_with_mark_time = legacy_fields | {"mark_price_at"}
+    if (
+        not isinstance(value, Mapping)
+        or set(value.keys()) not in (legacy_fields, fields_with_mark_time)
+    ):
         raise error_type("execution market snapshot has unknown or missing fields")
     symbol = value.get("symbol")
     if (
@@ -262,6 +266,16 @@ def _normalize_execution_market_snapshot(
         raise error_type("execution market snapshot timestamp or mark is invalid") from exc
     if mark_price <= 0:
         raise error_type("execution market snapshot mark price must be positive")
+    mark_price_at = None
+    if "mark_price_at" in value:
+        try:
+            mark_price_at = _utc_iso(value.get("mark_price_at"))
+            captured_dt = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+            mark_dt = datetime.fromisoformat(mark_price_at.replace("Z", "+00:00"))
+        except (LedgerValidationError, TypeError, ValueError) as exc:
+            raise error_type("execution market snapshot mark timestamp is invalid") from exc
+        if abs((mark_dt - captured_dt).total_seconds() * 1000) > 2000:
+            raise error_type("execution market snapshot mark/book timestamp skew is too large")
     normalized_levels: dict[str, list[dict[str, str]]] = {}
     for side in ("bids", "asks"):
         raw_levels = value.get(side)
@@ -293,13 +307,16 @@ def _normalize_execution_market_snapshot(
         normalized_levels["asks"][0]["price"]
     ):
         raise error_type("execution market snapshot best bid must be below best ask")
-    return {
+    normalized = {
         "symbol": symbol,
         "captured_at": captured_at,
         "mark_price": _fmt(mark_price),
         "bids": normalized_levels["bids"],
         "asks": normalized_levels["asks"],
     }
+    if mark_price_at is not None:
+        normalized["mark_price_at"] = mark_price_at
+    return normalized
 
 
 def _normalize_execution_context(
