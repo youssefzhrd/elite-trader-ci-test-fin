@@ -1482,12 +1482,20 @@ class AccountingLedger:
         position_id: Optional[str] = None,
         occurred_at: Optional[str] = None,
         settlement_details: Optional[Mapping[str, Any]] = None,
+        source_event_id: Optional[str] = None,
     ) -> bool:
-        """Record signed funding cash flow; optionally verify exchange settlement metadata."""
+        """Record signed funding cash flow; optionally link it to a staged source event."""
         funding = _decimal(amount, "funding amount")
         timestamp = _utc_iso(occurred_at)
         if settlement_details is not None and position_id is None:
             raise LedgerValidationError("settled funding metadata requires a position_id")
+        if source_event_id is not None and (
+            not isinstance(source_event_id, str) or not source_event_id.strip()
+            or settlement_details is None or position_id is None
+        ):
+            raise LedgerValidationError(
+                "source_event_id requires a position_id and settlement_details"
+            )
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -1501,6 +1509,31 @@ class AccountingLedger:
                         expected_signed_qty=signed_qty,
                         expected_cash_flow=funding,
                     )
+                source_payload = None
+                if source_event_id is not None:
+                    source_row = self._conn.execute(
+                        "SELECT event_type, occurred_at, payload_json FROM ledger_events WHERE event_id = ?",
+                        (source_event_id,),
+                    ).fetchone()
+                    if source_row is None or source_row["event_type"] != "FUNDING_EVENT_OBSERVED":
+                        raise LedgerValidationError("source funding observation does not exist")
+                    source_payload = json.loads(source_row["payload_json"])
+                    position_symbol_row = self._conn.execute(
+                        "SELECT symbol FROM positions WHERE position_id = ?",
+                        (position_id,),
+                    ).fetchone()
+                    if position_symbol_row is None:
+                        raise LedgerValidationError("funding position does not exist")
+                    if (
+                        str(source_row["occurred_at"]) != timestamp
+                        or source_payload.get("symbol") != str(position_symbol_row["symbol"])
+                        or normalized_settlement["funding_rate"] != source_payload.get("funding_rate")
+                        or normalized_settlement["mark_price"] != source_payload.get("mark_price")
+                        or normalized_settlement["rate_type"] != source_payload.get("rate_type")
+                    ):
+                        raise LedgerValidationError(
+                            "settlement details do not match the staged source event"
+                        )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
@@ -1511,6 +1544,8 @@ class AccountingLedger:
                     }
                     if normalized_settlement is not None:
                         duplicate_payload["settlement_details"] = normalized_settlement
+                    if source_event_id is not None:
+                        duplicate_payload["source_event_id"] = source_event_id
                     if existing_type == "FUNDING_APPLIED" and existing_payload == duplicate_payload:
                         existing_timestamp = self._conn.execute(
                             "SELECT occurred_at FROM ledger_events WHERE event_id = ?",
@@ -1523,6 +1558,19 @@ class AccountingLedger:
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
+                if source_event_id is not None:
+                    existing_applications = self._conn.execute(
+                        "SELECT payload_json FROM ledger_events WHERE event_type = 'FUNDING_APPLIED'"
+                    ).fetchall()
+                    for application in existing_applications:
+                        prior_payload = json.loads(application["payload_json"])
+                        if (
+                            prior_payload.get("source_event_id") == source_event_id
+                            and prior_payload.get("position_id") == position_id
+                        ):
+                            raise LedgerValidationError(
+                                "staged funding event was already applied to this position"
+                            )
                 if position_id is not None:
                     row = self._conn.execute(
                         "SELECT funding_total, status, opened_at, closed_at "
@@ -1550,6 +1598,8 @@ class AccountingLedger:
                 }
                 if settlement_details is not None:
                     payload["settlement_details"] = normalized_settlement
+                if source_event_id is not None:
+                    payload["source_event_id"] = source_event_id
                 self._insert_event_locked(event_id, "FUNDING_APPLIED", payload, timestamp)
                 state = self._conn.execute(
                     """
@@ -1834,6 +1884,7 @@ class AccountingLedger:
             total_fees = Decimal("0")
             init_count = 0
             previous_risk_state_update_at: Optional[datetime] = None
+            applied_funding_sources: set[tuple[str, str]] = set()
 
             for row in rows:
                 if row["account_id"] != self.account_id:
@@ -2211,6 +2262,39 @@ class AccountingLedger:
                         position = replayed_positions.get(str(position_id))
                         if position is None:
                             raise LedgerIntegrityError("Funding event references a missing position")
+                        source_event_id = payload.get("source_event_id")
+                        if source_event_id is not None:
+                            source_row = self._conn.execute(
+                                "SELECT sequence, event_type, occurred_at, payload_json "
+                                "FROM ledger_events WHERE event_id = ?",
+                                (source_event_id,),
+                            ).fetchone()
+                            if (
+                                source_row is None
+                                or source_row["event_type"] != "FUNDING_EVENT_OBSERVED"
+                                or int(source_row["sequence"]) >= int(row["sequence"])
+                                or settlement_details is None
+                            ):
+                                raise LedgerIntegrityError(
+                                    "Funding application source observation is missing or out of order"
+                                )
+                            source_payload = json.loads(source_row["payload_json"])
+                            if (
+                                str(source_row["occurred_at"]) != str(row["occurred_at"])
+                                or source_payload.get("symbol") != position["symbol"]
+                                or source_payload.get("funding_rate") != settlement_details["funding_rate"]
+                                or source_payload.get("mark_price") != settlement_details["mark_price"]
+                                or source_payload.get("rate_type") != settlement_details["rate_type"]
+                            ):
+                                raise LedgerIntegrityError(
+                                    "Funding application does not match its staged source observation"
+                                )
+                            source_key = (str(source_event_id), str(position_id))
+                            if source_key in applied_funding_sources:
+                                raise LedgerIntegrityError(
+                                    "Staged funding event was applied more than once to a position"
+                                )
+                            applied_funding_sources.add(source_key)
                         funding_at = str(row["occurred_at"])
                         if funding_at < position["opened_at"]:
                             raise LedgerIntegrityError("Funding event predates position open")
