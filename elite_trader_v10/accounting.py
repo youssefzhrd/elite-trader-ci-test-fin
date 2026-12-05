@@ -2319,17 +2319,11 @@ class AccountingLedger:
                         LedgerIntegrityError,
                         expected_symbol=payload["symbol"],
                     )
-                    close_execution_fingerprint = _normalize_execution_context_fingerprint(
+                    _normalize_execution_context_fingerprint(
                         payload.get("execution_context_fingerprint"),
                         execution_context,
                         LedgerIntegrityError,
                     )
-                    if close_execution_fingerprint is not None:
-                        if close_execution_fingerprint in used_close_execution_contexts:
-                            raise LedgerIntegrityError(
-                                "Captured execution context was reused for multiple closes on one symbol"
-                            )
-                        used_close_execution_contexts.add(close_execution_fingerprint)
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
@@ -2420,11 +2414,17 @@ class AccountingLedger:
                         LedgerIntegrityError,
                         expected_symbol=position["symbol"],
                     )
-                    _normalize_execution_context_fingerprint(
+                    close_execution_fingerprint = _normalize_execution_context_fingerprint(
                         payload.get("execution_context_fingerprint"),
                         execution_context,
                         LedgerIntegrityError,
                     )
+                    if close_execution_fingerprint is not None:
+                        if close_execution_fingerprint in used_close_execution_contexts:
+                            raise LedgerIntegrityError(
+                                "Captured execution context was reused for multiple closes on one symbol"
+                            )
+                        used_close_execution_contexts.add(close_execution_fingerprint)
                     entry_fee_allocated = _decimal(
                         payload["entry_fee_allocated"], "entry_fee_allocated"
                     )
