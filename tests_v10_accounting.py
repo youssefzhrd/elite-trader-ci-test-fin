@@ -2744,6 +2744,60 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.latest_risk_state(), newest_state)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_same_timestamp_risk_snapshots_cannot_improve_across_instances(self):
+        ledger = self.make_ledger("100")
+        timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+
+        first = RiskGovernor()
+        first.update_equity("95", at=timestamp)
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-same-time-first", state=first.state_dict()
+        ))
+
+        more_conservative = RiskGovernor()
+        more_conservative.update_equity("90", at=timestamp)
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-same-time-lower", state=more_conservative.state_dict()
+        ))
+        self.assertEqual(
+            ledger.latest_risk_state()["current_equity"], "90"
+        )
+
+        stale_instance = RiskGovernor()
+        stale_instance.update_equity("92", at=timestamp)
+        with self.assertRaisesRegex(
+            LedgerValidationError, "same-timestamp risk-state equity cannot improve"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-same-time-improvement",
+                state=stale_instance.state_dict(),
+            )
+        self.assertEqual(ledger.latest_risk_state()["current_equity"], "90")
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_same_timestamp_risk_snapshot_cannot_clear_persisted_latches(self):
+        ledger = self.make_ledger("100")
+        governor = RiskGovernor()
+        timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        governor.update_equity("85", at=timestamp)
+        state = governor.state_dict()
+        self.assertTrue(state["emergency_stop_latched"])
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-latched-first", state=state
+        ))
+
+        attempted_clear = dict(state)
+        attempted_clear["emergency_stop_latched"] = False
+        with self.assertRaisesRegex(
+            LedgerValidationError, "emergency_stop_latched cannot be cleared"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-latched-clear-at-same-time",
+                state=attempted_clear,
+            )
+        self.assertTrue(ledger.latest_risk_state()["emergency_stop_latched"])
+        self.assertTrue(ledger.verify_integrity())
+
     def test_risk_state_schema_is_validated_before_append(self):
         ledger = self.make_ledger("100")
         missing_equity = RiskGovernor().state_dict()
@@ -2785,6 +2839,31 @@ class AccountingLedgerTests(unittest.TestCase):
             )
             ledger._conn.execute("COMMIT")
         with self.assertRaisesRegex(LedgerIntegrityError, "timestamps moved backwards"):
+            ledger.verify_integrity()
+
+    def test_risk_state_replay_rejects_same_timestamp_risk_improvement(self):
+        ledger = self.make_ledger("100")
+        timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        first = RiskGovernor()
+        first.update_equity("95", at=timestamp)
+        ledger.record_risk_state(
+            event_id="risk-replay-same-time-first", state=first.state_dict()
+        )
+
+        stale_instance = RiskGovernor()
+        stale_instance.update_equity("99", at=timestamp)
+        with ledger._lock:
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._insert_event_locked(
+                "risk-replay-same-time-improvement",
+                "RISK_STATE_SNAPSHOT",
+                {"state": stale_instance.state_dict()},
+                "2026-12-05T12:00:01+00:00",
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "same-timestamp monotonicity failed"
+        ):
             ledger.verify_integrity()
 
     def test_risk_state_utc_day_is_checked_after_timezone_normalization(self):
