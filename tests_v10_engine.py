@@ -455,8 +455,8 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(retry.accepted, retry.reason)
         self.assertEqual(retry.reason, "ALREADY_RECORDED")
         self.assertEqual(
-            ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
-            "1",
+            Decimal(ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"]),
+            Decimal("1"),
         )
         self.assertTrue(ledger.verify_integrity())
 
@@ -502,8 +502,8 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertFalse(changed_intent.accepted)
         self.assertEqual(changed_intent.reason, "EVENT_ID_CONFLICT")
         self.assertEqual(
-            ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
-            "1.5",
+            Decimal(ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"]),
+            Decimal("1.5"),
         )
         self.assertTrue(ledger.verify_integrity())
 
