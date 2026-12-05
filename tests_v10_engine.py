@@ -175,6 +175,125 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertTrue(reopened.verify_integrity())
 
+    def test_partial_depth_across_chunked_entry_and_exit_reconciles_order_fills(self):
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="0.25",
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        ledger = self.make_ledger("1000")
+        risk_config = RiskConfig(
+            initial_balance="1000",
+            risk_per_trade_pct="0.01",
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(risk_config), execution)
+        opened = engine.open_position(
+            event_id="multi-chunk-partial-entry",
+            position_id="multi-chunk-partial-position",
+            book=self.make_book(
+                bids=[("99.95", "10")],
+                asks=[("100.05", "10")],
+                captured_at=self.now - timedelta(milliseconds=100),
+            ),
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="250",
+            at=self.now,
+        )
+        self.assertTrue(opened.accepted, opened.reason)
+        self.assertEqual(opened.fill.executable_qty, Decimal("2.4"))
+        self.assertEqual(opened.fill.filled_qty, Decimal("2.4"))
+        self.assertEqual(
+            [order.requested_qty for order in opened.fill.order_fills],
+            [Decimal("0.8"), Decimal("0.8"), Decimal("0.8")],
+        )
+        entry_payload = ledger.get_event("multi-chunk-partial-entry")["payload"]
+        self.assertEqual(
+            [order["status"] for order in entry_payload["execution_order_fills"]],
+            ["FILLED", "FILLED", "FILLED"],
+        )
+        self.assertEqual(
+            sum(
+                Decimal(order["fee_usdt"])
+                for order in entry_payload["execution_order_fills"]
+            ),
+            opened.fill.fee_usdt,
+        )
+
+        close_at = self.now + timedelta(seconds=1)
+        closed = engine.close_position(
+            event_id="multi-chunk-partial-exit",
+            position_id="multi-chunk-partial-position",
+            book=self.make_book(
+                bids=[("99.95", "4")],
+                asks=[("100.05", "10")],
+                captured_at=close_at - timedelta(milliseconds=100),
+            ),
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        self.assertTrue(closed.accepted, closed.reason)
+        self.assertEqual(closed.fill.executable_qty, Decimal("2.4"))
+        self.assertEqual(closed.fill.filled_qty, Decimal("1.0"))
+        self.assertEqual(
+            [order.filled_qty for order in closed.fill.order_fills],
+            [Decimal("0.8"), Decimal("0.2"), Decimal("0")],
+        )
+        self.assertEqual(
+            [order.status for order in closed.fill.order_fills],
+            ["FILLED", "PARTIAL", "UNFILLED"],
+        )
+        close_payload = ledger.get_event("multi-chunk-partial-exit")["payload"]
+        self.assertEqual(
+            [order["status"] for order in close_payload["execution_order_fills"]],
+            ["FILLED", "PARTIAL", "UNFILLED"],
+        )
+        self.assertEqual(
+            sum(
+                Decimal(order["filled_qty"])
+                for order in close_payload["execution_order_fills"]
+            ),
+            closed.fill.filled_qty,
+        )
+        self.assertEqual(
+            sum(
+                Decimal(order["fee_usdt"])
+                for order in close_payload["execution_order_fills"]
+            ),
+            closed.fill.fee_usdt,
+        )
+
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(
+            snapshot["open_positions"][0]["remaining_qty"], "1.4"
+        )
+        self.assertEqual(
+            snapshot["total_pnl"],
+            snapshot["realized_net"] + snapshot["unrealized_net"],
+        )
+        self.assertEqual(
+            snapshot["equity"], snapshot["initial_balance"] + snapshot["total_pnl"]
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_same_aggregate_fill_with_different_per_order_allocation_conflicts(self):
         rules = SymbolTradingRules(
             symbol="BTCUSDT", status="TRADING",
