@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_DOWN
 import math
 from typing import Any, Mapping, Optional
 
@@ -173,6 +173,69 @@ class SymbolTradingRules:
             return Decimal("0"), "BELOW_MINIMUM_NOTIONAL"
         return executable, ""
 
+    def plan_market_orders(
+        self, requested: Any, mark_price: Optional[Any] = None
+    ) -> tuple[Decimal, tuple[Decimal, ...], str]:
+        """Plan valid order chunks; total visible depth is still consumed only once."""
+        requested_qty = _d(requested, "requested quantity")
+        mark = None if mark_price is None else _d(mark_price, "mark price")
+        rounded_total = (
+            requested_qty / self.market_step_size
+        ).to_integral_value(rounding=ROUND_DOWN) * self.market_step_size
+        if rounded_total <= 0 or rounded_total < self.market_min_qty:
+            return Decimal("0"), (), "BELOW_MINIMUM_QUANTITY"
+        if mark is not None and rounded_total * mark < self.min_notional:
+            return Decimal("0"), (), "BELOW_MINIMUM_NOTIONAL"
+
+        minimum_order_qty = self.market_min_qty
+        if mark is not None:
+            minimum_order_qty = max(minimum_order_qty, self.min_notional / mark)
+        min_units = int(
+            (minimum_order_qty / self.market_step_size).to_integral_value(
+                rounding=ROUND_CEILING
+            )
+        )
+        if self.market_max_qty > 0:
+            max_units = int(
+                (self.market_max_qty / self.market_step_size).to_integral_value(
+                    rounding=ROUND_DOWN
+                )
+            )
+        else:
+            max_units = int(
+                (rounded_total / self.market_step_size).to_integral_value(
+                    rounding=ROUND_DOWN
+                )
+            )
+        if max_units <= 0 or max_units < min_units:
+            return Decimal("0"), (), "MARKET_FILTERS_INCOMPATIBLE"
+
+        total_units = int(
+            (rounded_total / self.market_step_size).to_integral_value(
+                rounding=ROUND_DOWN
+            )
+        )
+        chunk_count = (total_units + max_units - 1) // max_units
+        if total_units >= chunk_count * min_units:
+            base_units, extra_units = divmod(total_units, chunk_count)
+            chunks = tuple(
+                Decimal(base_units + (1 if index < extra_units else 0))
+                * self.market_step_size
+                for index in range(chunk_count)
+            )
+            return rounded_total, chunks, (
+                "QUANTITY_STEP_ROUNDED" if rounded_total < requested_qty else ""
+            )
+
+        # If the final remainder cannot meet the per-order minimum, execute only
+        # the largest valid set of full-size chunks and expose the residual.
+        valid_chunk_count = chunk_count - 1
+        if valid_chunk_count <= 0:
+            return Decimal("0"), (), "MARKET_FILTERS_INCOMPATIBLE"
+        executable = Decimal(valid_chunk_count * max_units) * self.market_step_size
+        chunks = tuple(self.market_step_size * max_units for _ in range(valid_chunk_count))
+        return executable, chunks, "MAXIMUM_ORDER_QTY_PARTIAL"
+
     def price_filter_reason(self, price: Any) -> Optional[str]:
         value = _d(price, "order-book price")
         if self.min_price > 0 and value < self.min_price:
@@ -193,6 +256,7 @@ class ExecutionConfig:
     assumed_latency_ms: int = 150
     depth_participation_rate: Decimal = Decimal("0.25")
     require_symbol_rules: bool = False
+    allow_order_chunking: bool = False
     max_symbol_rules_age_seconds: float = 86400.0
 
     def __post_init__(self) -> None:
@@ -219,6 +283,8 @@ class ExecutionConfig:
             raise ValueError("depth_participation_rate must be in (0, 1]")
         if not isinstance(self.require_symbol_rules, bool):
             raise ValueError("require_symbol_rules must be a boolean")
+        if not isinstance(self.allow_order_chunking, bool):
+            raise ValueError("allow_order_chunking must be a boolean")
         rules_age = float(self.max_symbol_rules_age_seconds)
         if not math.isfinite(rules_age) or rules_age <= 0:
             raise ValueError("max_symbol_rules_age_seconds must be finite and positive")
@@ -250,6 +316,7 @@ class PaperFill:
     effective_book_age_ms: int
     fills: tuple[FillSlice, ...]
     executable_qty: Optional[Decimal] = None
+    order_quantities: tuple[Decimal, ...] = ()
 
 
 class PaperExecutionSimulator:
@@ -454,14 +521,28 @@ class PaperExecutionSimulator:
             )
         rules = self.symbol_rules.get(book.symbol)
         executable = requested
+        order_quantities: tuple[Decimal, ...] = (requested,)
+        plan_reason = ""
         if rules is not None:
-            executable, rules_error = rules.executable_market_quantity(
-                requested, book.mark_price
-            )
-            if rules_error:
+            if self.config.allow_order_chunking:
+                executable, order_quantities, plan_reason = rules.plan_market_orders(
+                    requested, book.mark_price
+                )
+            else:
+                executable, rules_error = rules.executable_market_quantity(
+                    requested, book.mark_price
+                )
+                if not rules_error:
+                    order_quantities = (executable,)
+                else:
+                    return self._rejected(
+                        book, side, requested, rules_error, mid, spread_bps, age_ms,
+                        executable,
+                    )
+            if executable <= 0 or not order_quantities:
                 return self._rejected(
-                    book, side, requested, rules_error, mid, spread_bps, age_ms,
-                    executable,
+                    book, side, requested, plan_reason or "MARKET_FILTERS_INCOMPATIBLE",
+                    mid, spread_bps, age_ms, executable,
                 )
             for level in (*book.bids, *book.asks):
                 price_error = rules.price_filter_reason(level.price)
@@ -514,14 +595,18 @@ class PaperExecutionSimulator:
         unfilled = requested - filled
         complete = unfilled == 0
         depth_unfilled = executable - filled
-        if complete:
-            reason = "FILLED"
+        if depth_unfilled > 0 and plan_reason == "MAXIMUM_ORDER_QTY_PARTIAL":
+            reason = "MAXIMUM_ORDER_QTY_AND_VISIBLE_DEPTH"
         elif depth_unfilled > 0 and executable < requested:
             reason = "QUANTITY_STEP_AND_VISIBLE_DEPTH"
         elif depth_unfilled > 0:
             reason = "INSUFFICIENT_VISIBLE_DEPTH"
-        else:
+        elif plan_reason == "MAXIMUM_ORDER_QTY_PARTIAL":
+            reason = "MAXIMUM_ORDER_QTY_PARTIAL"
+        elif executable < requested:
             reason = "QUANTITY_STEP_ROUNDED"
+        else:
+            reason = "FILLED"
         return PaperFill(
             accepted=True,
             status="FILLED" if complete else "PARTIAL",
@@ -540,4 +625,5 @@ class PaperExecutionSimulator:
             effective_book_age_ms=age_ms,
             fills=tuple(slices),
             executable_qty=executable,
+            order_quantities=order_quantities,
         )
