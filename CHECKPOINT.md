@@ -75,8 +75,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous legacy open-event replay compatibility test commit: `325fae8ad8964cdb663ac03f5c30f969dac165ee`.
 - Latest legacy close-event replay compatibility test commit: `d4e09fd2dbafd7eacd21f215b9daf305f312f156`.
 - Latest changed-filter close-retry regression-test commit: `6774fbb127233af30a2ea381a6c8e9feb34e2a53`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47538325630
-- Run ID: `47538325630`
+- Latest per-order fill allocation implementation commit: `f2c35ca92e3a73191d94e85590030192fe994c18`.
+- Latest shared-depth per-order fill allocation regression-test commit: `19f0c2363687376fab9829051de0efd49415d6a4`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47538448776
+- Run ID: `47538448776`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 186 unit tests passed on each Python version.
@@ -168,7 +170,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Both legacy open and legacy close events without `execution_chunks` replay successfully through the single-chunk fallback. Ledger event-ID reuse with altered chunk arrays is rejected for both entry and close. Changed-filter close retry is also rejected without mutating the already-closed ledger when the recomputed chunk plan differs. Next review whether chunk plan metadata needs explicit per-order fill allocation (not only planned quantities) for partial-depth batches, and ensure the accounting report remains correct under partial fills across multiple chunks.
+4. The simulator now allocates its single shared book-depth walk across individual planned chunks and returns `PaperFill.order_fills` with each order's requested, filled, unfilled quantity, VWAP, fee, status, and price-level fills. Tests prove partial-depth allocation does not multiply book depth and per-order fees sum to the aggregate fee. Next persist per-order fill allocations in ledger events/replay and include them in idempotent retry comparisons, so multi-chunk partial fills remain fully auditable after restart.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
