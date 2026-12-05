@@ -396,3 +396,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550824183 — Python 3.12 and 3.15 each passed 245 tests and 25/25 concurrency stress repetitions.
 - Test commits: mixed scenario `ae428a2c7e3b617dbf2aab30efa1301b63245a30`; Decimal-scale corrections `4f016f545e609ff5a76434640ff3500ed427bd6e` and `e48693bed3b6d3fa8e1eb4db6b00ed94e01b0dae`.
 - Next: audit the application/reconciliation APIs for concurrency races and transactional guarantees, especially a source observation being applied while a position close is concurrently committed. Confirm the ledger lock serializes these operations and add a deterministic concurrency regression. Keep all application explicit and paper-only.
+
+
+## Latest continuation checkpoint — funding application/close concurrency audit — 2026-12-05
+- Reviewed the concurrency boundary: `apply_funding_observation` initially reconstructs the exposure for calculation, but `record_funding` re-reads the source and reconstructs the historical quantity again inside `BEGIN IMMEDIATE`. Position closes also use `BEGIN IMMEDIATE`, so competing writes serialize at SQLite across separate ledger connections; the quantity used for the committed cash flow cannot be stale.
+- Added a deterministic two-connection concurrency regression racing a full position close at an earlier timestamp against a funding application at a later timestamp. Exactly one operation is allowed to commit: if close wins, later funding is rejected because the position was not open; if funding wins, close is rejected because it would precede an already-recorded funding event. Both ledger connections pass integrity verification.
+- README now documents the transaction-level concurrency guarantee.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550938356 — Python 3.12 and 3.15 each passed 246 tests and 25/25 concurrency stress repetitions.
+- Test commit: `820e209109e0dab353d1c173b5311ea88782ee2b`; README `fa734937535d745b495c6d4206d4c0f5b0b5b8a1`.
+- Next: review whether the new funding APIs are sufficiently discoverable and consistently exposed from the package, add concise public exports/documentation where appropriate, and run a final end-to-end funding-path audit from adapter response through staging, reconciliation, explicit application, restart, and read-only audit. Do not enable automatic booking.
