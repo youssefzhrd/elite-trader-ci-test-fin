@@ -2166,6 +2166,36 @@ class PaperTradingEngineTests(unittest.TestCase):
         ))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_stale_mark_to_market_does_not_persist_risk_or_change_realized_accounting(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="stale-mtm-open", position_id="stale-mtm-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0.05", stop_price="95", occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        realized_before = ledger.snapshot({})["realized_net_pnl"]
+        stale = engine.mark_to_market(
+            {"BTCUSDT": "90"}, market_data_fresh=False, at=self.now
+        )
+        self.assertFalse(stale["market_data_fresh"])
+        self.assertIsNone(stale["risk_status"])
+        self.assertIsNone(ledger.latest_risk_state())
+        self.assertEqual(
+            ledger.snapshot({})["realized_net_pnl"], realized_before
+        )
+
+        fresh = engine.mark_to_market(
+            {"BTCUSDT": "90"}, market_data_fresh=True,
+            at=self.now + timedelta(seconds=1),
+        )
+        self.assertTrue(fresh["market_data_fresh"])
+        self.assertIsNotNone(fresh["risk_status"])
+        self.assertIsNotNone(ledger.latest_risk_state())
+        self.assertEqual(
+            ledger.snapshot({})["realized_net_pnl"], realized_before
+        )
+
     def test_stale_market_data_blocks_entry_before_execution(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
