@@ -24,6 +24,13 @@ FORBIDDEN_HTTP_CLIENT_MODULES = {
     "urllib.request",
     "urllib3",
     "http.client",
+    "socket",
+    "ssl",
+    "websocket",
+    "websockets",
+    "ftplib",
+    "telnetlib",
+    "subprocess",
 }
 
 FORBIDDEN_ORDER_CALLS = {
@@ -89,14 +96,37 @@ def _find_violations(source, relative="<test>"):
             violations.append(f"{relative}:{node.lineno}: Binance order endpoint path")
         if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ORDER_CALLS:
             violations.append(f"{relative}:{node.lineno}: reference to {node.attr}")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id in FORBIDDEN_ORDER_CALLS:
-                violations.append(f"{relative}:{node.lineno}: call to {node.func.id}")
-            if (node.func.id == "getattr" and len(node.args) >= 2
-                    and isinstance(node.args[1], ast.Constant)
-                    and node.args[1].value in FORBIDDEN_ORDER_CALLS):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                if node.func.id in FORBIDDEN_ORDER_CALLS:
+                    violations.append(f"{relative}:{node.lineno}: call to {node.func.id}")
+                if node.func.id == "__import__" and node.args:
+                    module_arg = node.args[0]
+                    if (
+                        isinstance(module_arg, ast.Constant)
+                        and module_arg.value in FORBIDDEN_HTTP_CLIENT_MODULES
+                    ):
+                        violations.append(
+                            f"{relative}:{node.lineno}: dynamic network import {module_arg.value}"
+                        )
+                if (node.func.id in {"getattr", "__getattr__", "__getattribute__"}
+                        and len(node.args) >= 2
+                        and isinstance(node.args[1], ast.Constant)
+                        and node.args[1].value in FORBIDDEN_ORDER_CALLS):
+                    violations.append(
+                        f"{relative}:{node.lineno}: dynamic order-method lookup {node.args[1].value}"
+                    )
+            elif (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "import_module"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "importlib"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value in FORBIDDEN_HTTP_CLIENT_MODULES
+            ):
                 violations.append(
-                    f"{relative}:{node.lineno}: getattr(..., {node.args[1].value})"
+                    f"{relative}:{node.lineno}: importlib dynamic network import {node.args[0].value}"
                 )
     return violations
 
@@ -127,6 +157,22 @@ requests.post('https://fapi.binance.com/fapi/v1/order')
 """
         violations = _find_violations(source, "sample_runtime.py")
         self.assertEqual(len(violations), 4)
+
+    def test_guard_rejects_dynamic_network_imports_and_attribute_lookup(self):
+        source = """
+import importlib
+__import__('requests')
+importlib.import_module('socket')
+from websocket import create_connection
+getattr(client, 'futures_create_order')
+client.__getattribute__('create_order')
+"""
+        violations = _find_violations(source, "dynamic_runtime.py")
+        self.assertEqual(len(violations), 6)
+        self.assertTrue(any("dynamic network import requests" in item for item in violations))
+        self.assertTrue(any("importlib dynamic network import socket" in item for item in violations))
+        self.assertTrue(any("dynamic order-method lookup futures_create_order" in item for item in violations))
+        self.assertTrue(any("dynamic order-method lookup create_order" in item for item in violations))
 
     def test_guard_rejects_direct_http_client_imports(self):
         source = """
