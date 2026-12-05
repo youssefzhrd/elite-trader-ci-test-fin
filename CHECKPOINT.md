@@ -846,3 +846,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Final verification for the context/regime implementation and expanded regression suite: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47566386031 completed successfully. Python 3.12 and Python 3.15 both passed all 337 tests; both 25/25 concurrency stress repetitions passed.
 - Regime test coverage includes bull/bear/sideways, breakout with volume expansion, exhaustion with wick/volume evidence, uncertain degraded context, stable and transitioning states, deterministic fingerprints, and confidence bounds.
 - Verified implementation commit: `0dcde19aa9fd23459cd52afa8dba238b25597f1e`; expanded tests and restored complete integration are on the current `main` head.
+
+
+## Continuation checkpoint — six-family strategy proposal interface — 2026-12-05
+- Added a versioned `StrategyRegistry` and `StrategyEvaluator` for six families: `trend_following`, `breakout`, `pullback`, `momentum`, `reversal`, and `range_trading`.
+- Each evaluator consumes a matching immutable `MarketContext` and `RegimeAssessment`, and emits only `NO_SIGNAL`, `INSUFFICIENT_EVIDENCE`, or `PROPOSED`. Proposal geometry uses the context mark and ATR-based protective stop/targets; no quantity, portfolio mutation, risk approval, or order action is exposed.
+- Strategy rules are deterministic research baselines. Historical evidence is injected by strategy family; low/absent samples remain `UNVALIDATED`, negative net expectancy is surfaced, and positive expectancy remains `EVIDENCE_REVIEW_REQUIRED` rather than being declared validated automatically.
+- Added regression tests for six-family registry coverage, trend/breakout/pullback/momentum/reversal/range behavior, unhealthy-context blocking, historical evidence statuses, malformed history, context mismatch, and proposal-only boundaries.
+- Next: build candidate aggregation/ranking with duplicate and correlation handling, preserving every rejection/no-signal record and requiring independent paper-engine risk approval before any proposal can become a paper entry.

@@ -20,3 +20,6 @@ __all__ = [
     "PaperMarketScanner", "ScanCycle", "ScanCycleError", "SymbolScan",
     "MarketContext", "MarketContextBuilder", "RegimeAssessment", "RegimeEngine",
 ]
+
+from .strategies import StrategyDefinition, StrategyEvaluation, StrategyEvaluator, StrategyRegistry, STRATEGY_IDS
+__all__ += ["StrategyDefinition", "StrategyEvaluation", "StrategyEvaluator", "StrategyRegistry", "STRATEGY_IDS"]

@@ -316,6 +316,7 @@ class MarketContextBuilder:
             "return_20_pct": (closes[-1] / closes[-21] - Decimal("1")) * Decimal("100"),
             "ema_fast": ema_fast,
             "ema_slow": ema_slow,
+            "ema_fast_distance_pct": (closes[-1] / ema_fast - Decimal("1")) * Decimal("100"),
             "ema_spread_pct": ema_spread_pct,
             "atr": atr,
             "atr_pct": atr_pct,

@@ -94,3 +94,12 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Regime confidence is not a trade win probability. Regime output cannot approve risk or execute trades. The existing paper engine remains the independent execution/risk authority.
 - Feature and regime model versions are explicit. Changing feature semantics or classification thresholds requires a version bump and regression tests.
 - Run intelligence tests with `python -m unittest -v tests_v10_intelligence`.
+
+
+## Six-family strategy proposal engine
+- `StrategyRegistry` contains six separately versioned evaluators: trend following, breakout, pullback, momentum, reversal, and range trading.
+- `StrategyEvaluator` consumes one immutable market context and its matching regime assessment. Each family returns `NO_SIGNAL`, `INSUFFICIENT_EVIDENCE`, or a `PROPOSED` setup with direction, ATR-based stop/targets, evidence, score, and history-evidence status.
+- Missing history is explicitly `UNVALIDATED`; positive historical expectancy is only `EVIDENCE_REVIEW_REQUIRED`, never automatically declared validated. Negative expectancy is explicitly surfaced.
+- Proposals are not orders. They do not set quantity, change portfolio state, approve risk, or invoke the paper engine. Candidate ranking and independent risk approval remain separate future layers.
+- The current six-family rules are deterministic research baselines, not evidence of profitability or autonomous AI learning. Historical evidence must be sourced from audited completed paper trades before any validation claim.
+- Run strategy tests with `python -m unittest -v tests_v10_strategies`.
