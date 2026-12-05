@@ -181,13 +181,28 @@ class PaperTradingEngine:
         existing_event = self.ledger.get_event(event_id)
         if existing_event is not None:
             payload = existing_event["payload"]
-            if (
+            same_entry = (
                 existing_event["event_type"] == "POSITION_OPENED"
                 and payload.get("position_id") == position_id
                 and payload.get("symbol") == book.symbol
                 and payload.get("side") == side
                 and payload.get("stop_price") == _fmt(_decimal(stop_price, "stop_price"))
-            ):
+            )
+            recorded_qty = _decimal(payload.get("qty"), "recorded entry quantity") if same_entry else None
+            retry_side = "BUY" if side == "LONG" else "SELL"
+            retry_fill = (
+                self.execution.simulate_market_order(
+                    book=book, side=retry_side, quantity=recorded_qty, now=at
+                )
+                if same_entry else None
+            )
+            same_execution = bool(
+                retry_fill and retry_fill.accepted
+                and retry_fill.filled_qty == recorded_qty
+                and retry_fill.average_price == _decimal(payload.get("entry_price"), "recorded entry price")
+                and retry_fill.fee_usdt == _decimal(payload.get("entry_fee"), "recorded entry fee")
+            )
+            if same_entry and same_execution:
                 return PaperEngineResult(
                     True, "ALREADY_RECORDED", position_id=position_id,
                     snapshot=self.ledger.snapshot(marks),
