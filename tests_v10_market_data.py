@@ -293,6 +293,17 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate bulk mark-price symbol"):
             self.adapter.get_mark_prices()
 
+    def test_bulk_mark_price_rejects_incomplete_expected_symbol_coverage_atomically(self):
+        self.client.futures_mark_price = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.client.now_ms},
+        ]
+        with self.assertRaisesRegex(
+            ValueError, "missing expected symbols: ETHUSDT"
+        ):
+            self.adapter.get_mark_prices(expected_symbols={"btcusdt", "ethusdt"})
+        self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", self.now))
+
     def test_premium_index_returns_current_snapshot_and_uses_its_own_freshness_channel(self):
         result = self.adapter.get_premium_index("BTCUSDT")
         self.assertEqual(str(result["mark_price"]), "100.25")
@@ -389,6 +400,18 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "duplicate 24h ticker symbol"):
             self.adapter.get_24h_ticker()
+
+    def test_bulk_ticker_rejects_incomplete_expected_symbol_coverage_atomically(self):
+        self.client.futures_ticker = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2",
+             "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": self.client.now_ms},
+        ]
+        with self.assertRaisesRegex(
+            ValueError, "missing expected symbols: ETHUSDT"
+        ):
+            self.adapter.get_24h_ticker(expected_symbols={"BTCUSDT", "ETHUSDT"})
+        self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("ticker_24h", "ETHUSDT", self.now))
 
     def test_open_interest_requires_matching_symbol_and_exchange_timestamp(self):
         self.client.futures_open_interest = lambda symbol: {
