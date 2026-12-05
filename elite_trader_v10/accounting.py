@@ -1255,6 +1255,66 @@ class AccountingLedger:
         state = payload.get("state")
         return dict(state) if isinstance(state, dict) else None
 
+    def record_funding_observation(
+        self,
+        *,
+        event_id: str,
+        symbol: str,
+        funding_time_ms: int,
+        funding_rate: Any,
+        mark_price: Any,
+        rate_type: str,
+    ) -> bool:
+        """Persist a validated exchange funding observation without changing accounting."""
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise LedgerValidationError("funding observation event_id must be non-empty")
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise LedgerValidationError("funding observation symbol must be non-empty")
+        normalized_symbol = symbol.strip().upper()
+        if isinstance(funding_time_ms, bool) or not isinstance(funding_time_ms, int) or funding_time_ms < 0:
+            raise LedgerValidationError("funding_time_ms must be a non-negative integer")
+        rate = _decimal(funding_rate, "funding_rate")
+        mark = _decimal(mark_price, "funding mark_price")
+        if mark <= 0:
+            raise LedgerValidationError("funding mark_price must be positive")
+        if rate_type not in ("Regular", "Special"):
+            raise LedgerValidationError("funding rate_type must be Regular or Special")
+        timestamp = datetime.fromtimestamp(
+            funding_time_ms / 1000, tz=timezone.utc
+        ).isoformat(timespec="milliseconds")
+        timestamp = _utc_iso(timestamp)
+        payload = {
+            "symbol": normalized_symbol,
+            "funding_time_ms": funding_time_ms,
+            "funding_rate": _fmt(rate),
+            "mark_price": _fmt(mark),
+            "rate_type": rate_type,
+        }
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._existing_event(event_id)
+                if existing is not None:
+                    existing_type, existing_payload = existing
+                    if existing_type == "FUNDING_EVENT_OBSERVED" and existing_payload == payload:
+                        if self._existing_event_timestamp(event_id) != timestamp:
+                            raise LedgerValidationError(
+                                "funding observation event_id was reused with a different timestamp"
+                            )
+                        self._conn.execute("ROLLBACK")
+                        return False
+                    raise LedgerValidationError(
+                        "funding observation event_id was reused with different event content"
+                    )
+                self._insert_event_locked(
+                    event_id, "FUNDING_EVENT_OBSERVED", payload, timestamp
+                )
+                self._conn.execute("COMMIT")
+                return True
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
     def record_funding(
         self,
         *,
@@ -1931,6 +1991,34 @@ class AccountingLedger:
                             and (previous_risk_state_update_at is None
                                  or parsed_last_update > previous_risk_state_update_at)):
                         previous_risk_state_update_at = parsed_last_update
+                    continue
+
+                if event_type == "FUNDING_EVENT_OBSERVED":
+                    expected_fields = {
+                        "symbol", "funding_time_ms", "funding_rate",
+                        "mark_price", "rate_type",
+                    }
+                    if not isinstance(payload, Mapping) or set(payload.keys()) != expected_fields:
+                        raise LedgerIntegrityError(
+                            "Funding observation has unknown or missing fields"
+                        )
+                    symbol = payload.get("symbol")
+                    if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
+                        raise LedgerIntegrityError("Funding observation symbol is invalid")
+                    event_time_ms = payload.get("funding_time_ms")
+                    if isinstance(event_time_ms, bool) or not isinstance(event_time_ms, int) or event_time_ms < 0:
+                        raise LedgerIntegrityError("Funding observation timestamp is invalid")
+                    rate = _decimal(payload.get("funding_rate"), "observed funding rate")
+                    mark = _decimal(payload.get("mark_price"), "observed funding mark price")
+                    if mark <= 0 or payload.get("rate_type") not in ("Regular", "Special"):
+                        raise LedgerIntegrityError("Funding observation metadata is invalid")
+                    expected_time = _utc_iso(datetime.fromtimestamp(
+                        event_time_ms / 1000, tz=timezone.utc
+                    ).isoformat(timespec="milliseconds"))
+                    if str(row["occurred_at"]) != expected_time:
+                        raise LedgerIntegrityError(
+                            "Funding observation event timestamp does not match funding_time_ms"
+                        )
                     continue
 
                 if event_type == "FUNDING_APPLIED":
