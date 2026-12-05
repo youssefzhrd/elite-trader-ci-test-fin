@@ -1800,6 +1800,37 @@ class AccountingLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "applied more than once"):
             ledger.verify_integrity()
 
+    def test_risk_state_rejects_daily_baseline_above_peak_on_write_and_replay(self):
+        ledger = self.make_ledger("100")
+        valid_state = {
+            "current_equity": "90",
+            "peak_equity": "100",
+            "daily_start_equity": "80",
+            "utc_day": "2026-12-05",
+            "last_update_at": "2026-12-05T12:00:00Z",
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        invalid_state = {**valid_state, "daily_start_equity": "101"}
+        with self.assertRaisesRegex(LedgerValidationError, "equity references are invalid"):
+            ledger.record_risk_state(
+                event_id="risk-invalid-write", state=invalid_state,
+                occurred_at="2026-12-05T12:00:00Z",
+            )
+        ledger.record_risk_state(
+            event_id="risk-valid-write", state=valid_state,
+            occurred_at="2026-12-05T12:00:00Z",
+        )
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-valid-write",
+            lambda payload: {
+                **payload,
+                "state": {**payload["state"], "daily_start_equity": "101"},
+            },
+        )
+        with self.assertRaisesRegex(LedgerIntegrityError, "equity references are invalid"):
+            ledger.verify_integrity()
+
     def test_mixed_multi_position_funding_reconciles_accounting_after_restart(self):
         ledger = self.make_ledger("1000")
         opened_at = "2026-12-05T12:00:00+00:00"
