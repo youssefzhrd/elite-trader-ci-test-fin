@@ -1802,10 +1802,10 @@ class AccountingLedgerTests(unittest.TestCase):
         audit_b = ledger.audit_funding_observation_applications(funding_b_id)
         self.assertEqual(audit_a["applied_position_count"], 2)
         self.assertEqual(audit_a["unapplied_position_count"], 0)
-        self.assertEqual(audit_a["applied_cash_flow_total"], "0.20")
+        self.assertEqual(audit_a["applied_cash_flow_total"], "0.200")
         self.assertEqual(audit_b["applied_position_count"], 1)
         self.assertEqual(audit_b["unapplied_position_count"], 1)
-        self.assertEqual(audit_b["applied_cash_flow_total"], "-0.42")
+        self.assertEqual(audit_b["applied_cash_flow_total"], "-0.420")
         self.assertEqual(audit_b["unapplied_expected_cash_flow_total"], "0.210")
 
         before = ledger.snapshot({"BTCUSDT": "105"})
