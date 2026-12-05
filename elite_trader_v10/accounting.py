@@ -924,7 +924,7 @@ class AccountingLedger:
             "stop_price": _fmt(stop) if stop is not None else None,
         }
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested_transaction = self._begin_write_locked("position_open_write")
             try:
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
@@ -945,7 +945,7 @@ class AccountingLedger:
                             raise LedgerValidationError(
                                 "event_id was reused with a different entry timestamp"
                             )
-                        self._conn.execute("ROLLBACK")
+                        self._rollback_write_locked(nested_transaction, "position_open_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
                 exists = self._conn.execute(
@@ -985,10 +985,10 @@ class AccountingLedger:
                     "UPDATE account_state SET cash = ?, total_fees = ? WHERE account_id = ?",
                     (_fmt(cash), _fmt(fees), self.account_id),
                 )
-                self._conn.execute("COMMIT")
+                self._commit_write_locked(nested_transaction, "position_open_write")
                 return True
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback_write_locked(nested_transaction, "position_open_write")
                 raise
 
     def record_position_close(
@@ -1352,7 +1352,7 @@ class AccountingLedger:
                 raise LedgerValidationError("risk-state UTC day does not match last_update_at")
         timestamp = _utc_iso(occurred_at)
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested_transaction = self._begin_write_locked("risk_state_write")
             try:
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
@@ -1362,7 +1362,7 @@ class AccountingLedger:
                             raise LedgerValidationError(
                                 "event_id was reused with a different risk-state timestamp"
                             )
-                        self._conn.execute("ROLLBACK")
+                        self._rollback_write_locked(nested_transaction, "risk_state_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
 
@@ -1433,10 +1433,10 @@ class AccountingLedger:
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
                 )
-                self._conn.execute("COMMIT")
+                self._commit_write_locked(nested_transaction, "risk_state_write")
                 return True
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback_write_locked(nested_transaction, "risk_state_write")
                 raise
 
     def latest_risk_state(self) -> Optional[dict[str, Any]]:
