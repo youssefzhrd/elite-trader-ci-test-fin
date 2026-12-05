@@ -3174,7 +3174,7 @@ class AccountingLedgerTests(unittest.TestCase):
             "min_notional": "5",
             "max_daily_trades": 10,
             "max_same_symbol": 2,
-            "correlation_limit": 3,
+            "correlation_limit": 0,
         }
         self.assertTrue(ledger.record_risk_policy_config(
             event_id="risk-policy-config:v1", config=config,
