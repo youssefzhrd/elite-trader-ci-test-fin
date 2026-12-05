@@ -87,6 +87,47 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertIsNotNone(ledger.latest_risk_state())
         self.assertTrue(ledger.verify_integrity())
 
+    def test_partial_entry_records_requested_filled_and_unfilled_quantities(self):
+        ledger = self.make_ledger("100")
+        partial_execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                taker_fee_rate="0.0005",
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="0.01",
+            )
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), partial_execution)
+        args = dict(
+            event_id="partial-entry-event",
+            position_id="partial-entry-position",
+            book=self.make_book(
+                bids=[("99.95", "1")],
+                asks=[("100.05", "1")],
+            ),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        result = engine.open_position(**args)
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.fill.status, "PARTIAL")
+        event = ledger.get_event("partial-entry-event")
+        payload = event["payload"]
+        self.assertEqual(Decimal(payload["qty"]), result.fill.filled_qty)
+        self.assertEqual(Decimal(payload["requested_qty"]), result.fill.requested_qty)
+        self.assertEqual(Decimal(payload["unfilled_qty"]), result.fill.unfilled_qty)
+        self.assertEqual(payload["requested_notional"], "100")
+        retry = engine.open_position(**args)
+        self.assertTrue(retry.accepted, retry.reason)
+        self.assertEqual(retry.reason, "ALREADY_RECORDED")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_entry_retry_is_idempotent_and_does_not_duplicate_position(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
@@ -108,6 +149,27 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(retry.accepted)
         self.assertEqual(retry.reason, "ALREADY_RECORDED")
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+
+    def test_entry_event_id_reuse_with_different_requested_notional_conflicts(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        args = dict(
+            event_id="entry-notional-conflict",
+            position_id="position-entry-notional",
+            book=self.make_book(),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        first = engine.open_position(**args)
+        self.assertTrue(first.accepted, first.reason)
+        retry = engine.open_position(**{**args, "requested_notional": "90"})
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
 
     def test_entry_event_id_reuse_with_different_execution_price_conflicts(self):
         ledger = self.make_ledger("100")
