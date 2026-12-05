@@ -153,6 +153,29 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(str(rows[0]["close"]), "100.5")
         self.assertTrue(self.health.is_fresh("klines", "BTCUSDT", self.now))
 
+    def test_invalid_kline_ohlc_and_volume_are_rejected(self):
+        invalid_rows = [
+            [self.client.now_ms - 300000, "100", "99", "98", "100.5", "10",
+             self.client.now_ms - 1, "1000", 20, "5", "500", "0"],
+            [self.client.now_ms - 300000, "100", "101", "99", "100.5", "-1",
+             self.client.now_ms - 1, "1000", 20, "0", "500", "0"],
+            [self.client.now_ms - 300000, "100", "101", "99", "100.5", "10",
+             self.client.now_ms - 1, "1000", 20, "11", "500", "0"],
+        ]
+        for row in invalid_rows:
+            self.client.futures_klines = lambda symbol, interval, limit, row=row: [row]
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.adapter.get_klines("BTCUSDT", interval="5m", limit=1, now=self.now)
+
+    def test_duplicate_or_out_of_order_klines_are_rejected(self):
+        now_ms = self.client.now_ms
+        first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
+                 now_ms - 300001, "1000", 20, "5", "500", "0"]
+        duplicate = list(first)
+        self.client.futures_klines = lambda symbol, interval, limit: [first, duplicate]
+        with self.assertRaisesRegex(ValueError, "strictly chronological"):
+            self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
+
     def test_old_closed_candles_are_stale_after_successful_request(self):
         now_ms = int(self.now.timestamp() * 1000)
         stale_row = [
