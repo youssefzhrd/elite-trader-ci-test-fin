@@ -47,6 +47,11 @@ This is a **public, isolated CI test mirror**, not a release or runnable trading
 - If funding interval metadata cannot be fetched or validated, settled funding-rate/history retrieval fails closed rather than assigning an unverified freshness window. The current premium-index snapshot remains a separate channel and is not dependent on settled-history freshness.
 - Official references: [Binance USD-M funding rate info](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Get-Funding-Rate-Info) and [Binance funding FAQ](https://www.binance.com/en/support/faq).
 
+## Durable risk state and operator reset
+- Risk equity updates are monotonic by timestamp. Older snapshots are ignored; same-timestamp snapshots may make the accepted equity more conservative but cannot improve it. Incomplete or stale mark-to-market snapshots do not advance or persist risk state.
+- Emergency drawdown and daily-loss pauses are durable latches. A UTC-day rollover may reset the daily-loss pause only when a positive new-day equity baseline is available; the lifetime emergency latch remains set until explicit operator approval and recovery above its drawdown threshold.
+- `PaperTradingEngine.reset_emergency_stop(operator_approved=True)` is the public reset boundary. It persists the cleared latch immediately. If durable persistence fails, the in-memory risk state is restored to the prior latched state so the process cannot continue trading on an unpersisted reset. The daily-loss pause is not cleared by emergency reset.
+
 ## Engine market-data gates
 - `MarketDataHealth.ENTRY_REQUIRED` is mark price, order book, and klines; `POSITION_REQUIRED` is mark price and order book. The application/orchestrator must evaluate the appropriate per-symbol health gate and pass the resulting boolean into the paper-engine entry/stop APIs. The engine also independently validates captured order-book age and symbol-rule freshness; it does not own or infer the adapter's global health state.
 - New entries fail before risk/execution mutation when the caller reports stale market data, the captured book is stale, required symbol rules are unavailable/stale, account marks are incomplete, or risk approval fails.
