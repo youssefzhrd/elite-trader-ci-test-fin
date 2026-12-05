@@ -45,34 +45,60 @@ def _decimal(value: Any, field: str) -> Decimal:
 def _fmt(value: Decimal) -> str:
     return format(value, "f")
 
-def _validate_same_timestamp_risk_state(
+def _validate_risk_state_transition(
     previous: Mapping[str, Any],
     incoming: Mapping[str, Any],
     *,
     error_type: type[Exception],
     operator_approved: bool = False,
+    same_timestamp: bool = False,
 ) -> None:
-    """Prevent same-timestamp risk improvements except an explicit emergency reset."""
-    if _decimal(incoming.get("current_equity"), "risk current_equity") > _decimal(
-        previous.get("current_equity"), "previous risk current_equity"
-    ):
-        raise error_type("same-timestamp risk-state equity cannot improve")
-    if _decimal(incoming.get("peak_equity"), "risk peak_equity") != _decimal(
-        previous.get("peak_equity"), "previous risk peak_equity"
-    ):
-        raise error_type("same-timestamp risk-state peak equity cannot change")
-    if _decimal(incoming.get("daily_start_equity"), "risk daily_start_equity") != _decimal(
-        previous.get("daily_start_equity"), "previous risk daily_start_equity"
-    ):
-        raise error_type("same-timestamp risk-state daily baseline cannot change")
-    if incoming.get("utc_day") != previous.get("utc_day"):
-        raise error_type("same-timestamp risk-state UTC day cannot change")
-    for field in ("emergency_stop_latched", "daily_loss_paused"):
-        if previous.get(field) is True and incoming.get(field) is not True:
-            if field == "emergency_stop_latched" and operator_approved:
-                continue
-            raise error_type(f"same-timestamp risk-state {field} cannot be cleared")
+    """Enforce durable risk monotonicity across independent engine instances."""
+    previous_current = _decimal(previous.get("current_equity"), "previous risk current_equity")
+    incoming_current = _decimal(incoming.get("current_equity"), "risk current_equity")
+    previous_peak = _decimal(previous.get("peak_equity"), "previous risk peak_equity")
+    incoming_peak = _decimal(incoming.get("peak_equity"), "risk peak_equity")
+    previous_daily = _decimal(previous.get("daily_start_equity"), "previous risk daily_start_equity")
+    incoming_daily = _decimal(incoming.get("daily_start_equity"), "risk daily_start_equity")
 
+    if incoming_peak < previous_peak:
+        raise error_type("risk-state lifetime peak equity cannot decrease")
+    if previous.get("emergency_stop_latched") is True and incoming.get(
+        "emergency_stop_latched"
+    ) is not True and not operator_approved:
+        raise error_type("risk-state emergency stop cannot be cleared without operator approval")
+
+    previous_day_raw = previous.get("utc_day")
+    incoming_day_raw = incoming.get("utc_day")
+    if previous_day_raw is not None and incoming_day_raw is not None:
+        try:
+            previous_day = date.fromisoformat(str(previous_day_raw))
+            incoming_day = date.fromisoformat(str(incoming_day_raw))
+        except ValueError as exc:
+            raise error_type("risk-state UTC day transition is invalid") from exc
+        if incoming_day < previous_day:
+            raise error_type("risk-state UTC day cannot move backwards")
+        if incoming_day == previous_day:
+            if incoming_daily != previous_daily:
+                raise error_type("risk-state daily baseline cannot change within a UTC day")
+            if previous.get("daily_loss_paused") is True and incoming.get(
+                "daily_loss_paused"
+            ) is not True:
+                raise error_type("risk-state daily-loss pause cannot clear within a UTC day")
+        elif incoming_current > 0:
+            if incoming_daily != incoming_current or incoming.get("daily_loss_paused") is not False:
+                raise error_type("new UTC day with positive equity must reset the daily baseline and pause")
+        else:
+            if incoming_daily != previous_daily or incoming.get("daily_loss_paused") is not True:
+                raise error_type("new UTC day with non-positive equity must retain baseline and pause entries")
+
+    if same_timestamp:
+        if incoming_current > previous_current:
+            raise error_type("same-timestamp risk-state equity cannot improve")
+        if incoming_peak != previous_peak:
+            raise error_type("same-timestamp risk-state peak equity cannot change")
+        if incoming_day_raw != previous_day_raw:
+            raise error_type("same-timestamp risk-state UTC day cannot change")
 
 def _normalize_settled_funding_details(
     value: Any,
@@ -1357,12 +1383,12 @@ class AccountingLedger:
                                 raise LedgerValidationError(
                                     "risk-state last_update_at cannot move backwards"
                                 )
-                            if incoming_time == previous_time:
-                                _validate_same_timestamp_risk_state(
-                                    latest_state, payload["state"],
-                                    error_type=LedgerValidationError,
-                                    operator_approved=operator_approved,
-                                )
+                            _validate_risk_state_transition(
+                                latest_state, payload["state"],
+                                error_type=LedgerValidationError,
+                                operator_approved=operator_approved,
+                                same_timestamp=incoming_time == previous_time,
+                            )
 
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
@@ -2491,18 +2517,13 @@ class AccountingLedger:
                         )
                     if (parsed_last_update is not None
                             and previous_risk_state_update_at is not None
-                            and parsed_last_update == previous_risk_state_update_at
                             and previous_risk_state is not None):
-                        try:
-                            _validate_same_timestamp_risk_state(
-                                previous_risk_state, state,
-                                error_type=LedgerIntegrityError,
-                                operator_approved=operator_approved,
-                            )
-                        except LedgerValidationError as exc:
-                            raise LedgerIntegrityError(
-                                f"Risk-state same-timestamp monotonicity failed: {exc}"
-                            ) from exc
+                        _validate_risk_state_transition(
+                            previous_risk_state, state,
+                            error_type=LedgerIntegrityError,
+                            operator_approved=operator_approved,
+                            same_timestamp=parsed_last_update == previous_risk_state_update_at,
+                        )
                     if parsed_last_update is not None:
                         previous_risk_state_update_at = parsed_last_update
                         previous_risk_state = dict(state)
