@@ -1800,6 +1800,33 @@ class AccountingLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "applied more than once"):
             ledger.verify_integrity()
 
+    def test_protective_stop_trigger_event_retry_is_idempotent_across_timestamps(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="stop-trigger-idempotent-open",
+            position_id="stop-trigger-idempotent-position",
+            symbol="BTCUSDT", side="LONG", qty="1",
+            entry_price="100", entry_fee="0", stop_price="98",
+            occurred_at="2026-12-05T12:00:00Z",
+        )
+        self.assertTrue(ledger.record_position_stop_update(
+            event_id="protective-stop-trigger:stop-trigger-idempotent-position",
+            position_id="stop-trigger-idempotent-position",
+            new_stop_price="98", reason="PROTECTIVE_STOP_TRIGGERED",
+            occurred_at="2026-12-05T12:00:10Z",
+        ))
+        self.assertFalse(ledger.record_position_stop_update(
+            event_id="protective-stop-trigger:stop-trigger-idempotent-position",
+            position_id="stop-trigger-idempotent-position",
+            new_stop_price="98", reason="PROTECTIVE_STOP_TRIGGERED",
+            occurred_at="2026-12-05T12:00:11Z",
+        ))
+        event = ledger.get_event(
+            "protective-stop-trigger:stop-trigger-idempotent-position"
+        )
+        self.assertEqual(event["occurred_at"], "2026-12-05T12:00:10.000000Z")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_execution_context_rejects_unsorted_orderbook_snapshot(self):
         ledger = self.make_ledger("100")
         context = {
