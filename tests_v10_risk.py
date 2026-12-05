@@ -12,6 +12,11 @@ from elite_trader_v10.risk import (
 
 
 class RiskGovernorTests(unittest.TestCase):
+    def test_naive_risk_timestamp_is_rejected(self):
+        governor = RiskGovernor()
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            governor.update_equity("100", at=datetime(2026, 12, 5, 12, 0))
+
     def test_default_profile_matches_approved_paper_limits_and_is_immutable(self):
         config = RiskConfig()
         self.assertEqual(config.initial_balance, __import__("decimal").Decimal("100"))
