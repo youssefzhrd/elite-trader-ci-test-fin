@@ -232,6 +232,71 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(final["cash"], "97.851025")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_partial_protective_stop_remains_latched_after_price_rebounds(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-open",
+            position_id="position-1",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="4",
+            entry_price="100",
+            entry_fee="0.2",
+            stop_price="98",
+        )
+        partial_execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                taker_fee_rate="0.0005",
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="0.25",
+            )
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), partial_execution)
+
+        first = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={"BTCUSDT": self.make_book(
+                bids=[("97.95", "4")], asks=[("98.05", "4")], mark="97.5"
+            )},
+            market_data_fresh=True,
+            at=self.now,
+        )
+        self.assertEqual(len(first), 1)
+        self.assertTrue(first[0].accepted, first[0].reason)
+        self.assertEqual(first[0].fill.status, "PARTIAL")
+        remaining = ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]
+        self.assertEqual(Decimal(remaining["remaining_qty"]), Decimal("3"))
+        self.assertEqual(remaining["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+
+        # Price rebounds above the original stop, but the triggered exit remains active.
+        second = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "100.5"},
+            books_by_symbol={"BTCUSDT": self.make_book(
+                bids=[("100.45", "4")], asks=[("100.55", "4")], mark="100.5",
+                captured_at=self.now + timedelta(milliseconds=100),
+            )},
+            market_data_fresh=True,
+            at=self.now + timedelta(milliseconds=100),
+        )
+        self.assertEqual(len(second), 1)
+        self.assertTrue(second[0].accepted, second[0].reason)
+        self.assertEqual(second[0].fill.status, "PARTIAL")
+        remaining = ledger.snapshot({"BTCUSDT": "100.5"})["open_positions"][0]
+        self.assertEqual(Decimal(remaining["remaining_qty"]), Decimal("2"))
+        self.assertEqual(remaining["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+        with self.assertRaisesRegex(Exception, "protective stop is triggered"):
+            engine.update_stop(
+                event_id="forbidden-stop-change",
+                position_id="position-1",
+                new_stop_price="99",
+                reason="TRAILING",
+                at=self.now + timedelta(milliseconds=100),
+            )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_protective_stop_symbol_scope_does_not_touch_other_positions(self):
         ledger = self.make_ledger("100")
         for symbol, position_id in (("BTCUSDT", "btc-position"), ("ETHUSDT", "eth-position")):
