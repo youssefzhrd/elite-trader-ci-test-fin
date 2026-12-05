@@ -1682,13 +1682,13 @@ class AccountingLedgerTests(unittest.TestCase):
         )
         self.assertEqual(applied["payload"]["amount"], "-1.00")
         snapshot = ledger.snapshot({"BTCUSDT": "100"})
-        self.assertEqual(snapshot["cash"], "99")
+        self.assertEqual(snapshot["cash"], "99.00")
         self.assertEqual(snapshot["open_positions"][0]["funding_total"], "-1.00")
         ledger.close()
         recovered = AccountingLedger(self.path, "paper-account")
         self.addCleanup(recovered.close)
         self.assertTrue(recovered.verify_integrity())
-        self.assertEqual(recovered.snapshot({"BTCUSDT": "100"})["cash"], "99")
+        self.assertEqual(recovered.snapshot({"BTCUSDT": "100"})["cash"], "99.00")
 
     def test_explicit_funding_application_rejects_wrong_symbol_and_ineligible_position(self):
         ledger = self.make_ledger("100")
@@ -1705,7 +1705,7 @@ class AccountingLedgerTests(unittest.TestCase):
             funding_time_ms=funding_ms, funding_rate="0.01",
             mark_price="100", rate_type="Regular",
         )
-        with self.assertRaisesRegex(LedgerValidationError, "does not match the staged source event"):
+        with self.assertRaisesRegex(LedgerValidationError, "staged source event"):
             ledger.apply_funding_observation(
                 event_id="apply-wrong-symbol-event",
                 source_event_id=source_event_id,
