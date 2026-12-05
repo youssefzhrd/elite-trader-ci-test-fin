@@ -2275,6 +2275,13 @@ class AccountingLedger:
                         raise LedgerIntegrityError("Funding cash delta does not reconcile")
                     position_id = payload.get("position_id")
                     settlement_details = payload.get("settlement_details")
+                    source_event_id = payload.get("source_event_id")
+                    if source_event_id is not None and (
+                        position_id is None or settlement_details is None
+                    ):
+                        raise LedgerIntegrityError(
+                            "Funding application source link requires position and settlement metadata"
+                        )
                     if settlement_details is not None:
                         if position_id is None:
                             raise LedgerIntegrityError("Settled funding metadata requires a position")
@@ -2296,7 +2303,6 @@ class AccountingLedger:
                         position = replayed_positions.get(str(position_id))
                         if position is None:
                             raise LedgerIntegrityError("Funding event references a missing position")
-                        source_event_id = payload.get("source_event_id")
                         if source_event_id is not None:
                             source_row = self._conn.execute(
                                 "SELECT sequence, event_type, occurred_at, payload_json "
