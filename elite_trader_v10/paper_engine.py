@@ -190,8 +190,8 @@ def _shared_ledger_lock(ledger: AccountingLedger) -> threading.RLock:
         return lock
 
 
-def _ledger_atomic_entry(method):
-    """Hold SQLite's cross-process write reservation through approval and entry commit."""
+def _ledger_atomic_operation(method):
+    """Hold SQLite's cross-process write reservation through a portfolio mutation."""
     @wraps(method)
     def wrapped(self, *args, **kwargs):
         previous_state = None
@@ -384,7 +384,7 @@ class PaperTradingEngine:
         return risks
 
     @_engine_serialized
-    @_ledger_atomic_entry
+    @_ledger_atomic_operation
     def open_position(
         self,
         *,
@@ -628,6 +628,7 @@ class PaperTradingEngine:
         )
 
     @_engine_serialized
+    @_ledger_atomic_operation
     def close_position(
         self,
         *,
