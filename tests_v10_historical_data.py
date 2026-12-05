@@ -170,12 +170,12 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
             now=now,
             funding_events_by_symbol={
                 "BTCUSDT": [{
-                    "funding_time_ms": START + 51 * INTERVAL,
+                    "funding_time_ms": START + 60 * INTERVAL,
                     "funding_rate": Decimal("0.001"),
                     "mark_price": Decimal("100"),
                 }],
                 "ETHUSDT": [{
-                    "funding_time_ms": START + 51 * INTERVAL,
+                    "funding_time_ms": START + 60 * INTERVAL,
                     "funding_rate": Decimal("0.001"),
                     "mark_price": Decimal("100"),
                 }],

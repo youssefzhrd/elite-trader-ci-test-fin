@@ -237,7 +237,7 @@ class OHLCVReplayRunnerTests(unittest.TestCase):
         self.assertEqual(first.report_id, second.report_id)
         self.assertEqual(first.data_fingerprint, second.data_fingerprint)
         self.assertIn("stop loss wins", first.assumptions["intrabar_collision"])
-        self.assertIn("not modeled", first.assumptions["funding"])
+        self.assertIn("omitted when no events supplied", first.assumptions["funding"])
 
     def test_invalid_cost_and_candle_bounds_are_rejected(self):
         with self.assertRaises(ReplayInputError):
