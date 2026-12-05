@@ -229,6 +229,89 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.reason, "SYMBOL_RULES_UNAVAILABLE")
         self.assertIsNone(fill.executable_qty)
 
+    def test_chunking_splits_oversized_orders_without_reusing_book_depth(self):
+        config = ExecutionConfig(
+            max_spread_bps="20", max_slippage_bps="50",
+            max_book_age_ms=1000, assumed_latency_ms=0,
+            depth_participation_rate="0.25",
+            require_symbol_rules=True,
+            allow_order_chunking=True,
+        )
+        simulator = PaperExecutionSimulator(
+            config,
+            symbol_rules={"BTCUSDT": self.make_rules(step="0.1", max_qty="1")},
+        )
+        book = self.make_book(
+            bids=[("99.95", "10")], asks=[("100.05", "10")]
+        )
+        fill = simulator.simulate_market_order(
+            book=book, side="BUY", quantity="2.5", now=self.now
+        )
+        self.assertTrue(fill.accepted, fill.reason)
+        self.assertEqual(fill.status, "FILLED")
+        self.assertEqual(fill.executable_qty, Decimal("2.5"))
+        self.assertEqual(fill.order_quantities, (
+            Decimal("0.9"), Decimal("0.8"), Decimal("0.8")
+        ))
+        self.assertEqual(sum(fill.order_quantities), fill.executable_qty)
+        # The 25% participation cap is consumed once across the entire chunk batch.
+        self.assertEqual(fill.filled_qty, Decimal("2.5"))
+        self.assertEqual(len(fill.fills), 1)
+        self.assertEqual(fill.fills[0].quantity, Decimal("2.5"))
+
+    def test_chunking_partial_depth_consumes_one_shared_depth_budget(self):
+        config = ExecutionConfig(
+            max_spread_bps="20", max_slippage_bps="50",
+            max_book_age_ms=1000, assumed_latency_ms=0,
+            depth_participation_rate="0.25",
+            require_symbol_rules=True,
+            allow_order_chunking=True,
+        )
+        simulator = PaperExecutionSimulator(
+            config,
+            symbol_rules={"BTCUSDT": self.make_rules(step="0.1", max_qty="1")},
+        )
+        book = self.make_book(
+            bids=[("99.95", "4")], asks=[("100.05", "4")]
+        )
+        fill = simulator.simulate_market_order(
+            book=book, side="BUY", quantity="2.5", now=self.now
+        )
+        self.assertTrue(fill.accepted, fill.reason)
+        self.assertEqual(fill.status, "PARTIAL")
+        self.assertEqual(fill.executable_qty, Decimal("2.5"))
+        self.assertEqual(fill.filled_qty, Decimal("1.0"))
+        self.assertEqual(fill.unfilled_qty, Decimal("1.5"))
+        self.assertEqual(fill.reason, "INSUFFICIENT_VISIBLE_DEPTH")
+        self.assertEqual(sum(fill.order_quantities), Decimal("2.5"))
+
+    def test_chunking_leaves_unorderable_minimum_residual_explicit(self):
+        config = ExecutionConfig(
+            max_spread_bps="20", max_slippage_bps="50",
+            max_book_age_ms=1000, assumed_latency_ms=0,
+            depth_participation_rate="1",
+            require_symbol_rules=True,
+            allow_order_chunking=True,
+        )
+        simulator = PaperExecutionSimulator(
+            config,
+            symbol_rules={
+                "BTCUSDT": self.make_rules(
+                    step="0.05", min_qty="0.6", max_qty="1", min_notional="5"
+                )
+            },
+        )
+        fill = simulator.simulate_market_order(
+            book=self.make_book(), side="BUY", quantity="1.05", now=self.now
+        )
+        self.assertTrue(fill.accepted, fill.reason)
+        self.assertEqual(fill.status, "PARTIAL")
+        self.assertEqual(fill.executable_qty, Decimal("1.0"))
+        self.assertEqual(fill.order_quantities, (Decimal("1.0"),))
+        self.assertEqual(fill.filled_qty, Decimal("1.0"))
+        self.assertEqual(fill.unfilled_qty, Decimal("0.05"))
+        self.assertEqual(fill.reason, "MAXIMUM_ORDER_QTY_PARTIAL")
+
     def test_market_quantity_step_rounding_is_explicit_in_paper_fill(self):
         config = ExecutionConfig(
             max_spread_bps="20", max_slippage_bps="50",
