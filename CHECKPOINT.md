@@ -572,3 +572,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47557839407 — Python 3.12 and 3.15 each passed 279 tests and 25/25 concurrency stress repetitions.
 - Commits: cache publication/expiry fix `7d6bc7a27c79d460c189bb96d564d79ae4dc0d33`; regression tests `6c03dbd835f0f71e8c5e1132b95d922568679b9a`; README `a47593f04ec6754c1bbbb57e67580fb73fae38bd`.
 - Next: audit the paper engine's use of market-data health gates at entry, position management, and protective-stop execution, especially degraded/stale channels and recovery after a temporary outage.
+
+
+## Latest continuation checkpoint — engine market-data health gates — 2026-12-05
+- Traced market-data health into engine operations. New entries require caller-supplied fresh-market-data approval, a fresh captured order book, fresh required symbol rules, complete account marks, risk approval, and actual-fill risk/leverage rechecks before the ledger write. The engine does not independently own the adapter's `MarketDataHealth`; the application/orchestrator must evaluate per-symbol health and pass the boolean gate.
+- Position management uses mark price and order-book health. Manual closes require a fresh executable order book; they can still proceed during a mark-feed outage when the book snapshot itself is coherent.
+- Protective-stop lifecycle is fail-safe: stale market data cannot trigger a new/unlatched stop; a previously latched stop survives mark-feed outages and price rebounds, but each continuation still requires a fresh executable book and valid current symbol rules. Stale books block execution without clearing the latch.
+- Added a regression test proving a fresh-looking book plus a stop-breaching mark cannot trigger a new stop when the caller reports market data stale. Existing tests cover stale entry rejection, stale close rejection, stale-rule stop latching, stale-book retry rejection, and recovery of an already-latched stop while the mark feed remains unavailable.
+- Documented the adapter/engine boundary and an important policy nuance: freshness gates are age-based; a last-known-good observation can remain within its freshness window after a fetch failure while overall health is DEGRADED. Applications needing strict outage fail-closed behavior must additionally reject DEGRADED status.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47558030788 — Python 3.12 and 3.15 each passed 280 tests and 25/25 concurrency stress repetitions.
+- Commits: stale-stop gate test `16caacf398041e9890cc42790f482a7b6130c8f0`; README gate contract `d7fc279859c3f700291221e8eebfed96ed5748c2`.
+- Next: audit accounting reconciliation and restart invariants across market-data outages, partial exits, and funding observations; verify that no stale snapshot can mutate realized PnL or position quantities.
