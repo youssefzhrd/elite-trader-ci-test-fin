@@ -556,6 +556,86 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertIsNone(position["executable_close_qty"])
         self.assertTrue(position["operator_action_required"])
 
+    def test_execution_health_exposes_balanced_close_chunks_when_enabled(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="chunk-health-open",
+            position_id="chunk-health-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="2.5",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        position = engine.execution_health(
+            {"BTCUSDT": "100"}, now=self.now
+        )["positions"][0]
+        self.assertEqual(position["executable_close_qty"], "2.5")
+        self.assertEqual(
+            position["suggested_close_chunks"], ["0.9", "0.8", "0.8"]
+        )
+        self.assertEqual(position["residual_qty"], "0")
+        self.assertFalse(position["operator_action_required"])
+        self.assertTrue(position["chunking_enabled"])
+
+    def test_execution_health_flags_unorderable_residual_after_chunk_plan(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="chunk-dust-health-open",
+            position_id="chunk-dust-health-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1.05",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.6"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.05"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        position = engine.execution_health(
+            {"BTCUSDT": "100"}, now=self.now
+        )["positions"][0]
+        self.assertEqual(position["executable_close_qty"], "1")
+        self.assertEqual(position["suggested_close_chunks"], ["1"])
+        self.assertEqual(position["residual_qty"], "0.05")
+        self.assertEqual(
+            position["close_block_reason"], "RESIDUAL_BELOW_MINIMUM_QUANTITY"
+        )
+        self.assertTrue(position["operator_action_required"])
+
     def test_execution_health_flags_position_above_single_order_maximum(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
