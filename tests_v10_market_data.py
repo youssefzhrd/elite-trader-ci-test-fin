@@ -652,6 +652,44 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(self.health.is_fresh("klines", "BTCUSDT", self.now))
 
+    def test_kline_rejects_candle_duration_that_does_not_match_requested_interval(self):
+        now_ms = self.client.now_ms
+        malformed = [
+            now_ms - 3600000, "100", "101", "99", "100.5", "10",
+            now_ms - 1, "1000", 20, "5", "500", "0",
+        ]
+        self.client.futures_klines = (
+            lambda symbol, interval, limit: [malformed]
+        )
+        with self.assertRaisesRegex(
+            ValueError, "close time does not match requested interval"
+        ):
+            self.adapter.get_klines(
+                "BTCUSDT", interval="5m", limit=1, now=self.now
+            )
+        self.assertFalse(self.health.is_fresh("klines", "BTCUSDT", self.now))
+
+    def test_monthly_kline_freshness_uses_actual_calendar_month_duration(self):
+        open_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        close_at = datetime(2026, 12, 31, 23, 59, 59, 999000, tzinfo=timezone.utc)
+        current = datetime(2027, 1, 31, 12, 0, tzinfo=timezone.utc)
+        row = [
+            int(open_at.timestamp() * 1000),
+            "100", "101", "99", "100.5", "10",
+            int(close_at.timestamp() * 1000),
+            "1000", 20, "5", "500", "0",
+        ]
+        self.client.futures_klines = (
+            lambda symbol, interval, limit: [row]
+        )
+        rows = self.adapter.get_klines(
+            "BTCUSDT", interval="1M", limit=1, now=current
+        )
+        self.assertEqual(len(rows), 1)
+        state = self.health.snapshot("BTCUSDT", current)["channels"]["klines"]
+        self.assertEqual(state["freshness_limit_seconds"], 31 * 86400 + 60)
+        self.assertTrue(state["fresh"])
+
     def test_old_closed_candles_are_stale_after_successful_request(self):
         now_ms = int(self.now.timestamp() * 1000)
         stale_row = [
