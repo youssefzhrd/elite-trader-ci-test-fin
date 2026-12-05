@@ -2393,6 +2393,43 @@ class AccountingLedger:
             "accounting_complete": complete_marks,
         }
 
+    def read_consistent_snapshot(
+        self, mark_prices: Optional[Mapping[str, Any]] = None
+    ) -> dict[str, Any]:
+        """Capture integrity, account projection, and ledger head in one SQLite snapshot."""
+        with self._lock:
+            nested = self._conn.in_transaction
+            savepoint = "dashboard_consistent_snapshot"
+            if nested:
+                self._conn.execute(f"SAVEPOINT {savepoint}")
+            else:
+                self._conn.execute("BEGIN")
+            try:
+                integrity = bool(self.verify_integrity())
+                accounting = self.snapshot(mark_prices)
+                head = self._conn.execute(
+                    "SELECT sequence, event_hash FROM ledger_events "
+                    "ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+                result = {
+                    "integrity": integrity,
+                    "accounting": accounting,
+                    "head_sequence": 0 if head is None else int(head["sequence"]),
+                    "head_hash": "0" * 64 if head is None else str(head["event_hash"]),
+                }
+                if nested:
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                else:
+                    self._conn.execute("COMMIT")
+                return result
+            except Exception:
+                if nested:
+                    self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                elif self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
     def reconcile_cash(
         self,
         external_cash: Any,
