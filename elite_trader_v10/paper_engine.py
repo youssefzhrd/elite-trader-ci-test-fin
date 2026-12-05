@@ -237,6 +237,14 @@ class PaperTradingEngine:
             state.get("daily_loss_paused"),
         )
 
+    def _refresh_risk_state_from_ledger(self) -> None:
+        """Synchronize this engine with the latest shared risk snapshot before updates."""
+        persisted = self.ledger.latest_risk_state()
+        if persisted is None:
+            return
+        self.risk.restore_state(persisted)
+        self._last_persisted_risk = self._durable_risk_fields(persisted)
+
     def _persist_risk_state_if_changed(self, *, operator_approved: bool = False) -> None:
         state = self.risk.state_dict()
         durable = self._durable_risk_fields(state)
@@ -277,6 +285,7 @@ class PaperTradingEngine:
         if not market_data_fresh or not snapshot["accounting_complete"]:
             snapshot["risk_status"] = None
             return snapshot
+        self._refresh_risk_state_from_ledger()
         status = self.risk.update_equity(snapshot["equity"], at=at)
         self._persist_risk_state_if_changed()
         snapshot["risk_status"] = {
@@ -451,6 +460,7 @@ class PaperTradingEngine:
                 False, "ACCOUNT_MARKS_INCOMPLETE", position_id=position_id, snapshot=before
             )
 
+        self._refresh_risk_state_from_ledger()
         self.risk.update_equity(before["equity"], at=at)
         self._persist_risk_state_if_changed()
         try:
@@ -562,6 +572,7 @@ class PaperTradingEngine:
 
         after = self.ledger.snapshot(marks)
         if after["accounting_complete"]:
+            self._refresh_risk_state_from_ledger()
             self.risk.update_equity(after["equity"], at=at)
             self._persist_risk_state_if_changed()
         return PaperEngineResult(
