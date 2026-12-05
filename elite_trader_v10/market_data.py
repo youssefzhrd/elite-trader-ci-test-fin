@@ -30,6 +30,13 @@ def _normalize_symbol(value: Any) -> str:
     return value.strip().upper()
 
 
+def _normalize_response_symbol(value: Any, field: str) -> str:
+    try:
+        return _normalize_symbol(value)
+    except ValueError as exc:
+        raise ValueError(f"{field} must be a non-empty symbol string") from exc
+
+
 def _utc(value: Optional[datetime] = None) -> datetime:
     if value is None:
         return datetime.now(timezone.utc)
@@ -340,9 +347,9 @@ class BinanceUsdMMarketData:
             for item in raw_symbols:
                 if not isinstance(item, Mapping):
                     raise ValueError("exchange-info symbol entry must be an object")
-                symbol = str(item.get("symbol", "")).upper()
-                if not symbol:
-                    raise ValueError("exchange-info symbol entry has no symbol")
+                symbol = _normalize_response_symbol(
+                    item.get("symbol"), "exchange-info symbol entry symbol"
+                )
                 if symbol in seen_symbols:
                     raise ValueError(f"duplicate exchange-info symbol: {symbol}")
                 seen_symbols.add(symbol)
@@ -410,7 +417,9 @@ class BinanceUsdMMarketData:
             response = self.client.futures_mark_price(symbol=symbol)
             if not isinstance(response, Mapping):
                 raise ValueError("mark-price response must be an object")
-            response_symbol = str(response.get("symbol", "")).upper()
+            response_symbol = _normalize_response_symbol(
+                response.get("symbol"), "mark-price response symbol"
+            )
             if response_symbol != symbol:
                 raise ValueError("mark-price response symbol does not match request")
             price = _decimal(response["markPrice"], "markPrice")
@@ -448,9 +457,9 @@ class BinanceUsdMMarketData:
             for item in response:
                 if not isinstance(item, Mapping):
                     raise ValueError("bulk mark-price item must be an object")
-                symbol = str(item.get("symbol", "")).upper()
-                if not symbol:
-                    raise ValueError("bulk mark-price item has no symbol")
+                symbol = _normalize_response_symbol(
+                    item.get("symbol"), "bulk mark-price item symbol"
+                )
                 if symbol in seen_symbols:
                     raise ValueError(f"duplicate bulk mark-price symbol: {symbol}")
                 seen_symbols.add(symbol)
@@ -496,7 +505,10 @@ class BinanceUsdMMarketData:
             if not isinstance(raw, Mapping):
                 raise ValueError("order-book response must be an object")
             raw_symbol = raw.get("symbol")
-            if raw_symbol is not None and str(raw_symbol).upper() != symbol:
+            if (
+                raw_symbol is not None
+                and _normalize_response_symbol(raw_symbol, "order-book response symbol") != symbol
+            ):
                 raise ValueError("order-book response symbol does not match request")
             update_id = _integer_value(raw.get("lastUpdateId"), "order-book lastUpdateId")
             if update_id <= 0:
@@ -628,7 +640,9 @@ class BinanceUsdMMarketData:
             response = self.client.futures_mark_price(symbol=symbol)
             if not isinstance(response, Mapping):
                 raise ValueError("premium-index response must be an object")
-            response_symbol = str(response.get("symbol", "")).upper()
+            response_symbol = _normalize_response_symbol(
+                response.get("symbol"), "premium-index response symbol"
+            )
             if response_symbol != symbol:
                 raise ValueError("premium-index response symbol does not match request")
             mark_price = _decimal(response["markPrice"], "premium-index markPrice")
@@ -672,7 +686,9 @@ class BinanceUsdMMarketData:
             item = response[0]
             if not isinstance(item, Mapping):
                 raise ValueError("funding-rate response must contain an object")
-            response_symbol = str(item.get("symbol", "")).upper()
+            response_symbol = _normalize_response_symbol(
+                item.get("symbol"), "funding-rate response symbol"
+            )
             if response_symbol != symbol:
                 raise ValueError("funding-rate response symbol does not match request")
             funding_time = _exchange_timestamp(item.get("fundingTime"), "funding time")
@@ -693,7 +709,9 @@ class BinanceUsdMMarketData:
             response = self.client.futures_open_interest(symbol=symbol)
             if not isinstance(response, Mapping):
                 raise ValueError("open-interest response must be an object")
-            response_symbol = str(response.get("symbol", "")).upper()
+            response_symbol = _normalize_response_symbol(
+                response.get("symbol"), "open-interest response symbol"
+            )
             if response_symbol != symbol:
                 raise ValueError("open-interest response symbol does not match request")
             open_interest = _decimal(response["openInterest"], "openInterest")
@@ -741,9 +759,9 @@ class BinanceUsdMMarketData:
             for item in items:
                 if not isinstance(item, Mapping):
                     raise ValueError("24h ticker item must be an object")
-                item_symbol = str(item.get("symbol", "")).upper()
-                if not item_symbol:
-                    raise ValueError("24h ticker item has no symbol")
+                item_symbol = _normalize_response_symbol(
+                    item.get("symbol"), "24h ticker item symbol"
+                )
                 if normalized and item_symbol != normalized:
                     raise ValueError("24h ticker response symbol does not match request")
                 if item_symbol in seen_symbols:
