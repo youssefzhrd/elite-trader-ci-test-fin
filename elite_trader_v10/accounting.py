@@ -1624,6 +1624,40 @@ class AccountingLedger:
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def apply_funding_observation(
+        self,
+        *,
+        event_id: str,
+        source_event_id: str,
+        position_id: str,
+    ) -> bool:
+        """Explicitly apply one staged exchange event to one eligible position."""
+        source = self.get_event(source_event_id)
+        if source is None or source["event_type"] != "FUNDING_EVENT_OBSERVED":
+            raise LedgerValidationError("source funding observation does not exist")
+        source_payload = source["payload"]
+        signed_qty = self.signed_position_quantity_at(
+            position_id=position_id, at=source["occurred_at"]
+        )
+        rate = _decimal(source_payload["funding_rate"], "observed funding rate")
+        mark = _decimal(source_payload["mark_price"], "observed funding mark price")
+        cash_flow = -(signed_qty * mark * rate)
+        settlement_details = {
+            "funding_rate": _fmt(rate),
+            "mark_price": _fmt(mark),
+            "rate_type": source_payload["rate_type"],
+            "signed_position_qty": _fmt(signed_qty),
+            "cash_flow": _fmt(cash_flow),
+        }
+        return self.record_funding(
+            event_id=event_id,
+            amount=cash_flow,
+            position_id=position_id,
+            occurred_at=source["occurred_at"],
+            settlement_details=settlement_details,
+            source_event_id=source_event_id,
+        )
+
     def snapshot(self, mark_prices: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
         """Return an account projection; equity is None if any open mark is missing."""
         marks = {
