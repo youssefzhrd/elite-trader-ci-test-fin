@@ -953,3 +953,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Analyzer exposes exact-context history mappings for StrategyEvaluator. Positive expectancy remains review-required, small samples insufficient, and no report automatically declares a strategy validated.
 - Added tests for completed-trade attribution, partial-close aggregation, exclusion of open positions, exact-context history lookup, and no automatic validation.
 - Next: add rigorous historical validation workflows (chronological train/validation/test splits, walk-forward windows, fees/slippage, multiple-testing correction, robustness by symbol/regime) before any strategy promotion or adaptive learning.
+
+- Ledger-audited strategy evidence verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47568860361 completed successfully. Python 3.12 and Python 3.15 each passed all 402 tests; both 25/25 concurrency stress loops passed.
+- Performance tests confirm only completed, attributed, risk-scored positions count; partial closes aggregate into one sample; open positions are excluded; evidence is segmented by exact symbol/timeframe/regime; positive expectancy remains review-required and never auto-validates a strategy.
+- Performance analyzer implementation commit: `07331acb2b66489248797e1f227b9cf19a3071f5`.
