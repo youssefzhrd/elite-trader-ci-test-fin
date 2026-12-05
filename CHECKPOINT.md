@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest tested code commit: `4f35111fab8d5925dcf099e7843545f70fe5d392`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47521023275
-- Run ID: `47521023275`
+- Latest tested code commit: `a2f2b199c16110b1bd24d5c3bd1c9456181873ad`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47521337239
+- Run ID: `47521337239`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 129 unit tests passed on each Python version.
+- 130 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -43,6 +43,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Accounting identities are asserted: total PnL = realized net PnL + unrealized net PnL; equity = cash + gross unrealized PnL; equity = initial balance + total PnL.
 - Risk-state writes validate the complete schema, reject backwards/unknown timestamps, and require UTC-day consistency.
 - Funding-channel freshness is based on Binance's exchange funding event timestamp, not local receive time; stale funding responses are therefore recognized.
+- Funding-rate requests explicitly ask for one record and now reject empty, non-list, or ambiguous multi-record responses instead of silently selecting the last item. Regression coverage verifies empty and multi-record responses fail closed.
 - Future exchange timestamps are rejected before they can poison the freshness state and suppress later valid updates.
 - Raw order-book payload normalization validates bid/ask arrays and each two-field price/quantity level before constructing a snapshot.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
@@ -81,6 +82,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 Continue from the current public `main` state. Keep changes small and evidence-led:
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
+3. Review bulk endpoint partial-response semantics and ensure one malformed symbol cannot be mistaken for a fully healthy market universe.
 3. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
 4. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
