@@ -4,7 +4,7 @@ The v10 implementation is developed alongside, not in place of, the v9.1 baselin
 """
 from .accounting import AccountingLedger, LedgerIntegrityError, LedgerValidationError
 from .risk import OpenPositionRisk, RiskConfig, RiskDecision, RiskGovernor, RiskStatus
-from .execution import BookLevel, ExecutionConfig, FillSlice, OrderBookSnapshot, PaperExecutionSimulator, PaperFill
+from .execution import BookLevel, ExecutionConfig, FillSlice, OrderBookSnapshot, PaperExecutionSimulator, PaperFill, SymbolTradingRules
 from .paper_engine import PaperEngineResult, PaperTradingEngine
 from .market_data import BinanceUsdMMarketData, MarketDataHealth
 
@@ -23,6 +23,7 @@ __all__ = [
     "OrderBookSnapshot",
     "PaperExecutionSimulator",
     "PaperFill",
+    "SymbolTradingRules",
     "PaperEngineResult",
     "PaperTradingEngine",
     "BinanceUsdMMarketData",
