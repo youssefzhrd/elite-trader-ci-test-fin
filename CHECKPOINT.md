@@ -41,14 +41,16 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest exchange-info adapter implementation commit: `aaebcb1a4d951c5c3fe9adb6e4affee6d09e48ce`.
 - Previous exchange-info regression-test commit: `d343efb8a1eef0ccd99537476cec73890f5e5721`.
 - Previous package export commit: `87b5708e6230b4eaaea97c145ddc7b08856aa2a0`.
-- Latest simulator symbol-filter implementation commit: `9e0f2e3a60dedbdc233f1614fa6346cfdfd8ca03`.
-- Latest simulator filter regression-test commit: `362048479f22c5a37a1a7a4991254d6051f41f53`.
-- Latest README wiring/limitations documentation commit: `dbff1de3857af7d96ba9d2323785cea325393dca`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47534303862
-- Run ID: `47534303862`
+- Previous simulator symbol-filter implementation commit: `9e0f2e3a60dedbdc233f1614fa6346cfdfd8ca03`.
+- Latest symbol-rule freshness implementation commit: `3fd720574aa68240efc9699c8c54915a9f52c7e5`.
+- Latest adapter rules-timestamp implementation commit: `3fc423fd94d88b6ddaa0d3f6ec9244bd3e72a9c0`.
+- Latest engine preflight implementation commit: `9f63474f8fd3f7f00a273f84630089d70129285b`.
+- Latest rules-freshness and engine regression-test commit: `c66254e6864eed8b9440a7e7fdab7d4d0f220902`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47534497544
+- Run ID: `47534497544`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 159 unit tests passed on each Python version.
+- 162 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -121,6 +123,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Timestamp validation requires timezone-aware datetimes in relevant execution/market/risk paths.
 - Public `/fapi/v1/exchangeInfo` parsing and the immutable `SymbolTradingRules` model are implemented. The adapter validates active-symbol `PRICE_FILTER`, `MARKET_LOT_SIZE`, and `MIN_NOTIONAL` data atomically and tracks a 24-hour symbol-rules freshness channel.
 - The simulator can enforce those rules when supplied with the mapping and `ExecutionConfig(require_symbol_rules=True)`: it validates book price ticks, rounds executable order quantity down to market step size, enforces min/max market quantity and minimum notional, and rounds depth participation down to valid step increments. `PaperFill.executable_qty` exposes the rounded executable amount separately from requested/filled/unfilled quantities.
+- Required symbol rules now carry a timezone-aware receive timestamp and are rejected when missing, future-dated, or older than the configured maximum age. New entries preflight rules availability/freshness and stop-price tick alignment before updating risk state; stop updates also validate symbol rules.
 - Remaining integration gap: the engine does not yet persist `executable_qty` separately in ledger events, and no app-level wiring automatically loads/refreshes rules and passes them into the simulator.
 - Keep paper-only safeguards and all risk/accounting invariants intact as work proceeds.
 
@@ -129,7 +132,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Exchange-info parsing and simulator enforcement are now implemented and tested. Next add `executable_qty` to entry/exit ledger event payloads and replay validation, pass it from the engine, and preflight required symbol-rule availability before any risk-state mutation. Then test mixed partial fills and restart reconciliation with step-rounded quantities.
+4. Exchange-info parsing, timestamp freshness, simulator filter enforcement, and engine entry/stop preflight are implemented and tested. Next add `executable_qty` to entry/exit ledger event payloads and replay validation, pass it from the engine, and make idempotent retries replay the recorded executable quantity. Then test mixed partial fills and restart reconciliation with step-rounded quantities.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
