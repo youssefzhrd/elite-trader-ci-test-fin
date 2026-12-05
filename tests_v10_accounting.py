@@ -810,6 +810,86 @@ class AccountingLedgerTests(unittest.TestCase):
                 event_id="risk-state-offset-invalid", state=bad_state
             )
 
+    def test_close_request_cannot_exceed_remaining_or_mislabel_close_all(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="close-request-validation-open",
+            position_id="close-request-validation-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="2",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="99",
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "requested close quantity exceeds"):
+            ledger.record_position_close(
+                event_id="close-request-too-large",
+                position_id="close-request-validation-position",
+                qty="1",
+                requested_qty="3",
+                exit_price="100",
+                exit_fee="0",
+            )
+        with self.assertRaisesRegex(LedgerValidationError, "close_all requested quantity must equal"):
+            ledger.record_position_close(
+                event_id="close-all-request-too-small",
+                position_id="close-request-validation-position",
+                qty="1",
+                requested_qty="1",
+                close_all=True,
+                exit_price="100",
+                exit_fee="0",
+            )
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["open_positions"][0]["remaining_qty"], "2")
+        self.assertEqual(snapshot["cash"], "100")
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_replay_rejects_close_request_larger_than_remaining_quantity(self):
+        ledger = self.make_ledger("100")
+        opened_at = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        ledger.record_position_open(
+            event_id="replay-close-request-open",
+            position_id="replay-close-request-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="2",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="99",
+            occurred_at=opened_at.isoformat(),
+        )
+        invalid_payload = {
+            "position_id": "replay-close-request-position",
+            "qty": "1",
+            "requested_qty": "3",
+            "unfilled_qty": "2",
+            "close_all": False,
+            "exit_price": "100",
+            "gross_pnl": "0",
+            "exit_fee": "0",
+            "entry_fee_allocated": "0",
+            "event_net_pnl": "0",
+            "cash_delta": "0",
+            "remaining_qty_after": "1",
+            "remaining_entry_fee_after": "0",
+            "closed": False,
+        }
+        with ledger._lock:
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._insert_event_locked(
+                "replay-close-request-invalid",
+                "POSITION_PARTIALLY_CLOSED",
+                invalid_payload,
+                (opened_at + timedelta(seconds=1)).isoformat(),
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "requested quantity exceeds remaining"
+        ):
+            ledger.verify_integrity()
+
     def test_external_cash_reconciliation_reports_difference(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
