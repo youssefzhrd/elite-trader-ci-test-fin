@@ -154,6 +154,102 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(ledger_ref[0].snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
         self.assertTrue(ledger_ref[0].verify_integrity())
 
+    def test_changed_market_lot_rules_leave_residual_dust_latched_not_overclosed(self):
+        class PublicExchangeInfoClient:
+            step = "0.01"
+
+            def futures_exchange_info(self):
+                return {
+                    "symbols": [{
+                        "symbol": "BTCUSDT",
+                        "status": "TRADING",
+                        "filters": [
+                            {"filterType": "PRICE_FILTER", "minPrice": "0",
+                             "maxPrice": "0", "tickSize": "0.05"},
+                            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.1",
+                             "maxQty": "1000", "stepSize": self.step},
+                            {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                        ],
+                    }]
+                }
+
+        client = PublicExchangeInfoClient()
+        adapter = BinanceUsdMMarketData(client, MarketDataHealth())
+        execution = PaperExecutionSimulator.from_market_data(
+            adapter,
+            ExecutionConfig(
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+                require_symbol_rules=True,
+                max_symbol_rules_age_seconds=60,
+            ),
+        )
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        entry_at = datetime.now(timezone.utc)
+        opened = engine.open_position(
+            event_id="filter-change-dust-entry",
+            position_id="filter-change-dust-position",
+            book=self.make_book(
+                bids=[("99.95", "10")], asks=[("100.05", "10")],
+                captured_at=entry_at - timedelta(milliseconds=100),
+            ),
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="13.5",
+            at=entry_at,
+        )
+        self.assertTrue(opened.accepted, opened.reason)
+        self.assertEqual(opened.fill.filled_qty, Decimal("0.13"))
+
+        # The exchange changes its market lot step while the position is open.
+        client.step = "0.1"
+        execution.refresh_symbol_rules(adapter)
+        trigger_at = datetime.now(timezone.utc)
+        first = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={
+                "BTCUSDT": self.make_book(
+                    bids=[("97.45", "10")], asks=[("97.55", "10")],
+                    mark="97.5",
+                    captured_at=trigger_at - timedelta(milliseconds=100),
+                )
+            },
+            market_data_fresh=True,
+            at=trigger_at,
+        )
+        self.assertEqual(len(first), 1)
+        self.assertTrue(first[0].accepted, first[0].reason)
+        self.assertEqual(first[0].fill.filled_qty, Decimal("0.1"))
+        residual = ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]
+        self.assertEqual(Decimal(residual["remaining_qty"]), Decimal("0.03"))
+        self.assertEqual(residual["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+
+        # The remaining dust is below the new market minimum; never round it up or over-close.
+        rebound_at = datetime.now(timezone.utc)
+        second = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "99.5"},
+            books_by_symbol={
+                "BTCUSDT": self.make_book(
+                    bids=[("99.45", "10")], asks=[("99.55", "10")],
+                    mark="99.5",
+                    captured_at=rebound_at - timedelta(milliseconds=100),
+                )
+            },
+            market_data_fresh=True,
+            at=rebound_at,
+        )
+        self.assertEqual(len(second), 1)
+        self.assertFalse(second[0].accepted)
+        self.assertEqual(second[0].reason, "BELOW_MINIMUM_QUANTITY")
+        residual = ledger.snapshot({"BTCUSDT": "99.5"})["open_positions"][0]
+        self.assertEqual(Decimal(residual["remaining_qty"]), Decimal("0.03"))
+        self.assertEqual(residual["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
             def futures_exchange_info(self):
