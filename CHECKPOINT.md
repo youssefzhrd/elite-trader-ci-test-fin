@@ -67,12 +67,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous engine chunked retry regression-test commit: `6ce0b84b09bd298d64bcdabb54eff12f2164b956`.
 - Latest chunk-aware execution-health implementation commit: `1bd0135b544d439dd526b6b9591531b339fb7f94`.
 - Latest chunk-diagnostic regression-test commit: `3ffe66e00603c0d8110269a450106b0585a3cf71`.
-- Latest README execution-health chunk-plan documentation commit: `652c67414ae07cf4c114006e7f3a70ca0113af1f`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47537590682
-- Run ID: `47537590682`
+- Previous README execution-health chunk-plan documentation commit: `652c67414ae07cf4c114006e7f3a70ca0113af1f`.
+- Latest chunked protective-stop partial-close/restart regression-test commit: `3070a19f1112752839e14ba58822b1d286501ea4`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47537705959
+- Run ID: `47537705959`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 179 unit tests passed on each Python version.
+- 180 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -161,7 +162,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. `execution_health()` now uses the chunk planner when enabled and reports suggested per-order close chunks, executable aggregate quantity, residual quantity, and operator-action status. Tests cover fully chunkable positions and residuals that cannot meet per-order minimums. Next add an engine-level protective-stop integration test where chunking closes the valid portion, leaves a below-minimum residual, and preserves that operator-action state across restart.
+4. Engine-level protective-stop integration now verifies the complete changed-filter path: a chunked close executes the valid 1.00 portion, leaves a 0.05 residual below the new 0.6 minimum, persists the protective-stop latch, and after ledger restart exposes operator action and refuses an invalid retry. Next audit chunk-plan ledger replay/idempotency under malformed or altered chunk arrays and test filter changes between an original execution and its retry.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
