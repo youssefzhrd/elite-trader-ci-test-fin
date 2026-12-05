@@ -12,6 +12,7 @@ import json
 from functools import wraps
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Optional
+from types import MappingProxyType
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -273,7 +274,7 @@ class PaperTradingEngine:
         self.ledger = ledger
         self.risk = risk_governor
         self.execution = execution
-        self.correlation_groups = normalized_groups
+        self.correlation_groups = MappingProxyType(normalized_groups)
         ledger_initial = _decimal(
             self.ledger.snapshot({})["initial_balance"], "ledger initial balance"
         )
