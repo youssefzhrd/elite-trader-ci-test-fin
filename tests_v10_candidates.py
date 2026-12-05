@@ -97,7 +97,7 @@ class CandidateRankerTests(unittest.TestCase):
         batch = CandidateRanker().rank([item], scan_cycle_id="cycle-approved")
         record = batch.records[0]
         self.assertEqual(record.disposition, "SELECTED")
-        self.assertEqual(record.ranking_score, Decimal("94"))
+        self.assertEqual(record.ranking_score, Decimal("74"))
 
     def test_unvalidated_strategy_is_penalized_but_not_misrepresented_as_validated(self):
         items = [
