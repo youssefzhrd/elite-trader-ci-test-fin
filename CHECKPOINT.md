@@ -912,3 +912,6 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Corrected pipeline verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567888748 completed successfully. Python 3.12 and Python 3.15 each passed all 388 unit tests; both 25/25 concurrency stress loops passed.
 - Pipeline integration tests verify all per-symbol and per-strategy decisions are journaled, exact retry is idempotent, degraded contexts cannot propose entries, history provider failures are journaled, previous regime state is respected, and journal failure blocks candidate handoff.
 - Pipeline implementation commit: `f7f7b0f354ba6f469a1d01f8b11e76b33bdac1ee`; journal dataclass-payload compatibility fix: `6ede02774a4b00b8a5f5b5043391e7ee0aaafffd`.
+
+- Corrected pipeline integration verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567888748 completed successfully after enabling canonical serialization of immutable dataclass payloads. Python 3.12 and Python 3.15 each passed all 388 tests; both 25/25 concurrency stress loops passed.
+- The first pipeline CI attempt failed because typed records were not accepted by the journal append validator; the failure was diagnosed from workflow logs, fixed, and the complete suite rerun successfully. No failed test is being represented as passed.
