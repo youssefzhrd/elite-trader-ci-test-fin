@@ -198,6 +198,9 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "must be positive for ETHUSDT"):
             self.adapter.get_mark_prices()
+        # The first item must not be marked fresh when a later item invalidates
+        # the same bulk snapshot.
+        self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
         self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", self.now))
 
     def test_bulk_mark_price_rejects_duplicate_symbols(self):
