@@ -201,6 +201,16 @@ class DecisionJournalTests(unittest.TestCase):
                 3000,
             ))
 
+    def test_malformed_paper_request_identity_fails_closed(self):
+        self.journal.append(JournalAppend(
+            "paper-request:missing-engine-id",
+            "PAPER_EXECUTION_REQUEST",
+            {"candidate_id": "candidate-without-engine-id"},
+            1000,
+        ))
+        with self.assertRaises(JournalIntegrityError):
+            self.journal.unresolved_paper_execution_requests()
+
     def test_concurrent_appends_remain_sequential_and_valid(self):
         def append_one(index):
             return self.journal.append(JournalAppend(
