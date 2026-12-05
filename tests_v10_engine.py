@@ -1713,13 +1713,32 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(partial_close.accepted, partial_close.reason)
 
         funding_at = self.now + timedelta(seconds=2)
+        funding_qty = entry.fill.filled_qty - partial_close.fill.filled_qty
+        funding_rate = Decimal("-0.0005")
+        funding_mark = Decimal("101")
+        funding_amount = calculate_funding_cash_flow(
+            signed_position_qty=funding_qty,
+            mark_price=funding_mark,
+            funding_rate=funding_rate,
+        )
         self.assertTrue(engine.apply_funding(
             event_id="recovery-funding",
-            amount="0.05",
+            amount=funding_amount,
             position_id="recovery-position",
             mark_prices={"BTCUSDT": "101"},
+            settlement_details={
+                "funding_rate": funding_rate,
+                "mark_price": funding_mark,
+                "rate_type": "Regular",
+                "signed_position_qty": funding_qty,
+                "cash_flow": funding_amount,
+            },
             at=funding_at,
         ))
+        self.assertEqual(
+            ledger.get_event("recovery-funding")["payload"]["settlement_details"]["rate_type"],
+            "Regular",
+        )
 
         before_restart = ledger.snapshot({"BTCUSDT": "101"})
         self.assertEqual(before_restart["open_position_count"], 1)
