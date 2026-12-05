@@ -2234,6 +2234,35 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertFalse(result.accepted)
         self.assertTrue(result.reason.startswith("OPEN_POSITION_RISK_UNAVAILABLE"))
 
+    def test_stale_market_data_cannot_trigger_an_unlatched_protective_stop(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="stale-stop-open",
+            position_id="stale-stop-position",
+            symbol="BTCUSDT", side="LONG", qty="1",
+            entry_price="100", entry_fee="0.05", stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        fresh_book = self.make_book(
+            bids=[("97.95", "10")], asks=[("98.05", "10")], mark="97.5"
+        )
+        results = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={"BTCUSDT": fresh_book},
+            market_data_fresh=False,
+            at=self.now,
+        )
+        self.assertEqual(results, [])
+        position = ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]
+        self.assertIsNone(position["stop_reason"])
+        self.assertEqual(position["remaining_qty"], "1")
+        self.assertFalse(any(
+            event["event_type"] == "POSITION_STOP_UPDATED"
+            and event["payload"].get("position_id") == "stale-stop-position"
+            for event in ledger.events()
+        ))
+
     def test_mark_triggered_protective_stop_closes_position_at_book_depth(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
