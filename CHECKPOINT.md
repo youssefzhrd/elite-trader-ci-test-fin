@@ -993,3 +993,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - A PAPER_APPROVED status without a matching durable lifecycle manager record is rejected. Research-paper opt-in cannot bypass retirement or forge approval.
 - Added tests for incomplete fold evidence, stale candidate after retirement, valid operator-approved paper handoff without research opt-in, and forged approval label rejection.
 - Next: build the operator-facing dashboard data contract and a deterministic candle-history research runner. Neither will add live trading or automatic promotion.
+
+- Lifecycle hardening verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47570062306 completed successfully. Python 3.12 and Python 3.15 each passed all 433 tests; both 25/25 concurrency stress loops passed.
+- Tests prove incomplete walk-forward evidence cannot promote, retirement blocks stale selected candidates at handoff time, forged PAPER_APPROVED labels without lifecycle journal records are rejected, and operator-approved paper strategies can pass the default paper handoff.
+- Lifecycle hardening commit: `814433bf06ecf2d2309d3db478f21756919f6afe`.
