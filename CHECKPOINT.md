@@ -490,3 +490,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Commits: deterministic trigger/close IDs `d99fbde9a113c517f3b61f17ac42db136dc3713f`; timestamp-idempotent trigger `746c1334cb67353eaf7f492ba1e3d2d7d646271d`; concurrency test `22c2ea19d77607f2c2516ac4c76f270a499cc3c3`; assertion correction `bc4420c163f029f088aa560b9b0a2577e9d399fc`; trigger retry test `0212288b8138cb431f9e14cf2b9647cf64f9688b`; README `6c9db7dcb8567e4fd61d1d6702fefa2fe8761efd`.
 - Remaining limitation to track: shared-depth accounting across multiple distinct positions on the same symbol in one protective-stop sweep is not yet a batch execution model. Current deterministic IDs prevent same-position replay against the same snapshot, but separate position IDs still have separate simulations. A future portfolio-level batch close should allocate one shared depth budget across all positions on that symbol.
 - Next: perform the final paper-only source audit across the runtime package and tests, including exchange order-submission APIs, test-only imports, and public adapter boundaries; then checkpoint the verified safety posture and select the next independent v10 core area.
+
+
+## Latest continuation checkpoint — project-wide paper-only source audit — 2026-12-05
+- Inspected the complete repository tree. Runtime is limited to six Python modules under `elite_trader_v10/`; there are no shell, notebook, browser, or alternate-language runtime files that could hide a separate order-submission path.
+- Inspected runtime imports: no direct HTTP clients (`requests`, `httpx`, `aiohttp`, `urllib.request`, `urllib3`, or `http.client`) are imported. The market-data adapter receives a client and calls only public USDⓈ-M market-data endpoints. No API-key/secret configuration or exchange order-submission method is present in runtime.
+- Existing AST guard checks known Binance and generic order-submission methods and order endpoint paths. Strengthened it to reject direct HTTP client imports in runtime, closing a route around endpoint-string/method-name checks.
+- GitHub code searches for common order methods, raw HTTP POSTs, and API-key configuration returned no indexed runtime matches; the complete source tree inspection and CI AST guard are the stronger verification.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47553712797 — Python 3.12 and 3.15 each passed 262 tests and 25/25 concurrency stress repetitions, including the strengthened paper-only guard.
+- Guard commit: `45af43bd4d9d07d7bce4a649a247ac8a11565028`.
+- Safety posture remains public market data + simulated fills only; no real orders or API keys.
+- Next: audit candle/kline ingestion for timestamp alignment, duplicate/out-of-order bars, gaps, incomplete current candles, and recovery behavior before those bars reach strategy logic.
