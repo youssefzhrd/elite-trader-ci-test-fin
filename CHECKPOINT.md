@@ -26,13 +26,14 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous regression-test commit: `8f49849a9e6d898736c76d6a25f4917f74e45f2b`.
 - Previous order-book freshness implementation commit: `90f62d9b40291e1d1e06cf4dd31c3155d4037824`.
 - Previous order-book timestamp regression-test commit: `f041ed6fe6a84c999b5a06bd6333e482f6c4b2a0`.
-- Latest order-book snapshot integrity implementation commit: `16dd90701aa50b09c591abaa4973171f095ed4c8`.
-- Latest order-book integration regression-test commit: `bc2632791b5707f2205bca9bb3d05e49d690ebdc`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533174463
-- Run ID: `47533174463`
+- Latest execution freshness implementation commit: `e206996be12319e48352b211d8771fb1d5f5e3b5`.
+- Latest engine integration implementation commit: `27a9f33f1b64487f445166b91fcf54086a41ffe4`.
+- Latest regression-test commit: `ba1adc61e551f53f1c54dc2fb88ed75fcb0898c7`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533293646
+- Run ID: `47533293646`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 146 unit tests passed on each Python version.
+- 148 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -59,6 +60,8 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Order-book freshness now uses Binance exchange transaction time `T` as the snapshot timestamp; local receive time is retained separately in the health record. The adapter requires a valid transaction timestamp, rejects future transaction/event timestamps and event times earlier than transaction time, and marks old books stale rather than fresh based on network receipt. Tests cover missing, stale, and future timestamps. Binance's USD-M REST depth response documents `E` as message output time and `T` as transaction time.
 - Order-book snapshots also require a positive integral `lastUpdateId` and reject bid/ask arrays longer than the requested depth limit; regressions cover missing/invalid update IDs and oversized depth.
 - Integration regression confirms a book that is stale according to exchange transaction time is rejected by the paper execution simulator as `STALE_ORDER_BOOK`, not merely flagged stale in market health.
+- `PaperExecutionSimulator.book_freshness` is the shared source for book-age validation. New entry attempts check it before ledger snapshots and risk-state persistence; a stale book cannot poison equity/drawdown state before its simulated fill is rejected.
+- When a caller supplies a mark price for the book's symbol, `_marks_with_book` preserves that explicit mark instead of overwriting it with the order-book snapshot's mark.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
 - Append-only hash-chain and projection replay integrity checks pass.
 
@@ -104,7 +107,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Fix the entry-path freshness boundary: reject stale/future books before mark-to-market/risk-state mutation, and ensure an explicit fresh mark-price value is not overwritten by the order-book mark. Add regression tests for risk-state immutability and mark precedence; then continue the partial-depth fill, level-walking, slippage, idempotent retry, and protective-stop audit.
+4. Entry freshness boundary is now hardened: the simulator and engine share a book-freshness check, stale/future books are rejected before entry mark-to-market/risk-state writes, and explicit mark-price inputs take precedence over the book mark. Regressions verify risk-state immutability and mark precedence. Continue auditing partial-depth fill accounting, level walking, spread/slippage constraints, idempotent retry, and protective-stop paths.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
