@@ -214,6 +214,14 @@ class PaperExecutionTests(unittest.TestCase):
             simulator.refresh_symbol_rules(market_data)
         self.assertEqual(simulator.symbol_rules["BTCUSDT"].market_step_size, Decimal("0.01"))
 
+        invalid_key_rules = replacement.__class__(
+            **{**replacement.__dict__, "symbol": "NONE"}
+        )
+        market_data.rules = {None: invalid_key_rules}
+        with self.assertRaisesRegex(ValueError, "invalid symbol entry"):
+            simulator.refresh_symbol_rules(market_data)
+        self.assertEqual(set(simulator.symbol_rules), {"BTCUSDT"})
+
         with self.assertRaisesRegex(ValueError, "duplicate symbol-rules key"):
             PaperExecutionSimulator(
                 config,
