@@ -423,7 +423,9 @@ class BinanceUsdMMarketData:
         symbol = symbol.upper()
         try:
             response = self.client.futures_funding_rate(symbol=symbol, limit=1)
-            item = response[-1] if isinstance(response, list) and response else response
+            if not isinstance(response, list) or len(response) != 1:
+                raise ValueError("funding-rate response must contain exactly one record")
+            item = response[0]
             if not isinstance(item, Mapping):
                 raise ValueError("funding-rate response must contain an object")
             response_symbol = str(item.get("symbol", "")).upper()
