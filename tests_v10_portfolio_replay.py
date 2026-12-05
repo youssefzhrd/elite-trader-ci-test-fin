@@ -48,8 +48,8 @@ class PortfolioReplayRunnerTests(unittest.TestCase):
         result = runner(max_open_positions=1).run(
             {"ETHUSDT": candles(), "BTCUSDT": candles()}, timeframe="5m"
         )
-        self.assertEqual(result.max_open_positions_observed, 1)
-        self.assertEqual(result.trade_count, 1)
+        self.assertEqual(result.max_open_positions_observed, 1, repr(result.rejection_reasons))
+        self.assertEqual(result.trade_count, 1, repr(result.rejection_reasons))
         self.assertGreaterEqual(result.rejected_entry_count, 1)
         self.assertTrue(any("PORTFOLIO_SLOT_UNAVAILABLE" in x for x in result.rejection_reasons))
         self.assertEqual(result.trades[0].evidence.symbol, "BTCUSDT")
@@ -72,8 +72,8 @@ class PortfolioReplayRunnerTests(unittest.TestCase):
         ).run(
             {"BTCUSDT": candles(), "ETHUSDT": candles()}, timeframe="5m"
         )
-        self.assertEqual(result.trade_count, 1)
-        self.assertTrue(any("CORRELATION_POSITION_LIMIT" in x for x in result.rejection_reasons))
+        self.assertEqual(result.trade_count, 1, repr(result.rejection_reasons))
+        self.assertTrue(any("CORRELATION_POSITION_LIMIT" in x for x in result.rejection_reasons), repr(result.rejection_reasons))
 
     def test_insufficient_risk_budget_rejects_entries_below_exchange_minimum(self):
         config = RiskConfig(
@@ -98,7 +98,7 @@ class PortfolioReplayRunnerTests(unittest.TestCase):
             timeframe="5m",
             funding_by_symbol={"BTCUSDT": funding},
         )
-        self.assertEqual(result.trade_count, 1)
+        self.assertEqual(result.trade_count, 1, repr(result.rejection_reasons))
         self.assertEqual(result.trades[0].funding, Decimal("-0.1"))
         self.assertEqual(
             result.ending_equity,
