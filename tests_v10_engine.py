@@ -2196,6 +2196,43 @@ class PaperTradingEngineTests(unittest.TestCase):
             ledger.snapshot({})["realized_net_pnl"], realized_before
         )
 
+    def test_multiple_engines_refresh_shared_risk_latch_before_new_equity_updates(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="shared-risk-position-open",
+            position_id="shared-risk-position",
+            symbol="BTCUSDT", side="LONG", qty="1",
+            entry_price="100", entry_fee="0", stop_price="95",
+            occurred_at=self.now.isoformat(),
+        )
+        config = RiskConfig(
+            initial_balance="100",
+            emergency_drawdown_pct="0.10",
+            max_daily_loss_pct="0.50",
+        )
+        first = PaperTradingEngine(
+            ledger, RiskGovernor(config), self.execution
+        )
+        second = PaperTradingEngine(
+            ledger, RiskGovernor(config), self.execution
+        )
+
+        lower = first.mark_to_market(
+            {"BTCUSDT": "85"}, market_data_fresh=True, at=self.now
+        )
+        self.assertTrue(lower["risk_status"]["emergency_stop_latched"])
+        self.assertTrue(ledger.latest_risk_state()["emergency_stop_latched"])
+
+        later_recovery = second.mark_to_market(
+            {"BTCUSDT": "95"},
+            market_data_fresh=True,
+            at=self.now + timedelta(seconds=1),
+        )
+        self.assertTrue(later_recovery["risk_status"]["emergency_stop_latched"])
+        self.assertTrue(second.risk.emergency_stop_latched)
+        self.assertTrue(ledger.latest_risk_state()["emergency_stop_latched"])
+        self.assertEqual(ledger.latest_risk_state()["peak_equity"], "100")
+
     def test_operator_emergency_reset_is_persisted_immediately_and_survives_restart(self):
         ledger = self.make_ledger("100")
         config = RiskConfig(
