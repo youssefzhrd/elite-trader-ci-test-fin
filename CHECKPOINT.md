@@ -22,32 +22,39 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `e6f9fc1db94ad74ae2ed1d3a0440b392402a8c98`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47477857593
-- Run ID: `47477857593`
+- HEAD commit: `b27c0d9d6ffe61adbff2ba671f678bf1f671059d`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478048843
+- Run ID: `47478048843`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 96 unit tests passed on each Python version.
+- 98 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
-## Latest completed engineering work
+## Completed engineering work
 ### Partial close retry correctness
 - Close events preserve requested quantity, actual filled quantity, unfilled remainder, and whether the original intent was “close all”.
-- Retry validation compares the original request intent while re-simulating the recorded filled quantity and checking execution price/fee.
+- Retry validation compares original request intent while re-simulating recorded filled quantity and checking execution price/fee.
 - Replay validates requested/filled/unfilled quantity consistency and the close-all flag.
-- Regression tests verify same-intent partial-close retry is idempotent and changed close-all intent conflicts without mutating the position.
+- Regression tests verify same-intent partial-close retry idempotency and changed-intent conflict without position mutation.
 - Legacy close events remain replay-compatible through defaults for new optional payload fields.
 
 ### Funding event-time and recovery coverage
 - Added regression coverage for funding events delivered out of timestamp order around partial and full closes.
-- Delayed funding with an event timestamp inside the position lifetime is reconciled to cash and realized PnL, including delivery after final close.
-- Reopening the ledger preserves the exact reconciled cash, PnL, and fees; integrity replay passes.
+- Delayed funding with an event timestamp inside the position lifetime reconciles to cash and realized PnL, including delivery after final close.
+- Reopening the ledger preserves reconciled cash, PnL, and fees; integrity replay passes.
 
 ### Partial entry fill auditability
-- Entry events now persist requested quantity, actual filled quantity, unfilled remainder, and requested notional.
+- Entry events persist requested quantity, actual filled quantity, unfilled remainder, and requested notional.
 - Ledger replay validates requested/filled/unfilled consistency.
 - Entry retry validation rejects reuse of an event ID with a different requested notional.
 - Regression tests verify partial-entry event persistence and same-request retry idempotency.
+
+### Portfolio-wide leverage enforcement
+- Previous sizing capped each new position against equity × max leverage but ignored notional already held in open positions.
+- Risk inputs now include each open position's current marked notional.
+- New entries are capped by remaining portfolio leverage capacity: equity × max leverage minus marked open notional.
+- Missing marked notional fails closed through the risk input contract.
+- Unit and engine integration tests prove existing marked exposure reduces new-entry capacity.
 
 ## Existing paper-core safeguards
 - Exchange-provided mark-price/open-interest timestamps are used for freshness checks; stale exchange data blocks entries.
@@ -60,9 +67,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit restart/replay of partial entry fills, including fees and requested/unfilled quantities.
-2. Verify risk sizing and exposure are based only on actual filled quantity; confirm no stale or phantom reservation remains for the unfilled remainder in this immediate-fill simulator.
-3. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, and open-position projections through mixed partial-entry/partial-close/restart scenarios.
+1. Audit how portfolio leverage capacity behaves when mark prices move, positions partially close, and the ledger is reopened.
+2. Verify risk sizing and exposure use only actual filled quantities and current marks, with no stale or phantom reservation for unfilled immediate-order remainder.
+3. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, marked exposure, and open-position projections through mixed partial-entry/partial-close/restart scenarios.
 4. Audit duplicate fill/event IDs and conflicting payload reuse across entry, exit, and funding paths.
 5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
