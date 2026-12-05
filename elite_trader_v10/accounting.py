@@ -205,6 +205,7 @@ def _normalize_execution_order_fills(
 def _normalize_execution_context(
     value: Any,
     error_type: type[Exception] = LedgerValidationError,
+    expected_symbol: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     if value is None:
         return None
@@ -273,6 +274,13 @@ def _normalize_execution_context(
             raise error_type("execution_context symbol_rules symbol must be non-empty")
         if rules["symbol"] != rules["symbol"].strip().upper():
             raise error_type("execution_context symbol_rules symbol must be uppercase")
+        if expected_symbol is not None:
+            if not isinstance(expected_symbol, str) or not expected_symbol.strip():
+                raise error_type("event symbol must be a non-empty string")
+            if rules["symbol"] != expected_symbol.strip().upper():
+                raise error_type(
+                    "execution_context symbol rules do not match event symbol"
+                )
         if rules.get("status") != "TRADING":
             raise error_type("execution_context symbol_rules status must be TRADING")
         rule_decimals: dict[str, Decimal] = {}
@@ -661,7 +669,9 @@ class AccountingLedger:
         order_fills = _normalize_execution_order_fills(
             execution_order_fills, chunks, quantity, price, fee
         )
-        execution_context_data = _normalize_execution_context(execution_context)
+        execution_context_data = _normalize_execution_context(
+            execution_context, expected_symbol=symbol
+        )
         execution_context = _normalize_execution_context_fingerprint(
             execution_context_fingerprint, execution_context_data
         )
@@ -794,10 +804,6 @@ class AccountingLedger:
         order_fills = _normalize_execution_order_fills(
             execution_order_fills, chunks, quantity, price, fee
         )
-        execution_context_data = _normalize_execution_context(execution_context)
-        execution_context = _normalize_execution_context_fingerprint(
-            execution_context_fingerprint, execution_context_data
-        )
         if quantity <= 0 or requested < quantity or executable < quantity or executable > requested or price <= 0 or fee < 0:
             raise LedgerValidationError("executable_qty must be between qty and requested_qty; qty and exit_price positive; exit_fee non-negative")
         timestamp = _utc_iso(occurred_at)
@@ -805,6 +811,18 @@ class AccountingLedger:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                row = self._conn.execute(
+                    "SELECT * FROM positions WHERE position_id = ?",
+                    (position_id,),
+                ).fetchone()
+                if row is None:
+                    raise LedgerValidationError("position is missing")
+                execution_context_data = _normalize_execution_context(
+                    execution_context, expected_symbol=row["symbol"]
+                )
+                execution_context = _normalize_execution_context_fingerprint(
+                    execution_context_fingerprint, execution_context_data
+                )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
@@ -842,11 +860,7 @@ class AccountingLedger:
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
-                row = self._conn.execute(
-                    "SELECT * FROM positions WHERE position_id = ?",
-                    (position_id,),
-                ).fetchone()
-                if row is None or row["status"] != "OPEN":
+                if row["status"] != "OPEN":
                     raise LedgerValidationError("position is missing or not open")
                 if timestamp < str(row["opened_at"]):
                     raise LedgerValidationError("close timestamp predates position open")
@@ -1557,7 +1571,9 @@ class AccountingLedger:
                         LedgerIntegrityError,
                     )
                     execution_context = _normalize_execution_context(
-                        payload.get("execution_context"), LedgerIntegrityError
+                        payload.get("execution_context"),
+                        LedgerIntegrityError,
+                        expected_symbol=payload["symbol"],
                     )
                     _normalize_execution_context_fingerprint(
                         payload.get("execution_context_fingerprint"),
@@ -1650,7 +1666,9 @@ class AccountingLedger:
                         LedgerIntegrityError,
                     )
                     execution_context = _normalize_execution_context(
-                        payload.get("execution_context"), LedgerIntegrityError
+                        payload.get("execution_context"),
+                        LedgerIntegrityError,
+                        expected_symbol=position["symbol"],
                     )
                     _normalize_execution_context_fingerprint(
                         payload.get("execution_context_fingerprint"),
