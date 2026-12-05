@@ -688,11 +688,19 @@ class AccountingLedger:
                     raise LedgerValidationError("event_id was reused with different event content")
                 if position_id is not None:
                     row = self._conn.execute(
-                        "SELECT funding_total, status FROM positions WHERE position_id = ?",
+                        "SELECT funding_total, status, opened_at, closed_at "
+                        "FROM positions WHERE position_id = ?",
                         (position_id,),
                     ).fetchone()
-                    if row is None or row["status"] != "OPEN":
-                        raise LedgerValidationError("funding position is missing or not open")
+                    if row is None:
+                        raise LedgerValidationError("funding position does not exist")
+                    if timestamp < str(row["opened_at"]):
+                        raise LedgerValidationError("funding timestamp predates position open")
+                    closed_at = row["closed_at"]
+                    if closed_at is not None and timestamp > str(closed_at):
+                        raise LedgerValidationError("funding timestamp follows position close")
+                    if row["status"] not in ("OPEN", "CLOSED"):
+                        raise LedgerValidationError("funding position has an invalid status")
                     new_funding = _decimal(row["funding_total"], "funding_total") + funding
                     self._conn.execute(
                         "UPDATE positions SET funding_total = ? WHERE position_id = ?",
@@ -1106,8 +1114,14 @@ class AccountingLedger:
                     position_id = payload.get("position_id")
                     if position_id is not None:
                         position = replayed_positions.get(str(position_id))
-                        if position is None or position["status"] != "OPEN":
-                            raise LedgerIntegrityError("Funding event references a non-open position")
+                        if position is None:
+                            raise LedgerIntegrityError("Funding event references a missing position")
+                        funding_at = str(row["occurred_at"])
+                        if funding_at < position["opened_at"]:
+                            raise LedgerIntegrityError("Funding event predates position open")
+                        closed_at = position["closed_at"]
+                        if closed_at is not None and funding_at > closed_at:
+                            raise LedgerIntegrityError("Funding event follows position close")
                         position["funding_total"] += amount
                     cash += amount
                     realized += amount
