@@ -27,6 +27,23 @@ class AccountingLedgerTests(unittest.TestCase):
         self.addCleanup(ledger.close)
         return ledger
 
+    def rewrite_event_payload_and_rebuild_chain(self, ledger, event_id, mutate):
+        events = ledger.events()
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute("DELETE FROM ledger_events")
+            for event in events:
+                payload = dict(event["payload"])
+                if event["event_id"] == event_id:
+                    payload = mutate(payload)
+                ledger._insert_event_locked(
+                    event["event_id"], event["event_type"],
+                    payload, event["occurred_at"],
+                )
+            ledger._conn.execute("COMMIT")
+
     def _symbol_execution_context(self, symbol):
         return {
             "model_version": "paper-depth-v1",
@@ -1636,6 +1653,95 @@ class AccountingLedgerTests(unittest.TestCase):
             )
             ledger._conn.execute("COMMIT")
         with self.assertRaisesRegex(LedgerIntegrityError, "does not match its source timestamp"):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_source_link_tampering_of_rate_mark_and_rate_type(self):
+        for field, changed in (
+            ("funding_rate", "0.02"),
+            ("mark_price", "101"),
+            ("rate_type", "Special"),
+        ):
+            with self.subTest(field=field):
+                path = os.path.join(self.temp.name, f"tamper-{field}.sqlite3")
+                ledger = AccountingLedger(path, "paper-account", "100")
+                self.addCleanup(ledger.close)
+                opened_at = "2026-12-05T12:00:00+00:00"
+                funding_at = "2026-12-05T12:00:10+00:00"
+                ledger.record_position_open(
+                    event_id=f"tamper-{field}-open",
+                    position_id=f"tamper-{field}-position",
+                    symbol="BTCUSDT", side="LONG", qty="1",
+                    entry_price="100", entry_fee="0", occurred_at=opened_at,
+                )
+                funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+                source_event_id = f"BTCUSDT:{funding_ms}"
+                ledger.record_funding_observation(
+                    event_id=source_event_id, symbol="BTCUSDT",
+                    funding_time_ms=funding_ms, funding_rate="0.01",
+                    mark_price="100", rate_type="Regular",
+                )
+                ledger.apply_funding_observation(
+                    event_id=f"tamper-{field}-application",
+                    source_event_id=source_event_id,
+                    position_id=f"tamper-{field}-position",
+                )
+                def mutate(payload, field=field, changed=changed):
+                    payload = dict(payload)
+                    payload[field] = changed
+                    return payload
+                self.rewrite_event_payload_and_rebuild_chain(
+                    ledger, source_event_id, mutate
+                )
+                with self.assertRaisesRegex(
+                    LedgerIntegrityError, "does not match its source timestamp|does not match its staged source observation"
+                ):
+                    ledger.verify_integrity()
+
+    def test_replay_rejects_wrong_source_symbol_even_with_rebuilt_hash_chain(self):
+        ledger = self.make_ledger("100")
+        funding_at = "2026-12-05T12:00:10+00:00"
+        funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, source_event_id,
+            lambda payload: {**payload, "symbol": "ETHUSDT"},
+        )
+        with self.assertRaisesRegex(LedgerIntegrityError, "source timestamp"):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_same_source_position_applied_under_another_event_id(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        funding_at = "2026-12-05T12:00:10+00:00"
+        ledger.record_position_open(
+            event_id="duplicate-source-open", position_id="duplicate-source-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", occurred_at=opened_at,
+        )
+        funding_ms = int(datetime.fromisoformat(funding_at).timestamp() * 1000)
+        source_event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=source_event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.01",
+            mark_price="100", rate_type="Regular",
+        )
+        ledger.apply_funding_observation(
+            event_id="duplicate-source-application-one",
+            source_event_id=source_event_id,
+            position_id="duplicate-source-position",
+        )
+        applied = ledger.get_event("duplicate-source-application-one")
+        with ledger._lock:
+            ledger._insert_event_locked(
+                "duplicate-source-application-two", "FUNDING_APPLIED",
+                applied["payload"], applied["occurred_at"],
+            )
+        with self.assertRaisesRegex(LedgerIntegrityError, "applied more than once"):
             ledger.verify_integrity()
 
     def test_funding_application_audit_reports_applied_and_unapplied_positions_after_restart(self):
