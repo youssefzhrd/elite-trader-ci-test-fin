@@ -1047,3 +1047,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - No accounting ledger, risk engine, strategy state, or order endpoint is accessed. Only the injected public `futures_klines` read method is called.
 - Added tests for pagination, provenance determinism, gaps/duplicates, unfinished candles, strict end-boundary behavior, maximum data limits, malformed rows/OHLC, invalid ranges/future end, and immutability.
 - Next: run CI, then combine ingestion + replay + walk-forward into a reproducible end-to-end research job with clear data provenance and report artifacts.
+
+- Public historical ingestion verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571286484 completed successfully. Python 3.12 and Python 3.15 each passed all 461 tests; both 25/25 concurrency stress loops passed.
+- Historical ingestion tests cover multi-page cursor progression, deterministic provenance fingerprints, immutable datasets, gap/duplicate detection, unfinished-candle rejection, strict requested end boundaries, page/total bounds, malformed exchange rows and OHLC, and future/invalid range rejection.
+- Historical fetcher implementation commit: `07aeed16cc1dabc0f132dc3c1a5ba8c5647abb33`.
