@@ -1271,8 +1271,8 @@ class AccountingLedger:
         if not isinstance(symbol, str) or not symbol.strip():
             raise LedgerValidationError("funding observation symbol must be non-empty")
         normalized_symbol = symbol.strip().upper()
-        if isinstance(funding_time_ms, bool) or not isinstance(funding_time_ms, int) or funding_time_ms < 0:
-            raise LedgerValidationError("funding_time_ms must be a non-negative integer")
+        if isinstance(funding_time_ms, bool) or not isinstance(funding_time_ms, int) or funding_time_ms <= 0:
+            raise LedgerValidationError("funding_time_ms must be a positive integer")
         rate = _decimal(funding_rate, "funding_rate")
         mark = _decimal(mark_price, "funding mark_price")
         if mark <= 0:
@@ -1284,9 +1284,14 @@ class AccountingLedger:
             raise LedgerValidationError(
                 "funding observation event_id must match SYMBOL:fundingTime"
             )
-        timestamp = datetime.fromtimestamp(
-            funding_time_ms / 1000, tz=timezone.utc
-        ).isoformat(timespec="milliseconds")
+        try:
+            timestamp = datetime.fromtimestamp(
+                funding_time_ms / 1000, tz=timezone.utc
+            ).isoformat(timespec="milliseconds")
+        except (OverflowError, OSError, ValueError) as exc:
+            raise LedgerValidationError(
+                "funding_time_ms is outside the supported timestamp range"
+            ) from exc
         timestamp = _utc_iso(timestamp)
         payload = {
             "symbol": normalized_symbol,
