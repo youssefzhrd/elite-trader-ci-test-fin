@@ -181,7 +181,7 @@ class RiskGovernorTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             governor.reset_emergency_stop(operator_approved=True)
-        recovered = governor.update_equity("100", at=now)
+        recovered = governor.update_equity("100", at=now.replace(minute=1))
         self.assertTrue(recovered.emergency_stop_latched)
         with self.assertRaises(PermissionError):
             governor.reset_emergency_stop()
