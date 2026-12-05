@@ -748,16 +748,6 @@ class AccountingLedger:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                normalized_settlement = None
-                if settlement_details is not None:
-                    signed_qty = self.signed_position_quantity_at(
-                        position_id=position_id, at=timestamp
-                    )
-                    normalized_settlement = _normalize_settled_funding_details(
-                        settlement_details,
-                        expected_signed_qty=signed_qty,
-                        expected_cash_flow=funding,
-                    )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
@@ -1282,6 +1272,16 @@ class AccountingLedger:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                normalized_settlement = None
+                if settlement_details is not None:
+                    signed_qty = self.signed_position_quantity_at(
+                        position_id=position_id, at=timestamp
+                    )
+                    normalized_settlement = _normalize_settled_funding_details(
+                        settlement_details,
+                        expected_signed_qty=signed_qty,
+                        expected_cash_flow=funding,
+                    )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
