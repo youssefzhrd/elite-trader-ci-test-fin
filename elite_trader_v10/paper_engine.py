@@ -586,7 +586,7 @@ class PaperTradingEngine:
                     position_id=position["position_id"],
                     book=book,
                     mark_prices=mark_prices,
-                    quantity=position["remaining_qty"],
+                    quantity=None,
                     at=at,
                 )
             )
