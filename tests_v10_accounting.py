@@ -2115,6 +2115,39 @@ class AccountingLedgerTests(unittest.TestCase):
             "reason": "APPLICATION_MISSING_SOURCE_LINK",
         }])
 
+    def test_nested_risk_and_position_savepoints_do_not_leak_or_commit_partial_state(self):
+        ledger = self.make_ledger("100")
+        risk_state = RiskGovernor().state_dict()
+        with ledger.atomic_write():
+            self.assertTrue(ledger.record_risk_state(
+                event_id="nested-risk-state", state=risk_state
+            ))
+            self.assertFalse(ledger.record_risk_state(
+                event_id="nested-risk-state", state=risk_state
+            ))
+            with self.assertRaisesRegex(
+                LedgerValidationError, "Entry fee would make account cash negative"
+            ):
+                ledger.record_position_open(
+                    event_id="nested-invalid-position",
+                    position_id="nested-invalid-position",
+                    symbol="BTCUSDT", side="LONG", qty="1",
+                    entry_price="100", entry_fee="200", stop_price="98",
+                )
+            self.assertTrue(ledger.record_position_open(
+                event_id="nested-valid-position",
+                position_id="nested-valid-position",
+                symbol="BTCUSDT", side="LONG", qty="1",
+                entry_price="100", entry_fee="0", stop_price="98",
+            ))
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(snapshot["cash"], "100")
+        event_ids = {event["event_id"] for event in ledger.events()}
+        self.assertNotIn("nested-invalid-position", event_ids)
+        self.assertIn("nested-valid-position", event_ids)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_atomic_write_reservation_serializes_independent_ledger_connections(self):
         first = self.make_ledger("100")
         second = AccountingLedger(self.path, "paper-account")
