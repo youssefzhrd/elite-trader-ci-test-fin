@@ -213,11 +213,14 @@ def _normalize_execution_context(
         {"config", "symbol_rules"},
         {"model_version", "config", "symbol_rules"},
     ):
-        raise error_type("execution_context must contain config and symbol_rules and optional model_version")
+        raise error_type(
+            "execution_context must contain config and symbol_rules and optional model_version"
+        )
     if "model_version" in value and (
         not isinstance(value["model_version"], str) or not value["model_version"].strip()
     ):
         raise error_type("execution_context model_version must be a non-empty string")
+
     config_fields = {
         "taker_fee_rate", "max_spread_bps", "max_slippage_bps",
         "max_book_age_ms", "assumed_latency_ms", "depth_participation_rate",
@@ -227,15 +230,86 @@ def _normalize_execution_context(
     config = value.get("config")
     if not isinstance(config, Mapping) or set(config.keys()) != config_fields:
         raise error_type("execution_context config has unknown or missing fields")
+
+    decimal_config: dict[str, Decimal] = {}
+    for field in (
+        "taker_fee_rate", "max_spread_bps", "max_slippage_bps",
+        "depth_participation_rate", "max_symbol_rules_age_seconds",
+    ):
+        raw = config.get(field)
+        if not isinstance(raw, str):
+            raise error_type(f"execution_context config {field} must be a decimal string")
+        try:
+            decimal_config[field] = _decimal(raw, f"execution_context {field}")
+        except LedgerValidationError as exc:
+            raise error_type(f"execution_context config {field} is invalid") from exc
+
+    if not (Decimal("0") <= decimal_config["taker_fee_rate"] <= Decimal("0.01")):
+        raise error_type("execution_context taker_fee_rate is outside its valid range")
+    if decimal_config["max_spread_bps"] <= 0 or decimal_config["max_slippage_bps"] <= 0:
+        raise error_type("execution_context spread/slippage limits must be positive")
+    if not (Decimal("0") < decimal_config["depth_participation_rate"] <= Decimal("1")):
+        raise error_type("execution_context depth_participation_rate is outside its valid range")
+    if decimal_config["max_symbol_rules_age_seconds"] <= 0:
+        raise error_type("execution_context max_symbol_rules_age_seconds must be positive")
+
+    for field, minimum in (("max_book_age_ms", 1), ("assumed_latency_ms", 0)):
+        raw = config.get(field)
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < minimum:
+            raise error_type(f"execution_context config {field} has an invalid integer value")
+    for field in ("require_symbol_rules", "allow_order_chunking"):
+        if not isinstance(config.get(field), bool):
+            raise error_type(f"execution_context config {field} must be a boolean")
+
     rule_fields = {
         "symbol", "status", "price_tick_size", "min_price", "max_price",
         "market_min_qty", "market_max_qty", "market_step_size", "min_notional",
     }
     rules = value.get("symbol_rules")
-    if rules is not None and (
-        not isinstance(rules, Mapping) or set(rules.keys()) != rule_fields
-    ):
-        raise error_type("execution_context symbol_rules has unknown or missing fields")
+    if rules is not None:
+        if not isinstance(rules, Mapping) or set(rules.keys()) != rule_fields:
+            raise error_type("execution_context symbol_rules has unknown or missing fields")
+        if not isinstance(rules.get("symbol"), str) or not rules["symbol"].strip():
+            raise error_type("execution_context symbol_rules symbol must be non-empty")
+        if rules["symbol"] != rules["symbol"].strip().upper():
+            raise error_type("execution_context symbol_rules symbol must be uppercase")
+        if rules.get("status") != "TRADING":
+            raise error_type("execution_context symbol_rules status must be TRADING")
+        rule_decimals: dict[str, Decimal] = {}
+        for field in (
+            "price_tick_size", "min_price", "max_price", "market_min_qty",
+            "market_max_qty", "market_step_size", "min_notional",
+        ):
+            raw = rules.get(field)
+            if not isinstance(raw, str):
+                raise error_type(f"execution_context symbol_rules {field} must be a decimal string")
+            try:
+                rule_decimals[field] = _decimal(
+                    raw, f"execution_context symbol_rules {field}"
+                )
+            except LedgerValidationError as exc:
+                raise error_type(f"execution_context symbol_rules {field} is invalid") from exc
+        if rule_decimals["price_tick_size"] <= 0 or rule_decimals["market_step_size"] <= 0:
+            raise error_type("execution_context symbol tick and market step must be positive")
+        if rule_decimals["min_price"] < 0 or rule_decimals["max_price"] < 0:
+            raise error_type("execution_context symbol price bounds cannot be negative")
+        if (
+            rule_decimals["max_price"] > 0
+            and rule_decimals["max_price"] < rule_decimals["min_price"]
+        ):
+            raise error_type("execution_context symbol maximum price is below minimum")
+        if rule_decimals["market_min_qty"] < 0 or rule_decimals["market_max_qty"] < 0:
+            raise error_type("execution_context market quantity bounds cannot be negative")
+        if (
+            rule_decimals["market_max_qty"] > 0
+            and rule_decimals["market_max_qty"] < rule_decimals["market_min_qty"]
+        ):
+            raise error_type("execution_context market maximum quantity is below minimum")
+        if rule_decimals["min_notional"] <= 0:
+            raise error_type("execution_context minimum notional must be positive")
+    elif config["require_symbol_rules"]:
+        raise error_type("execution_context requires symbol rules but none are recorded")
+
     normalized = {}
     if "model_version" in value:
         normalized["model_version"] = value["model_version"]
@@ -248,7 +322,6 @@ def _normalize_execution_context(
     except (TypeError, ValueError) as exc:
         raise error_type("execution_context must be JSON-serializable") from exc
     return normalized
-
 
 def _normalize_execution_context_fingerprint(
     value: Any,
