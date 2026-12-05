@@ -342,6 +342,15 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertFalse(blocked[0].accepted)
         self.assertEqual(blocked[0].reason, "SYMBOL_RULES_STALE")
         self.assertFalse(blocked[0].operator_action_required)
+        stale_diagnostic = engine.execution_health(
+            {"BTCUSDT": "97.5"}, now=trigger_at
+        )
+        self.assertEqual(
+            stale_diagnostic["positions"][0]["symbol_rules"]["reason"],
+            "SYMBOL_RULES_STALE",
+        )
+        self.assertIsNone(stale_diagnostic["positions"][0]["executable_close_qty"])
+        self.assertFalse(stale_diagnostic["positions"][0]["operator_action_required"])
         latched = ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]
         self.assertEqual(latched["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
 
@@ -369,6 +378,43 @@ class PaperTradingEngineTests(unittest.TestCase):
             and event["payload"].get("position_id") == "rules-refresh-stop-position"
         )
         self.assertTrue(close_event["payload"]["close_all"])
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_execution_health_flags_position_above_single_order_maximum(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="max-qty-health-open",
+            position_id="max-qty-health-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1.5",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(require_symbol_rules=True),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        diagnostic = engine.execution_health(
+            {"BTCUSDT": "100"}, now=self.now
+        )
+        position = diagnostic["positions"][0]
+        self.assertEqual(position["close_block_reason"], "ABOVE_MAXIMUM_QUANTITY")
+        self.assertEqual(position["executable_close_qty"], "0")
+        self.assertEqual(position["residual_qty"], "1.5")
+        self.assertTrue(position["operator_action_required"])
+        self.assertEqual(diagnostic["operator_action_count"], 1)
         self.assertTrue(ledger.verify_integrity())
 
     def test_missing_symbol_rules_on_close_is_flagged_for_operator_action(self):
