@@ -46,3 +46,6 @@ from .research import ParameterSearchPlan, ParameterSearchPlanner, ParameterTria
 __all__ += ["ParameterSearchPlan", "ParameterSearchPlanner", "ParameterTrial", "ResearchDataWindow", "ResearchPlanError"]
 from .lifecycle import StrategyLifecycleError, StrategyLifecycleManager, StrategyLifecycleRecord
 __all__ += ["StrategyLifecycleError", "StrategyLifecycleManager", "StrategyLifecycleRecord"]
+
+from .operator_dashboard import (DashboardCandidate, DashboardEvent, DashboardHealth, DashboardMarket, DashboardPosition, DashboardStrategy, OperatorDashboardBuilder, OperatorDashboardSnapshot)
+__all__ += ["DashboardCandidate", "DashboardEvent", "DashboardHealth", "DashboardMarket", "DashboardPosition", "DashboardStrategy", "OperatorDashboardBuilder", "OperatorDashboardSnapshot"]

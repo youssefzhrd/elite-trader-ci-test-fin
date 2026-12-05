@@ -997,3 +997,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Lifecycle hardening verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47570062306 completed successfully. Python 3.12 and Python 3.15 each passed all 433 tests; both 25/25 concurrency stress loops passed.
 - Tests prove incomplete walk-forward evidence cannot promote, retirement blocks stale selected candidates at handoff time, forged PAPER_APPROVED labels without lifecycle journal records are rejected, and operator-approved paper strategies can pass the default paper handoff.
 - Lifecycle hardening commit: `814433bf06ecf2d2309d3db478f21756919f6afe`.
+
+
+## Continuation checkpoint — read-only operator dashboard contract — 2026-12-05
+- Added `OperatorDashboardBuilder` and immutable view models for account balances/equity/PnL/fees, open positions/stops/risk, per-symbol context/regime/health, strategy lifecycle/performance evidence, candidate rankings/dispositions, recent audit events, and system health.
+- Dashboard candidate controls are derived from current selection, entry-eligible market context, ledger/journal integrity, complete accounting marks, no pending handoff reconciliation, strategy validation, and current lifecycle state.
+- Missing open-position marks suppress equity and paper execution controls. Retired or unverified paper-approved strategies are not offered as executable candidates.
+- Snapshot is read-only and exposes no credentials, exchange secrets, direct order methods, or live-trading capability. It is a backend contract for future desktop/mobile apps, not a completed UI, installable package, QR code, or device-tested app.
+- Added tests for dashboard completeness, unvalidated opt-in behavior, missing marks, open-position display, retired candidate suppression, journal integrity failure, deterministic snapshots, and no execution/credential surface.
+- Next: implement a deterministic OHLCV historical replay/backtest runner with explicit next-bar fills, conservative intrabar stop/target ordering, fees, slippage, and walk-forward integration; then use the snapshot contract to build actual desktop/mobile interfaces.

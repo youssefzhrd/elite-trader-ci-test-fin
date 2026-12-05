@@ -189,3 +189,12 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Promotion now rechecks the full walk-forward evidence: minimum total sample count, all expected folds present, positive train/validation/test expectancy in every fold, no rejection reasons, and adjusted q-value within the report threshold.
 - The paper executor checks current lifecycle state at handoff time, so a candidate selected before a strategy was retired cannot still be executed.
 - A `PAPER_APPROVED` label without a matching durable lifecycle approval record is rejected. Explicit research-paper opt-in does not override retirement.
+
+
+## Operator dashboard data contract
+- `OperatorDashboardBuilder` produces a read-only structured snapshot for future Windows and iPhone clients: account equity/cash/PnL/fees, open positions and stops, per-symbol market/regime state, strategy evidence/lifecycle status, ranked candidates, recent audit events, and system health.
+- It exposes no credentials, exchange secrets, order-submission method, or direct execution action. It reports paper-only status and keeps live trading disabled.
+- Paper submission controls are enabled only when the candidate is selected, market context is entry-eligible, ledger and journal integrity pass, accounting marks are complete, no reconciliation is pending, and lifecycle/validation requirements are met.
+- Missing marks suppress equity and paper-submission controls. Retired strategies and unverified PAPER_APPROVED labels are not offered as executable candidates.
+- This is a backend view-model contract, not the finished desktop/mobile UI or installable app. UI design, navigation, packaging, QR distribution, and device testing remain separate product work.
+- Run tests with `python -m unittest -v tests_v10_operator_dashboard`.
