@@ -832,12 +832,14 @@ class BinanceUsdMMarketData:
                 }
             received_at = datetime.now(timezone.utc)
             with self._funding_info_lock:
+                # Commit health and cache together: a rejected older receive timestamp
+                # must never replace a previously accepted funding-interval snapshot.
+                if not self.health.record_success(
+                    "funding_info", at=received_at, data_at=received_at
+                ):
+                    raise ValueError("out-of-order funding-info receive timestamp")
                 self._funding_info_cache = parsed
                 self._funding_info_loaded_at = received_at
-            if not self.health.record_success(
-                "funding_info", at=received_at, data_at=received_at
-            ):
-                raise ValueError("out-of-order funding-info receive timestamp")
             return {symbol: dict(value) for symbol, value in parsed.items()}
         except Exception as exc:
             self.health.record_failure("funding_info", exc)
@@ -847,9 +849,12 @@ class BinanceUsdMMarketData:
         now = datetime.now(timezone.utc)
         with self._funding_info_lock:
             loaded_at = self._funding_info_loaded_at
+            cache_age = (
+                (now - loaded_at).total_seconds() if loaded_at is not None else None
+            )
             cache_is_fresh = (
-                loaded_at is not None
-                and (now - loaded_at).total_seconds() <= self._funding_info_cache_ttl_seconds
+                cache_age is not None
+                and 0 <= cache_age <= self._funding_info_cache_ttl_seconds
             )
         if not cache_is_fresh:
             self.get_funding_info()
