@@ -2583,6 +2583,84 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(len(ledger.events()), event_count_before_retry)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_symbol_filter_change_conflicts_even_when_executable_fill_is_identical(self):
+        ledger = self.make_ledger("1000")
+        risk_config = RiskConfig(initial_balance="1000")
+        original_rules = SymbolTradingRules(
+            symbol="BTCUSDT",
+            status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"),
+            max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"),
+            market_max_qty=Decimal("10"),
+            market_step_size=Decimal("0.1"),
+            min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        original_execution = PaperExecutionSimulator(
+            replace(
+                self.execution.config,
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+            ),
+            symbol_rules={"BTCUSDT": original_rules},
+        )
+        engine = PaperTradingEngine(
+            ledger, RiskGovernor(risk_config), original_execution
+        )
+        entry_args = dict(
+            event_id="symbol-filter-context-entry",
+            position_id="symbol-filter-context-position",
+            book=self.make_book(captured_at=self.now - timedelta(milliseconds=100)),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="100",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+        original_payload = ledger.get_event("symbol-filter-context-entry")["payload"]
+
+        changed_rules = SymbolTradingRules(
+            symbol="BTCUSDT",
+            status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"),
+            max_price=Decimal("0"),
+            market_min_qty=Decimal("0.05"),
+            market_max_qty=Decimal("10"),
+            market_step_size=Decimal("0.05"),
+            min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        changed_execution = PaperExecutionSimulator(
+            original_execution.config,
+            symbol_rules={"BTCUSDT": changed_rules},
+        )
+        same_book_fill = changed_execution.simulate_market_order(
+            book=entry_args["book"],
+            side="BUY",
+            quantity=original_payload["executable_qty"],
+            now=self.now,
+        )
+        self.assertTrue(same_book_fill.accepted, same_book_fill.reason)
+        self.assertEqual(same_book_fill.filled_qty, Decimal(original_payload["qty"]))
+        self.assertEqual(
+            same_book_fill.average_price, Decimal(original_payload["entry_price"])
+        )
+        self.assertEqual(same_book_fill.fee_usdt, Decimal(original_payload["entry_fee"]))
+
+        changed_engine = PaperTradingEngine(
+            ledger, RiskGovernor(risk_config), changed_execution
+        )
+        retry = changed_engine.open_position(**entry_args)
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertTrue(ledger.verify_integrity())
+
     def test_fee_configuration_change_conflicts_with_recorded_entry_and_close_retries(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
