@@ -125,7 +125,11 @@ class RiskGovernor:
     """Central risk authority. It may reduce or reject exposure, never bypass limits."""
 
     def __init__(self, config: Optional[RiskConfig] = None) -> None:
-        self.config = config or RiskConfig()
+        if config is None:
+            config = RiskConfig()
+        elif not isinstance(config, RiskConfig):
+            raise TypeError("config must be a RiskConfig")
+        self.config = config
         self._lock = threading.RLock()
         self.current_equity = self.config.initial_balance
         self.peak_equity = self.config.initial_balance
