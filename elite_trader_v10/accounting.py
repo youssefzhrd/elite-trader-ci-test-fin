@@ -434,10 +434,13 @@ class AccountingLedger:
         exit_fee: Any = "0",
         occurred_at: Optional[str] = None,
         requested_qty: Any | None = None,
+        close_all: bool = False,
     ) -> bool:
         """Record a partial or final close; entry fees are allocated pro-rata."""
         quantity = _decimal(qty, "qty")
         requested = quantity if requested_qty is None else _decimal(requested_qty, "requested_qty")
+        if not isinstance(close_all, bool):
+            raise LedgerValidationError("close_all must be a boolean")
         price = _decimal(exit_price, "exit_price")
         fee = _decimal(exit_fee, "exit_fee")
         if quantity <= 0 or requested < quantity or price <= 0 or fee < 0:
@@ -455,6 +458,7 @@ class AccountingLedger:
                         "qty": _fmt(quantity),
                         "requested_qty": _fmt(requested),
                         "unfilled_qty": _fmt(requested - quantity),
+                        "close_all": close_all,
                         "exit_price": _fmt(price),
                         "exit_fee": _fmt(fee),
                     }
@@ -526,6 +530,7 @@ class AccountingLedger:
                     "qty": _fmt(quantity),
                     "requested_qty": _fmt(requested),
                     "unfilled_qty": _fmt(requested - quantity),
+                    "close_all": close_all,
                     "exit_price": _fmt(price),
                     "gross_pnl": _fmt(gross),
                     "exit_fee": _fmt(fee),
@@ -1104,6 +1109,9 @@ class AccountingLedger:
                         payload.get("unfilled_qty", requested_quantity - quantity),
                         "unfilled close qty",
                     )
+                    close_all = payload.get("close_all", False)
+                    if not isinstance(close_all, bool):
+                        raise LedgerIntegrityError("Close-event close_all flag is invalid")
                     if (requested_quantity < quantity or unfilled_quantity != requested_quantity - quantity):
                         raise LedgerIntegrityError("Close-event requested and filled quantities do not reconcile")
                     exit_price = _decimal(payload["exit_price"], "exit_price")
