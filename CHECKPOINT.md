@@ -907,3 +907,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The pipeline deliberately stops before risk approval and paper execution; no position or order is created.
 - Added integration tests for full event coverage, degraded-context blocking, exact retry, scoped history, error journaling, previous-regime continuity, and journal-failure fail-closed behavior.
 - Next: add an explicit adapter to the existing independent RiskGovernor/PaperTradingEngine, preserving the hard boundary that strategy and candidate ranking cannot approve or size their own trades.
+
+- Pipeline integration CI initially exposed that the journal append validator accepted mappings but not immutable dataclass payloads. This was corrected by normalizing dataclass fields through the journal's canonical serializer; the pipeline now journals typed MarketContext, RegimeAssessment, StrategyEvaluation, and CandidateBatch records.
+- Corrected pipeline verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567888748 completed successfully. Python 3.12 and Python 3.15 each passed all 388 unit tests; both 25/25 concurrency stress loops passed.
+- Pipeline integration tests verify all per-symbol and per-strategy decisions are journaled, exact retry is idempotent, degraded contexts cannot propose entries, history provider failures are journaled, previous regime state is respected, and journal failure blocks candidate handoff.
+- Pipeline implementation commit: `f7f7b0f354ba6f469a1d01f8b11e76b33bdac1ee`; journal dataclass-payload compatibility fix: `6ede02774a4b00b8a5f5b5043391e7ee0aaafffd`.
