@@ -1088,6 +1088,19 @@ class AccountingLedger:
                     raise LedgerValidationError("position is missing or not open")
                 if timestamp < str(row["opened_at"]):
                     raise LedgerValidationError("close timestamp predates position open")
+                prior_close_events = self._conn.execute(
+                    "SELECT occurred_at, payload_json FROM ledger_events "
+                    "WHERE event_type IN ('POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED')"
+                ).fetchall()
+                for prior_close in prior_close_events:
+                    prior_payload = json.loads(prior_close["payload_json"])
+                    if (
+                        prior_payload.get("position_id") == position_id
+                        and str(prior_close["occurred_at"]) > timestamp
+                    ):
+                        raise LedgerValidationError(
+                            "close timestamp predates a previously recorded close event"
+                        )
                 prior_funding = self._conn.execute(
                     "SELECT occurred_at, payload_json FROM ledger_events "
                     "WHERE event_type = 'FUNDING_APPLIED'"
@@ -1098,6 +1111,19 @@ class AccountingLedger:
                             and str(funding_event["occurred_at"]) > timestamp):
                         raise LedgerValidationError(
                             "close timestamp predates an already-recorded funding event"
+                        )
+                prior_close_events = self._conn.execute(
+                    "SELECT occurred_at, payload_json FROM ledger_events "
+                    "WHERE event_type IN ('POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED')"
+                ).fetchall()
+                for prior_close in prior_close_events:
+                    prior_payload = json.loads(prior_close["payload_json"])
+                    if (
+                        prior_payload.get("position_id") == position_id
+                        and str(prior_close["occurred_at"]) > timestamp
+                    ):
+                        raise LedgerValidationError(
+                            "stop-update timestamp predates a previously recorded close event"
                         )
                 prior_stop_updates = self._conn.execute(
                     "SELECT occurred_at, payload_json FROM ledger_events "
@@ -2355,6 +2381,7 @@ class AccountingLedger:
                         "closed_at": None,
                         "last_funding_at": None,
                         "last_stop_update_at": None,
+                        "last_close_at": None,
                     }
                     cash -= fee
                     total_fees += fee
@@ -2368,6 +2395,11 @@ class AccountingLedger:
                     close_at = str(row["occurred_at"])
                     if close_at < position["opened_at"]:
                         raise LedgerIntegrityError("Close event predates position open")
+                    if (
+                        position["last_close_at"] is not None
+                        and close_at < position["last_close_at"]
+                    ):
+                        raise LedgerIntegrityError("Close-event timestamps moved backwards")
                     last_funding_at = position["last_funding_at"]
                     if last_funding_at is not None and close_at < last_funding_at:
                         raise LedgerIntegrityError("Close event predates an applied funding event")
@@ -2466,6 +2498,7 @@ class AccountingLedger:
                     realized += event_net
                     total_fees += exit_fee
                     closed = position["remaining_qty"] == 0
+                    position["last_close_at"] = close_at
                     if bool(payload["closed"]) != closed:
                         raise LedgerIntegrityError("Close-event status does not reconcile")
                     expected_type = "POSITION_CLOSED" if closed else "POSITION_PARTIALLY_CLOSED"
@@ -2490,6 +2523,11 @@ class AccountingLedger:
                     stop_update_at = str(row["occurred_at"])
                     if stop_update_at < position["opened_at"]:
                         raise LedgerIntegrityError("Stop update predates position open")
+                    if (
+                        position["last_close_at"] is not None
+                        and stop_update_at < position["last_close_at"]
+                    ):
+                        raise LedgerIntegrityError("Stop-update timestamp predates a close event")
                     old_raw = payload.get("old_stop_price")
                     old_stop = _decimal(old_raw, "old stop") if old_raw is not None else None
                     new_stop = _decimal(payload["new_stop_price"], "new stop")
