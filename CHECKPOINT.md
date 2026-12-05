@@ -1070,3 +1070,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - This makes partial coverage explicit instead of implying that the exchange returned every candle through the requested end boundary.
 - Added assertions for actual coverage metadata in fetcher and end-to-end report tests.
 - Next: run the expanded cross-version suite, then continue improving portfolio realism and the operator-facing product layers.
+
+- Actual-coverage metadata verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571626920 completed successfully. Python 3.12 and Python 3.15 each passed all 463 tests; both 25/25 concurrency stress loops passed.
+- The end-to-end JSON artifact now records requested and actual historical coverage boundaries separately. No regressions were found.
+- Coverage metadata commit: `7337483cab8597a6d4ec7f578d3fcc5659cc7ce3`.
