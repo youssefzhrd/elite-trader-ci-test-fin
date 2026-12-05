@@ -22,6 +22,9 @@ This is a **public, isolated CI test mirror**, not a release or runnable trading
 - `PaperTradingEngine.execution_health(mark_prices, now)` provides proactive per-position diagnostics: rule availability/freshness and filter values, executable close quantity, suggested per-order close chunks when enabled, residual quantity after step rounding, protective-stop latch, and operator-action requirement. Supply current mark prices to make minimum-notional assessment complete; without a mark, the response reports `notional_check_available=False`.
 - Binance USD-M documents `closePosition=true` for conditional `STOP_MARKET`/`TAKE_PROFIT_MARKET` close-all orders; it cannot be combined with `quantity` or `reduceOnly`. The docs do not state that this bypasses every market filter, so this paper core deliberately does not invent such a bypass. See the [official USDⓈ-M Futures trade documentation](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade).
 
+## Bulk market-data coverage
+- `BinanceUsdMMarketData.get_mark_prices(expected_symbols=...)` and `get_24h_ticker(expected_symbols=...)` can verify a caller-owned scan universe (for example, the active symbols returned by `get_all_symbol_rules()`). Expected symbols are normalized to uppercase; empty or duplicate expected-symbol sets are rejected. If any expected symbol is absent, the entire bulk response is rejected before any returned symbol is marked fresh. Additional symbols returned by Binance are retained. Without `expected_symbols`, the adapter validates every returned record but cannot infer which symbols the caller intended to receive.
+
 ## Run tests
 ```bash
 python -m unittest -v tests_v10_accounting tests_v10_risk tests_v10_execution tests_v10_engine tests_v10_market_data tests_v10_no_live_orders
