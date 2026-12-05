@@ -90,11 +90,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Legacy test hash-chain rebuild correction commit: `e50cb7794bcef9f91702b5ebfbcfb25f7d40bcaf`.
 - Strict per-order and price-level fill schema implementation commit: `2eba39947d0e0b2d67439001b795c765dca28b71`.
 - Strict per-order/price-level schema regression-test commit: `3eaae8e9bc0f593e23329f24a183b06d41464a1d`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542228807
-- Run ID: `47542228807`
+- Consistent per-order fee-rate implementation commit: `5273411ba8b1f15ffb1f0ad4d722f3fb1224b3c3`.
+- Per-order fee-allocation tampering regression-test commit: `882d07d6083aca54109d7b314447400ee4aa4fc7`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542359532
+- Run ID: `47542359532`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 194 unit tests passed on each Python version.
+- 195 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -180,7 +182,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill restart coverage verifies persisted per-order entry/exit fills, idempotent retries, unchanged accounting projections, and final residual closure. Quantity-slice and price-slice tampering are rejected. Legacy entry and close events with `execution_order_fills` removed replay and retry after restart as `ALREADY_RECORDED`; the test fixture rebuilds the full ordered hash chain after simulating older payloads. Replay validation now rejects unknown/missing keys in both per-order records and individual price-level slices, preventing unrecognized data from being silently ignored. Next audit remaining per-order invariants: fee-to-notional consistency where a fee rate is available, zero/partial/full status edge cases, empty slice arrays, and compatibility with legacy chunk metadata.
+1. Multi-chunk partial-fill restart coverage verifies persisted per-order entry/exit fills, idempotent retries, unchanged accounting projections, and final residual closure. Quantity-slice and price-slice tampering are rejected. Legacy entry/close events without `execution_order_fills` replay and retry after restart as `ALREADY_RECORDED`. Strict record and slice schemas reject unknown/missing fields. The ledger now derives the batch's effective fee rate from aggregate fee/notional and verifies every per-order fee uses that same rate; a tampering regression redistributes the aggregate fee across orders while preserving the total and is rejected. Existing integration tests cover FILLED/PARTIAL/UNFILLED orders, including empty slices for unfilled chunks. Next review whether fee-rate validation should explicitly record the simulator fee-rate used in each event for stronger auditability, and inspect other execution/accounting boundaries where aggregate totals may conceal per-order allocation inconsistencies.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
