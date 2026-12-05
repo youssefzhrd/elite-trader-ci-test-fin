@@ -190,6 +190,21 @@ def _shared_ledger_lock(ledger: AccountingLedger) -> threading.RLock:
         return lock
 
 
+def _ledger_atomic_entry(method):
+    """Hold SQLite's cross-process write reservation through approval and entry commit."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        try:
+            with self.ledger.atomic_write():
+                return method(self, *args, **kwargs)
+        except Exception:
+            # The outer transaction may have rolled back a risk snapshot written
+            # during pre-trade checks. Restore this engine to durable state.
+            self._refresh_risk_state_from_ledger()
+            raise
+    return wrapped
+
+
 def _engine_serialized(method):
     """Serialize portfolio checks and mutations across engines sharing one ledger."""
     @wraps(method)
@@ -359,6 +374,7 @@ class PaperTradingEngine:
         return risks
 
     @_engine_serialized
+    @_ledger_atomic_entry
     def open_position(
         self,
         *,
