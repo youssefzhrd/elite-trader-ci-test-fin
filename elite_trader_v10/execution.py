@@ -8,6 +8,9 @@ import math
 from typing import Any, Mapping, Optional
 
 
+PAPER_EXECUTION_MODEL_VERSION = "paper-depth-v1"
+
+
 def _d(value: Any, field: str) -> Decimal:
     try:
         result = value if isinstance(value, Decimal) else Decimal(str(value))
