@@ -217,6 +217,13 @@ class AccountingLedgerTests(unittest.TestCase):
             amount="0.25",
             occurred_at="2026-12-01T00:30:00Z",
         ))
+        with self.assertRaises(LedgerValidationError):
+            ledger.record_funding(
+                event_id="delayed-funding",
+                position_id="position-late-funding",
+                amount="0.25",
+                occurred_at="2026-12-01T00:45:00Z",
+            )
         snapshot = ledger.snapshot({})
         self.assertEqual(snapshot["cash"], "101.23")
         self.assertEqual(snapshot["realized_net_pnl"], "1.23")
