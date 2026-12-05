@@ -96,10 +96,12 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Run intelligence tests with `python -m unittest -v tests_v10_intelligence`.
 
 
-## Six-family strategy proposal engine
-- `StrategyRegistry` contains six separately versioned evaluators: trend following, breakout, pullback, momentum, reversal, and range trading.
-- `StrategyEvaluator` consumes one immutable market context and its matching regime assessment. Each family returns `NO_SIGNAL`, `INSUFFICIENT_EVIDENCE`, or a `PROPOSED` setup with direction, ATR-based stop/targets, evidence, score, and history-evidence status.
-- Missing history is explicitly `UNVALIDATED`; positive historical expectancy is only `EVIDENCE_REVIEW_REQUIRED`, never automatically declared validated. Negative expectancy is explicitly surfaced.
-- Proposals are not orders. They do not set quantity, change portfolio state, approve risk, or invoke the paper engine. Candidate ranking and independent risk approval remain separate future layers.
-- The current six-family rules are deterministic research baselines, not evidence of profitability or autonomous AI learning. Historical evidence must be sourced from audited completed paper trades before any validation claim.
+## Extensible strategy library and controlled discovery
+- The six initial entries are starter examples only, not a strategy count or family limit. `StrategyRegistry` accepts additional versioned strategy IDs and new family labels without changing the core evaluator.
+- Every registered strategy carries its own family, version, description, tags, and source metadata. The catalog can be grouped by family and fingerprinted so changes are auditable.
+- `StrategyEvaluator` evaluates every registered implementation and emits only `NO_SIGNAL`, `INSUFFICIENT_EVIDENCE`, or `PROPOSED`; outputs carry the strategy ID and family. Each strategy has independent evidence history keyed by strategy ID.
+- `StrategyDiscoveryQueue` stores research hypotheses with rationale, required features, target regimes, creator, status, and immutable fingerprint. A hypothesis is not executable code and is not automatically added to the live registry.
+- Discovery, feature engineering, walk-forward/backtest orchestration, multiple-testing controls, promotion/retirement governance, and autonomous research agents are future layers. No candidate should be promoted from an attractive in-sample result alone.
+- Missing history is `UNVALIDATED`; positive expectancy remains `EVIDENCE_REVIEW_REQUIRED`; negative expectancy is explicitly surfaced. All strategies remain proposals only and cannot set quantity, change portfolio state, approve risk, or invoke the paper engine.
+- The starter rules are deterministic research baselines, not evidence of profitability. Historical evidence must come from audited completed paper trades before validation claims.
 - Run strategy tests with `python -m unittest -v tests_v10_strategies`.

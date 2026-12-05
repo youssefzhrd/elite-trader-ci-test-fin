@@ -858,3 +858,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Strategy-family implementation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47566730231 completed successfully on Python 3.12 and Python 3.15. Both interpreters passed all 350 tests; both 25/25 concurrent-entry stress repetitions passed.
 - Strategy tests include the six registry families, bull/bear trend, breakout volume confirmation, EMA pullback, momentum, exhaustion reversal, range extremes, unvalidated/negative historical evidence, malformed evidence, context binding, and proof that outputs expose no order/position action.
 - Strategy implementation commit: `84c7abbb53348d1d21f45f9275943e283da5e894`.
+
+
+## Continuation checkpoint — extensible strategy library and research discovery — 2026-12-05
+- Reframed the six original entries as starter examples only. The registry no longer restricts IDs to those six or restricts family labels to a fixed taxonomy.
+- Strategy definitions now include stable strategy ID, independently versioned implementation, family label, description, tags, and source metadata. The registry supports family filtering and a deterministic catalog fingerprint.
+- Every registered implementation is evaluated independently and its output includes the strategy family. Historical evidence remains keyed to the exact strategy ID, not merely a broad family.
+- Added `StrategyHypothesis` and `StrategyDiscoveryQueue` for structured research proposals: rationale, required features, target regimes, creator, status, and immutable fingerprint. Submitting a hypothesis does not add executable code to the registry or enable trading.
+- Added tests proving registration of additional strategies, creation of entirely new strategy families, catalog fingerprint changes, discovery queue non-execution, duplicate rejection, and invalid ID rejection.
+- Safety boundary: strategy research ideas are data, not executable code. No automatic strategy promotion, order submission, risk approval, or portfolio mutation is added.
+- Remaining major work: candidate aggregation/ranking; audited per-strategy evidence store; feature expansion; reproducible backtest and walk-forward validation; multiple-testing/overfitting controls; promotion/retirement governance; autonomous research agents; full product orchestration and apps.
+- Next engineering task: candidate aggregation across the extensible registry, with deduplication, correlation-aware ranking, explicit rejection records, and no risk approval bypass.

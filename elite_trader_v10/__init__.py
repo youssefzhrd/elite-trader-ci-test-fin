@@ -21,5 +21,5 @@ __all__ = [
     "MarketContext", "MarketContextBuilder", "RegimeAssessment", "RegimeEngine",
 ]
 
-from .strategies import StrategyDefinition, StrategyEvaluation, StrategyEvaluator, StrategyRegistry, STRATEGY_IDS
-__all__ += ["StrategyDefinition", "StrategyEvaluation", "StrategyEvaluator", "StrategyRegistry", "STRATEGY_IDS"]
+from .strategies import (StrategyDefinition, StrategyEvaluation, StrategyEvaluator, StrategyRegistry, StrategyHypothesis, StrategyDiscoveryQueue, INITIAL_STRATEGY_IDS, STRATEGY_IDS)
+__all__ += ["StrategyDefinition", "StrategyEvaluation", "StrategyEvaluator", "StrategyRegistry", "StrategyHypothesis", "StrategyDiscoveryQueue", "INITIAL_STRATEGY_IDS", "STRATEGY_IDS"]

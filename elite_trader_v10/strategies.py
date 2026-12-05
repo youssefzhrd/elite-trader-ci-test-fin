@@ -1,4 +1,4 @@
-"""Six-family strategy evaluation that emits proposals only.
+"""Extensible strategy library and proposal-only evaluation framework.
 
 Strategy outputs never approve risk, size a position, mutate the portfolio, or
 submit orders. Unvalidated ideas remain explicitly marked for paper research.
@@ -14,8 +14,8 @@ from typing import Any, Callable, Mapping, Optional
 
 from .intelligence import MarketContext, RegimeAssessment
 
-STRATEGY_MODEL_VERSION = "six-family-rules-v1"
-STRATEGY_IDS = (
+STRATEGY_MODEL_VERSION = "extensible-registry-rules-v2"
+INITIAL_STRATEGY_IDS = (
     "trend_following",
     "breakout",
     "pullback",
@@ -23,6 +23,8 @@ STRATEGY_IDS = (
     "reversal",
     "range_trading",
 )
+# Backward-compatible name for the original starter set; registry capacity is not limited to it.
+STRATEGY_IDS = INITIAL_STRATEGY_IDS
 VALID_ACTIONS = ("NO_SIGNAL", "INSUFFICIENT_EVIDENCE", "PROPOSED")
 
 
@@ -54,6 +56,10 @@ class StrategyDefinition:
     strategy_id: str
     version: str
     rule: Callable[[MarketContext, RegimeAssessment], tuple[Optional[str], Decimal, tuple[str, ...]]]
+    family: str = "custom"
+    description: str = ""
+    tags: tuple[str, ...] = ()
+    source: str = "built_in_research_baseline"
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,7 @@ class StrategyEvaluation:
     symbol: str
     timeframe: str
     strategy_id: str
+    strategy_family: str
     strategy_version: str
     action: str
     direction: Optional[str]
@@ -150,21 +157,28 @@ class StrategyRegistry:
             return None, Decimal("0"), ("PRICE_NOT_AT_RANGE_EXTREME",)
 
         return [
-            StrategyDefinition("trend_following", "trend-v1", trend),
-            StrategyDefinition("breakout", "breakout-v1", breakout),
-            StrategyDefinition("pullback", "pullback-v1", pullback),
-            StrategyDefinition("momentum", "momentum-v1", momentum),
-            StrategyDefinition("reversal", "reversal-v1", reversal),
-            StrategyDefinition("range_trading", "range-v1", range_trading),
+            StrategyDefinition("trend_following", "trend-v1", trend, "trend", "EMA-aligned directional baseline", ("ema", "trend"), "initial_baseline"),
+            StrategyDefinition("breakout", "breakout-v1", breakout, "breakout", "Regime-confirmed volume breakout baseline", ("volume", "breakout"), "initial_baseline"),
+            StrategyDefinition("pullback", "pullback-v1", pullback, "pullback", "Trend pullback toward fast EMA baseline", ("ema", "retest"), "initial_baseline"),
+            StrategyDefinition("momentum", "momentum-v1", momentum, "momentum", "Five-bar momentum with volume confirmation", ("return", "volume"), "initial_baseline"),
+            StrategyDefinition("reversal", "reversal-v1", reversal, "reversal", "Exhaustion wick-rejection baseline", ("wick", "exhaustion"), "initial_baseline"),
+            StrategyDefinition("range_trading", "range-v1", range_trading, "mean_reversion", "Sideways-range extreme baseline", ("range", "mean_reversion"), "initial_baseline"),
         ]
 
     def register(self, definition: StrategyDefinition) -> None:
         if not isinstance(definition, StrategyDefinition):
             raise TypeError("definition must be a StrategyDefinition")
-        if definition.strategy_id not in STRATEGY_IDS:
-            raise ValueError("unsupported strategy family")
+        import re
+        if not isinstance(definition.strategy_id, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", definition.strategy_id):
+            raise ValueError("strategy_id must be a stable lowercase identifier")
+        if not isinstance(definition.family, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", definition.family):
+            raise ValueError("strategy family must be a stable lowercase identifier")
         if not isinstance(definition.version, str) or not definition.version.strip():
             raise ValueError("strategy version must be non-empty")
+        if not isinstance(definition.description, str) or not isinstance(definition.source, str):
+            raise ValueError("strategy description and source must be strings")
+        if not isinstance(definition.tags, tuple) or any(not isinstance(tag, str) or not tag.strip() for tag in definition.tags):
+            raise ValueError("strategy tags must be a tuple of non-empty strings")
         if not callable(definition.rule):
             raise TypeError("strategy rule must be callable")
         if definition.strategy_id in self._definitions:
@@ -175,9 +189,73 @@ class StrategyRegistry:
     def definitions(self) -> Mapping[str, StrategyDefinition]:
         return MappingProxyType(dict(self._definitions))
 
+    def by_family(self, family: str) -> tuple[StrategyDefinition, ...]:
+        return tuple(item for item in self._definitions.values() if item.family == family)
+
+    def catalog_fingerprint(self) -> str:
+        return _fingerprint({
+            key: {"version": item.version, "family": item.family,
+                  "description": item.description, "tags": item.tags, "source": item.source}
+            for key, item in self._definitions.items()
+        })
+
+
+@dataclass(frozen=True)
+class StrategyHypothesis:
+    """A research idea only; it contains no executable strategy code."""
+    hypothesis_id: str
+    strategy_id: str
+    family: str
+    title: str
+    rationale: str
+    required_features: tuple[str, ...]
+    target_regimes: tuple[str, ...]
+    created_by: str
+    status: str = "PROPOSED"
+    fingerprint: str = ""
+
+
+class StrategyDiscoveryQueue:
+    """Collects hypotheses for controlled research; never auto-registers or executes them."""
+
+    VALID_STATUSES = ("PROPOSED", "RESEARCHING", "BACKTEST_REQUIRED", "REJECTED", "APPROVED_FOR_IMPLEMENTATION")
+
+    def __init__(self) -> None:
+        self._items: dict[str, StrategyHypothesis] = {}
+
+    def submit(self, hypothesis: StrategyHypothesis) -> StrategyHypothesis:
+        import re
+        if not isinstance(hypothesis, StrategyHypothesis):
+            raise TypeError("hypothesis must be a StrategyHypothesis")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", hypothesis.strategy_id):
+            raise ValueError("hypothesis strategy_id must be a stable lowercase identifier")
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", hypothesis.family):
+            raise ValueError("hypothesis family must be a stable lowercase identifier")
+        if not hypothesis.title.strip() or not hypothesis.rationale.strip() or not hypothesis.created_by.strip():
+            raise ValueError("hypothesis title, rationale, and creator are required")
+        if not hypothesis.required_features or any(not x.strip() for x in hypothesis.required_features):
+            raise ValueError("hypothesis must specify required features")
+        if hypothesis.status != "PROPOSED":
+            raise ValueError("new hypotheses must start in PROPOSED status")
+        if hypothesis.hypothesis_id in self._items:
+            raise ValueError("duplicate hypothesis_id")
+        fingerprint = _fingerprint({
+            "strategy_id": hypothesis.strategy_id, "family": hypothesis.family,
+            "title": hypothesis.title, "rationale": hypothesis.rationale,
+            "required_features": hypothesis.required_features,
+            "target_regimes": hypothesis.target_regimes, "created_by": hypothesis.created_by,
+        })
+        stored = StrategyHypothesis(**{**hypothesis.__dict__, "fingerprint": fingerprint})
+        self._items[stored.hypothesis_id] = stored
+        return stored
+
+    @property
+    def items(self) -> Mapping[str, StrategyHypothesis]:
+        return MappingProxyType(dict(self._items))
+
 
 class StrategyEvaluator:
-    """Evaluate six independent families and return proposals without execution."""
+    """Evaluate every registered strategy and return proposals without execution."""
 
     def __init__(
         self,
@@ -199,7 +277,7 @@ class StrategyEvaluator:
         if history is None:
             return 0, None
         if not isinstance(history, Mapping):
-            raise ValueError("history must be a mapping keyed by strategy family")
+            raise ValueError("history must be a mapping keyed by strategy_id")
         item = history.get(strategy_id, {})
         if not isinstance(item, Mapping):
             raise ValueError(f"history for {strategy_id} must be a mapping")
@@ -287,6 +365,7 @@ class StrategyEvaluator:
             "context_id": context.context_id,
             "regime_assessment_id": regime.assessment_id,
             "strategy_id": definition.strategy_id,
+            "strategy_family": definition.family,
             "strategy_version": definition.version,
             "action": action,
             "direction": direction,
@@ -302,6 +381,7 @@ class StrategyEvaluator:
             symbol=context.symbol,
             timeframe=context.timeframe,
             strategy_id=definition.strategy_id,
+            strategy_family=definition.family,
             strategy_version=definition.version,
             action=action,
             direction=direction,

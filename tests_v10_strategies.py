@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from elite_trader_v10.intelligence import MarketContextBuilder, RegimeEngine
 from elite_trader_v10.strategies import (
-    STRATEGY_IDS, StrategyEvaluator, StrategyRegistry,
+    INITIAL_STRATEGY_IDS, StrategyDefinition, StrategyDiscoveryQueue, StrategyEvaluator, StrategyHypothesis, StrategyRegistry,
 )
 from tests_v10_intelligence import make_candles, make_cycle
 
@@ -17,10 +17,69 @@ class StrategyEvaluatorTests(unittest.TestCase):
         regime = RegimeEngine().assess(context)
         return context, regime, StrategyEvaluator().evaluate_all(context, regime)
 
-    def test_registry_contains_exactly_six_required_families(self):
+    def test_initial_registry_has_six_starter_examples_not_a_fixed_limit(self):
         registry = StrategyRegistry()
-        self.assertEqual(tuple(registry.definitions), STRATEGY_IDS)
+        self.assertEqual(tuple(registry.definitions), INITIAL_STRATEGY_IDS)
         self.assertEqual(len(registry.definitions), 6)
+
+    def test_registry_accepts_additional_strategy_ids_and_families(self):
+        registry = StrategyRegistry()
+        before = registry.catalog_fingerprint()
+        rule = lambda context, regime: ("LONG", Decimal("0.65"), ("EMA_CROSSOVER",))
+        registry.register(StrategyDefinition(
+            "ema_crossover_variant", "ema-cross-v1", rule,
+            "trend", "Independent EMA crossover variant", ("ema_fast", "ema_slow"),
+            "research_candidate",
+        ))
+        self.assertEqual(len(registry.definitions), 7)
+        self.assertEqual(len(registry.by_family("trend")), 2)
+        self.assertNotEqual(registry.catalog_fingerprint(), before)
+        self.assertEqual(registry.definitions["ema_crossover_variant"].family, "trend")
+
+    def test_registry_accepts_a_new_family_not_in_the_starter_taxonomy(self):
+        registry = StrategyRegistry()
+        registry.register(StrategyDefinition(
+            "funding_basis_reversion", "funding-v1",
+            lambda context, regime: (None, Decimal("0"), ("NO_FUNDING_EDGE",)),
+            "funding_arbitrage", "Research-only funding basis strategy",
+            ("funding_rate", "basis"), "research_candidate",
+        ))
+        self.assertEqual(len(registry.by_family("funding_arbitrage")), 1)
+
+    def test_discovery_queue_records_hypotheses_without_executing_or_registering(self):
+        registry = StrategyRegistry()
+        queue = StrategyDiscoveryQueue()
+        hypothesis = StrategyHypothesis(
+            "hyp-001", "donchian_breakout", "breakout",
+            "Donchian channel breakout",
+            "Test channel breaks with volume expansion and regime confirmation",
+            ("donchian_high_20", "volume_ratio_20"), ("BULL_TREND", "BEAR_TREND"),
+            "research_agent",
+        )
+        stored = queue.submit(hypothesis)
+        self.assertTrue(stored.fingerprint)
+        self.assertEqual(stored.status, "PROPOSED")
+        self.assertIn("hyp-001", queue.items)
+        self.assertNotIn("donchian_breakout", registry.definitions)
+
+    def test_discovery_queue_rejects_duplicate_hypothesis_ids(self):
+        queue = StrategyDiscoveryQueue()
+        hypothesis = StrategyHypothesis(
+            "hyp-dup", "vwap_reversion", "mean_reversion", "VWAP reversion",
+            "Research VWAP deviation reversion", ("vwap_distance",), ("SIDEWAYS",),
+            "research_agent",
+        )
+        queue.submit(hypothesis)
+        with self.assertRaises(ValueError):
+            queue.submit(hypothesis)
+
+    def test_registry_rejects_invalid_strategy_identifiers(self):
+        registry = StrategyRegistry()
+        with self.assertRaises(ValueError):
+            registry.register(StrategyDefinition(
+                "Bad Name", "v1", lambda context, regime: (None, Decimal("0"), ()),
+                "custom",
+            ))
 
     def test_bull_trend_produces_trend_following_proposal_only(self):
         context, regime, results = self._evaluate("bull")
