@@ -708,3 +708,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47562423631 — Python 3.12 and 3.15 each passed 302 tests and 25/25 concurrency stress repetitions.
 - Commits: captured-book write uniqueness test `796113490aa53933eebba881a73cf2ece060cc94`; close transaction rollback test `554a4cffae5563487f9bcd7fd94195acd737d018`.
 - Current audit status: close and stop write/replay ordering, trigger/close transaction atomicity, same-book deduplication, cross-connection serialization, event-ID idempotency, execution-context uniqueness, and rollback recovery now have targeted tests. The next stage is a final complete isolated-core regression and static paper-only audit, followed by review of any remaining gaps rather than claiming the full trading product is complete.
+
+
+## Final isolated-core regression and static safety audit — 2026-12-05
+- Completed the full workflow from the current checkpoint commit: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47562482700
+- Both supported CI runtimes passed: Python 3.12 **302/302 tests**, Python 3.15 **302/302 tests**; both also passed the 25-iteration concurrent-entry risk-budget stress test.
+- The workflow compiles every runtime/test module, runs all accounting, risk, execution, engine, market-data, and paper-only static-guard tests, then repeats the concurrent-entry stress test 25 times.
+- Static paper-only audit remains green: the runtime package contains no direct exchange order-submission interface, API credential configuration, or direct HTTP client import path; CI rejects known order-submission calls and direct HTTP client imports.
+- The test mirror remains an isolated paper-core validation repository, not a complete runnable trading product. Its explicit current execution limitation is one position per symbol per captured order-book snapshot (fairly rotated across fresh snapshots), rather than a simultaneous multi-position batch allocator.
+- Next workstream: add end-to-end adapter-to-engine integration coverage using only mocked/public-market-data interfaces: exchange metadata and freshness -> symbol rules/order book/mark -> rules-aware simulator -> risk-governed paper entry/exit -> ledger replay. This validates module boundaries as one coherent paper pipeline before expanding strategy intelligence or app integration.
