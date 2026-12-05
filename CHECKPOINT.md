@@ -1034,3 +1034,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The wrapper explicitly marks `portfolio_simulated=False`; no shared capital, cross-symbol risk/correlation, or portfolio drawdown is modeled. It never auto-promotes strategies.
 - Added tests for stop-gap execution, multi-symbol combined validation, independent replay declaration, and cross-symbol unique trade IDs.
 - Next: extend realistic replay execution with funding/market frictions and portfolio-aware simulation, then connect real historical data ingestion with source/timeframe integrity metadata. Preserve paper-only operation.
+
+- Hardened replay and multi-symbol validation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571081314 completed successfully. Python 3.12 and Python 3.15 each passed all 453 tests; both 25/25 concurrency stress loops passed.
+- Added regression coverage for worse-open stop-gap fills, combined multi-symbol walk-forward reporting, cross-symbol unique trade IDs, and explicit non-portfolio semantics. No implementation failures remain from this verification run.
+- Hardening/wrapper commit: `769cae44bb5b9210f1930fee0d9eac31ce62b679`.
