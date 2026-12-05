@@ -6,6 +6,7 @@ from decimal import Decimal
 import json
 import os
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -2330,6 +2331,57 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(recovered_close["payload"]["close_all"])
         self.assertEqual(
             Decimal(recovered_close["payload"]["requested_qty"]), Decimal("1")
+        )
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_concurrent_protective_stop_sweeps_do_not_reuse_same_book_depth(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="concurrent-stop-open", position_id="concurrent-stop-position",
+            symbol="BTCUSDT", side="LONG", qty="4", entry_price="100",
+            entry_fee="0.2", stop_price="98", occurred_at=self.now.isoformat(),
+        )
+        partial_execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                taker_fee_rate="0.0005", max_spread_bps="20",
+                max_slippage_bps="50", max_book_age_ms=1000,
+                assumed_latency_ms=0, depth_participation_rate="0.25",
+            )
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), partial_execution)
+        shared_book = self.make_book(
+            bids=[("97.95", "4")], asks=[("98.05", "4")], mark="97.5"
+        )
+        barrier = threading.Barrier(2)
+
+        def sweep():
+            barrier.wait()
+            return engine.process_protective_stops(
+                mark_prices={"BTCUSDT": "97.5"},
+                books_by_symbol={"BTCUSDT": shared_book},
+                market_data_fresh=True,
+                at=self.now,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: sweep(), range(2)))
+        self.assertEqual([len(result) for result in results], [1, 1])
+        close_events = [
+            event for event in ledger.events()
+            if event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
+            and event["payload"].get("position_id") == "concurrent-stop-position"
+        ]
+        trigger_events = [
+            event for event in ledger.events()
+            if event["event_type"] == "POSITION_STOP_UPDATED"
+            and event["payload"].get("position_id") == "concurrent-stop-position"
+            and event["payload"].get("reason") == "PROTECTIVE_STOP_TRIGGERED"
+        ]
+        self.assertEqual(len(close_events), 1)
+        self.assertEqual(len(trigger_events), 1)
+        self.assertEqual(
+            ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]["remaining_qty"],
+            "3",
         )
         self.assertTrue(ledger.verify_integrity())
 
