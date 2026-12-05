@@ -1189,7 +1189,12 @@ class PaperTradingEngineTests(unittest.TestCase):
             at=entry_at,
         )
         self.assertTrue(opened.accepted, opened.reason)
-        self.assertEqual(opened.fill.status, "FILLED")
+        # The requested notional produces a fractional quantity that must be
+        # floored to the exchange's 0.01 market step, leaving an explicit remainder.
+        self.assertEqual(opened.fill.status, "PARTIAL")
+        self.assertLess(opened.fill.filled_qty, opened.fill.requested_qty)
+        self.assertEqual(opened.fill.filled_qty, opened.fill.executable_qty)
+        self.assertGreater(opened.fill.unfilled_qty, 0)
         self.assertTrue(health.can_manage_position("BTCUSDT", entry_at))
 
         close_at = datetime.now(timezone.utc)
