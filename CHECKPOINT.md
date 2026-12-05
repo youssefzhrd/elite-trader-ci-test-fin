@@ -501,3 +501,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Guard commit: `45af43bd4d9d07d7bce4a649a247ac8a11565028`.
 - Safety posture remains public market data + simulated fills only; no real orders or API keys.
 - Next: audit candle/kline ingestion for timestamp alignment, duplicate/out-of-order bars, gaps, incomplete current candles, and recovery behavior before those bars reach strategy logic.
+
+
+## Latest continuation checkpoint — candle/kline ingestion integrity — 2026-12-05
+- Audited kline parsing and found that arbitrary syntactically valid intervals were accepted, open times were not checked against exchange interval boundaries, and the explicit `closed_only=False` path could feed the future candle close timestamp into freshness tracking, causing a live in-progress candle to be treated as future-dated.
+- Restricted the adapter to supported USD-M intervals (1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d, 1w, 1M).
+- Added UTC interval-boundary validation: fixed-duration minute/hour/day bars align to their interval epoch boundary, weekly bars open Monday at 00:00 UTC, and monthly bars open on day one at 00:00 UTC. Expected close-time duration, strict chronological order, gap-free coverage, positive timestamps, future-open rejection, and response count <= requested limit are enforced.
+- Every returned candle now includes `is_closed`. Default behavior still excludes the current incomplete candle. With explicit `closed_only=False`, the in-progress candle is returned and freshness is anchored to the receive-time snapshot, not the candle's future close time.
+- Added tests for live incomplete candle freshness, closed-candle status, misaligned opens, unsupported intervals, and excess response rows. Existing tests continue to cover duplicate/out-of-order bars, gaps, malformed OHLCV, stale candles, and monthly close boundaries.
+- README documents candle semantics and recommends closed candles unless live-bar recalculation is explicitly handled.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47554246537 — Python 3.12 and 3.15 each passed 265 tests and 25/25 concurrency stress repetitions.
+- Commits: interval/alignment/live-candle validation `fed8765ea6990bf72bbcb67fca06374bfdc1d9db`; kline boundary tests `4303ee4ca34c4ed063b410871ecd347433bdebe6`; aligned fixtures `b4f0ed08a7c1d09f09aad18a7c95bcc9e754340d`; live-candle fixture correction `6b6efeec1314dcb30df4f2f6999ea61b72367f1c`; README `a965d7bfa588f812c781bca6236031b4c70a10fd`; closed-candle assertion `76ced630827ec6c24770f8311671feea6c905e13`.
+- Next: audit market-data channel freshness and cross-endpoint consistency: bulk versus per-symbol ticker/mark responses, exchange timestamps versus receive times, out-of-order successes/failures, and whether one healthy channel can mask another stale channel.
