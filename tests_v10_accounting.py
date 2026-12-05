@@ -1501,6 +1501,60 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertIsNone(no_expectations["coverage_complete"])
         self.assertFalse(no_expectations["gap_detection_supported"])
 
+    def test_funding_observation_requires_positive_supported_millisecond_timestamp(self):
+        ledger = self.make_ledger("100")
+        for invalid in (0, -1, True):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                LedgerValidationError, "positive integer"
+            ):
+                ledger.record_funding_observation(
+                    event_id=f"BTCUSDT:{invalid}", symbol="BTCUSDT",
+                    funding_time_ms=invalid, funding_rate="0.001",
+                    mark_price="100", rate_type="Regular",
+                )
+        huge = 10 ** 1000
+        with self.assertRaisesRegex(LedgerValidationError, "outside the supported timestamp range"):
+            ledger.record_funding_observation(
+                event_id=f"BTCUSDT:{huge}", symbol="BTCUSDT",
+                funding_time_ms=huge, funding_rate="0.001",
+                mark_price="100", rate_type="Regular",
+            )
+
+    def test_funding_observation_preserves_exact_millisecond_timestamp(self):
+        ledger = self.make_ledger("100")
+        event_time = datetime(2026, 12, 5, 12, 0, 10, 123000, tzinfo=timezone.utc)
+        funding_ms = int(event_time.timestamp() * 1000)
+        event_id = f"BTCUSDT:{funding_ms}"
+        ledger.record_funding_observation(
+            event_id=event_id, symbol="BTCUSDT",
+            funding_time_ms=funding_ms, funding_rate="0.001",
+            mark_price="100", rate_type="Regular",
+        )
+        self.assertEqual(
+            ledger.get_event(event_id)["occurred_at"],
+            "2026-12-05T12:00:10.123000Z",
+        )
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_legacy_funding_retry_normalizes_equivalent_timezones(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="timezone-funding-open", position_id="timezone-funding-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", occurred_at="2026-12-05T12:00:00Z",
+        )
+        self.assertTrue(ledger.record_funding(
+            event_id="timezone-funding-event", amount="-0.1",
+            position_id="timezone-funding-position",
+            occurred_at="2026-12-05T14:00:10+02:00",
+        ))
+        self.assertFalse(ledger.record_funding(
+            event_id="timezone-funding-event", amount="-0.1",
+            position_id="timezone-funding-position",
+            occurred_at="2026-12-05T12:00:10Z",
+        ))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_funding_observation_requires_deterministic_source_event_id(self):
         ledger = self.make_ledger("100")
         with self.assertRaisesRegex(LedgerValidationError, "must match SYMBOL:fundingTime"):
