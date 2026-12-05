@@ -45,6 +45,44 @@ def _decimal(value: Any, field: str) -> Decimal:
 def _fmt(value: Decimal) -> str:
     return format(value, "f")
 
+def _normalize_settled_funding_details(
+    value: Any,
+    *,
+    expected_signed_qty: Decimal,
+    expected_cash_flow: Decimal,
+    error_type: type[Exception] = LedgerValidationError,
+) -> dict[str, str]:
+    """Validate immutable exchange settlement metadata against ledger exposure."""
+    fields = {"funding_rate", "mark_price", "rate_type", "signed_position_qty", "cash_flow"}
+    if not isinstance(value, Mapping) or set(value.keys()) != fields:
+        raise error_type("settlement_details has unknown or missing fields")
+    try:
+        rate = _decimal(value.get("funding_rate"), "settled funding rate")
+        mark = _decimal(value.get("mark_price"), "funding event mark price")
+        signed_qty = _decimal(value.get("signed_position_qty"), "funding signed position quantity")
+        cash_flow = _decimal(value.get("cash_flow"), "settled funding cash flow")
+    except LedgerValidationError as exc:
+        raise error_type("settlement_details contains invalid decimal metadata") from exc
+    rate_type = value.get("rate_type")
+    if rate_type not in ("Regular", "Special"):
+        raise error_type("settlement_details rate_type must be Regular or Special")
+    if mark <= 0 or signed_qty == 0:
+        raise error_type("settlement_details mark price and signed quantity must be valid")
+    if signed_qty != expected_signed_qty:
+        raise error_type("settlement_details quantity does not match ledger exposure at settlement")
+    calculated = -(signed_qty * mark * rate)
+    if cash_flow != calculated or cash_flow != expected_cash_flow:
+        raise error_type("settlement_details cash flow does not reconcile with rate, mark, quantity, and amount")
+    return {
+        "funding_rate": _fmt(rate),
+        "mark_price": _fmt(mark),
+        "rate_type": rate_type,
+        "signed_position_qty": _fmt(signed_qty),
+        "cash_flow": _fmt(cash_flow),
+    }
+
+
+
 
 def _normalize_execution_chunks(
     value: Any,
@@ -1224,10 +1262,13 @@ class AccountingLedger:
         amount: Any,
         position_id: Optional[str] = None,
         occurred_at: Optional[str] = None,
+        settlement_details: Optional[Mapping[str, Any]] = None,
     ) -> bool:
-        """Record signed funding cash flow; positive is received, negative is paid."""
+        """Record signed funding cash flow; optionally verify exchange settlement metadata."""
         funding = _decimal(amount, "funding amount")
         timestamp = _utc_iso(occurred_at)
+        if settlement_details is not None and position_id is None:
+            raise LedgerValidationError("settled funding metadata requires a position_id")
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -1239,6 +1280,8 @@ class AccountingLedger:
                         "amount": _fmt(funding),
                         "cash_delta": _fmt(funding),
                     }
+                    if settlement_details is not None:
+                        duplicate_payload["settlement_details"] = dict(settlement_details)
                     if existing_type == "FUNDING_APPLIED" and existing_payload == duplicate_payload:
                         existing_timestamp = self._conn.execute(
                             "SELECT occurred_at FROM ledger_events WHERE event_id = ?",
@@ -1266,6 +1309,16 @@ class AccountingLedger:
                         raise LedgerValidationError("funding timestamp follows position close")
                     if row["status"] not in ("OPEN", "CLOSED"):
                         raise LedgerValidationError("funding position has an invalid status")
+                    normalized_settlement = None
+                    if settlement_details is not None:
+                        signed_qty = self.signed_position_quantity_at(
+                            position_id=position_id, at=timestamp
+                        )
+                        normalized_settlement = _normalize_settled_funding_details(
+                            settlement_details,
+                            expected_signed_qty=signed_qty,
+                            expected_cash_flow=funding,
+                        )
                     new_funding = _decimal(row["funding_total"], "funding_total") + funding
                     self._conn.execute(
                         "UPDATE positions SET funding_total = ? WHERE position_id = ?",
@@ -1276,6 +1329,8 @@ class AccountingLedger:
                     "amount": _fmt(funding),
                     "cash_delta": _fmt(funding),
                 }
+                if settlement_details is not None:
+                    payload["settlement_details"] = normalized_settlement
                 self._insert_event_locked(event_id, "FUNDING_APPLIED", payload, timestamp)
                 state = self._conn.execute(
                     """
@@ -1883,6 +1938,24 @@ class AccountingLedger:
                     if _decimal(payload["cash_delta"], "funding cash_delta") != amount:
                         raise LedgerIntegrityError("Funding cash delta does not reconcile")
                     position_id = payload.get("position_id")
+                    settlement_details = payload.get("settlement_details")
+                    if settlement_details is not None:
+                        if position_id is None:
+                            raise LedgerIntegrityError("Settled funding metadata requires a position")
+                        try:
+                            historical_qty = self.signed_position_quantity_at(
+                                position_id=str(position_id), at=str(row["occurred_at"])
+                            )
+                        except LedgerValidationError as exc:
+                            raise LedgerIntegrityError(
+                                "Settled funding timestamp has no unambiguous open position"
+                            ) from exc
+                        _normalize_settled_funding_details(
+                            settlement_details,
+                            expected_signed_qty=historical_qty,
+                            expected_cash_flow=amount,
+                            error_type=LedgerIntegrityError,
+                        )
                     if position_id is not None:
                         position = replayed_positions.get(str(position_id))
                         if position is None:
