@@ -1938,6 +1938,9 @@ class PaperTradingEngineTests(unittest.TestCase):
         event = ledger.get_event("entry-full-book-context")
         market_snapshot = event["payload"]["execution_context"]["market_snapshot"]
         self.assertEqual(market_snapshot["symbol"], "BTCUSDT")
+        self.assertEqual(
+            market_snapshot["mark_price_at"], market_snapshot["captured_at"]
+        )
         self.assertEqual(len(market_snapshot["bids"]), 2)
         self.assertEqual(len(market_snapshot["asks"]), 2)
         changed_book = self.make_book(
