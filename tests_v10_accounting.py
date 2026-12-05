@@ -1425,6 +1425,38 @@ class AccountingLedgerTests(unittest.TestCase):
         )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_stop_update_cannot_be_backdated_before_an_existing_partial_close(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="stop-backdate-open", position_id="stop-backdate-position",
+            symbol="BTCUSDT", side="LONG", qty="2", entry_price="100",
+            entry_fee="0", stop_price="98",
+            occurred_at="2026-12-05T12:00:00Z",
+        )
+        ledger.record_position_close(
+            event_id="stop-backdate-partial-close",
+            position_id="stop-backdate-position",
+            qty="1", exit_price="101",
+            occurred_at="2026-12-05T12:00:20Z",
+        )
+        with self.assertRaisesRegex(
+            LedgerValidationError,
+            "stop-update timestamp predates a previously recorded close event",
+        ):
+            ledger.record_position_stop_update(
+                event_id="stop-backdated-after-close",
+                position_id="stop-backdate-position",
+                new_stop_price="99", reason="trailing",
+                occurred_at="2026-12-05T12:00:19Z",
+            )
+        self.assertTrue(ledger.record_position_stop_update(
+            event_id="stop-after-partial-close",
+            position_id="stop-backdate-position",
+            new_stop_price="99", reason="trailing",
+            occurred_at="2026-12-05T12:00:21Z",
+        ))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_entry_fee_cannot_overdraw_account_cash(self):
         ledger = self.make_ledger("0.05")
         with self.assertRaises(LedgerValidationError):
