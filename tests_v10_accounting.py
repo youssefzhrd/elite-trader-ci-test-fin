@@ -125,6 +125,9 @@ class AccountingLedgerTests(unittest.TestCase):
         legacy_payload = dict(event["payload"])
         legacy_payload.pop("execution_chunks", None)
         with ledger._lock:
+            # Simulate a historical pre-chunk-metadata database for this migration test.
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
             ledger._conn.execute("BEGIN IMMEDIATE")
             ledger._conn.execute(
                 "DELETE FROM ledger_events WHERE event_id = ?",
