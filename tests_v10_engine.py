@@ -320,6 +320,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(len(blocked), 1)
         self.assertFalse(blocked[0].accepted)
         self.assertEqual(blocked[0].reason, "SYMBOL_RULES_STALE")
+        self.assertFalse(blocked[0].operator_action_required)
         latched = ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]
         self.assertEqual(latched["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
 
@@ -347,6 +348,40 @@ class PaperTradingEngineTests(unittest.TestCase):
             and event["payload"].get("position_id") == "rules-refresh-stop-position"
         )
         self.assertTrue(close_event["payload"]["close_all"])
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_missing_symbol_rules_on_close_is_flagged_for_operator_action(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="missing-rules-close-open",
+            position_id="missing-rules-close-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                require_symbol_rules=True,
+            )
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        result = engine.close_position(
+            event_id="missing-rules-close",
+            position_id="missing-rules-close-position",
+            book=self.make_book(),
+            mark_prices={"BTCUSDT": "100"},
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "SYMBOL_RULES_UNAVAILABLE")
+        self.assertTrue(result.operator_action_required)
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
         self.assertTrue(ledger.verify_integrity())
 
     def test_required_symbol_rules_fail_before_entry_risk_state_mutation(self):
