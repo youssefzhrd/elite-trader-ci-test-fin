@@ -1651,6 +1651,38 @@ class PaperTradingEngineTests(unittest.TestCase):
             requested_notional="10", correlated_open_count=0, at=self.now,
         )
         self.assertTrue(btc.accepted, btc.reason)
+        same_policy_restart = PaperTradingEngine(
+            ledger,
+            RiskGovernor(RiskConfig(initial_balance="100", correlation_limit=1)),
+            self.execution,
+            correlation_groups={
+                "BTCUSDT": "MAJOR",
+                "ETHUSDT": "MAJOR",
+                "SOLUSDT": "ALT",
+            },
+        )
+        self.assertEqual(
+            dict(same_policy_restart.correlation_groups),
+            dict(engine.correlation_groups),
+        )
+        with self.assertRaisesRegex(
+            LedgerValidationError, "correlation policy configuration conflicts"
+        ):
+            PaperTradingEngine(
+                ledger,
+                RiskGovernor(RiskConfig(initial_balance="100", correlation_limit=1)),
+                self.execution,
+                correlation_groups={
+                    "BTCUSDT": "ALT",
+                    "ETHUSDT": "MAJOR",
+                    "SOLUSDT": "ALT",
+                },
+            )
+        with self.assertRaisesRegex(ValueError, "cannot be disabled"):
+            PaperTradingEngine(
+                ledger, RiskGovernor(RiskConfig(initial_balance="100")),
+                self.execution,
+            )
         eth = engine.open_position(
             event_id="derived-correlation-eth", position_id="derived-correlation-eth",
             book=self.make_book(
@@ -1678,8 +1710,16 @@ class PaperTradingEngineTests(unittest.TestCase):
             at=self.now + timedelta(milliseconds=200),
         )
         self.assertTrue(sol.accepted, sol.reason)
+        missing_path = os.path.join(self.temp.name, "missing-correlation.sqlite3")
+        missing_ledger = AccountingLedger(
+            missing_path, "missing-correlation-account", "100"
+        )
+        self.addCleanup(missing_ledger.close)
+        missing_risk = RiskGovernor(RiskConfig(
+            initial_balance="100", correlation_limit=1,
+        ))
         missing_group = PaperTradingEngine(
-            ledger, risk, self.execution,
+            missing_ledger, missing_risk, self.execution,
             correlation_groups={"BTCUSDT": "MAJOR", "SOLUSDT": "ALT"},
         )
         unknown = missing_group.open_position(
@@ -1697,6 +1737,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertFalse(unknown.accepted)
         self.assertEqual(unknown.reason, "CORRELATION_GROUP_UNAVAILABLE")
         self.assertTrue(ledger.verify_integrity())
+        self.assertTrue(missing_ledger.verify_integrity())
 
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
