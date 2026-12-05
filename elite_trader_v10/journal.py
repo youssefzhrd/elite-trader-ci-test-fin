@@ -304,18 +304,25 @@ class DecisionJournal:
                 row_payload = json.loads(row["payload_json"])
                 row_engine_event_id = row_payload.get("engine_event_id")
                 if not isinstance(row_engine_event_id, str) or not row_engine_event_id:
-                    continue
+                    raise JournalIntegrityError(
+                        "paper execution journal event is missing engine_event_id"
+                    )
                 if row["event_type"] == "PAPER_EXECUTION_REQUEST":
+                    if row["event_id"] != f"paper-request:{row_engine_event_id}":
+                        raise JournalIntegrityError(
+                            "paper execution request event_id does not match engine_event_id"
+                        )
                     if row_engine_event_id in requests:
                         raise JournalIntegrityError(
                             "multiple paper execution requests use the same engine_event_id"
                         )
                     requests[row_engine_event_id] = str(row["event_id"])
-                elif (
-                    row["event_type"] == "PAPER_EXECUTION_RESULT"
-                    and row["event_id"] == f"paper-result:{row_engine_event_id}"
-                ):
+                elif row["event_id"] == f"paper-result:{row_engine_event_id}":
                     completed.add(row_engine_event_id)
+                elif row["event_id"] != f"paper-preflight:{row_engine_event_id}":
+                    raise JournalIntegrityError(
+                        "paper execution result event_id does not match engine_event_id"
+                    )
             pending = set(requests) - completed
             if pending:
                 raise JournalConflictError(
@@ -360,8 +367,14 @@ class DecisionJournal:
             event = self._row_to_event(row)
             engine_event_id = event.payload.get("engine_event_id")
             if not isinstance(engine_event_id, str) or not engine_event_id:
-                continue
+                raise JournalIntegrityError(
+                    "paper execution journal event is missing engine_event_id"
+                )
             if event.event_type == "PAPER_EXECUTION_REQUEST":
+                if event.event_id != f"paper-request:{engine_event_id}":
+                    raise JournalIntegrityError(
+                        "paper execution request event_id does not match engine_event_id"
+                    )
                 if engine_event_id in requests:
                     raise JournalIntegrityError(
                         "multiple paper execution requests use the same engine_event_id"
@@ -369,6 +382,10 @@ class DecisionJournal:
                 requests[engine_event_id] = event
             elif event.event_id == f"paper-result:{engine_event_id}":
                 completed.add(engine_event_id)
+            elif event.event_id != f"paper-preflight:{engine_event_id}":
+                raise JournalIntegrityError(
+                    "paper execution result event_id does not match engine_event_id"
+                )
         return tuple(
             requests[key] for key in sorted(requests) if key not in completed
         )
