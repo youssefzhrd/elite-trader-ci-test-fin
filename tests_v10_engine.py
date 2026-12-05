@@ -711,6 +711,14 @@ class PaperTradingEngineTests(unittest.TestCase):
         final = ledger.snapshot({})
         self.assertEqual(final["open_position_count"], 0)
         self.assertEqual(final["cash"], "97.851025")
+        close_event = next(
+            event for event in ledger.events()
+            if event["event_type"] == "POSITION_CLOSED"
+        )
+        self.assertTrue(close_event["payload"]["close_all"])
+        self.assertEqual(
+            Decimal(close_event["payload"]["requested_qty"]), Decimal("1")
+        )
         self.assertTrue(ledger.verify_integrity())
 
     def test_missing_protective_exit_book_latch_survives_engine_restart(self):
