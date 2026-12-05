@@ -1,6 +1,7 @@
 """Tests for immutable v10 risk controls."""
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import unittest
 
