@@ -2862,7 +2862,7 @@ class AccountingLedgerTests(unittest.TestCase):
             )
             ledger._conn.execute("COMMIT")
         with self.assertRaisesRegex(
-            LedgerIntegrityError, "same-timestamp monotonicity failed"
+            LedgerIntegrityError, "same-timestamp risk-state equity cannot improve"
         ):
             ledger.verify_integrity()
 
