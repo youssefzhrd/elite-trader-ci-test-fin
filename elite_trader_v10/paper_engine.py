@@ -50,6 +50,7 @@ class PaperEngineResult:
     risk_decision: Optional[RiskDecision] = None
     fill: Optional[PaperFill] = None
     snapshot: Optional[dict[str, Any]] = None
+    operator_action_required: bool = False
 
 
 class PaperTradingEngine:
@@ -476,7 +477,14 @@ class PaperTradingEngine:
         )
         if not fill.accepted or fill.filled_qty <= 0 or fill.average_price is None:
             return PaperEngineResult(
-                False, fill.reason, position_id=position_id, fill=fill, snapshot=before
+                False,
+                fill.reason,
+                position_id=position_id,
+                fill=fill,
+                snapshot=before,
+                operator_action_required=fill.reason in {
+                    "BELOW_MINIMUM_QUANTITY", "BELOW_MINIMUM_NOTIONAL"
+                },
             )
         try:
             self.ledger.record_position_close(
