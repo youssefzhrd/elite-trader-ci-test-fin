@@ -2540,6 +2540,54 @@ class PaperTradingEngineTests(unittest.TestCase):
             self.assertEqual(after[field], before[field])
         self.assertTrue(recovered.verify_integrity())
 
+    def test_fee_configuration_change_conflicts_with_recorded_entry_and_close_retries(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        entry_args = dict(
+            event_id="fee-config-entry",
+            position_id="fee-config-position",
+            book=self.make_book(captured_at=self.now - timedelta(milliseconds=100)),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+
+        close_at = self.now + timedelta(seconds=1)
+        close_args = dict(
+            event_id="fee-config-close",
+            position_id="fee-config-position",
+            book=self.make_book(captured_at=close_at - timedelta(milliseconds=100)),
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        closed = engine.close_position(**close_args)
+        self.assertTrue(closed.accepted, closed.reason)
+        before = ledger.snapshot({})
+        event_count = len(ledger.events())
+
+        changed_execution = PaperExecutionSimulator(
+            replace(self.execution.config, taker_fee_rate="0.001")
+        )
+        changed_engine = PaperTradingEngine(
+            ledger, RiskGovernor(), changed_execution
+        )
+        entry_retry = changed_engine.open_position(**entry_args)
+        self.assertFalse(entry_retry.accepted)
+        self.assertEqual(entry_retry.reason, "EVENT_ID_CONFLICT")
+        close_retry = changed_engine.close_position(**close_args)
+        self.assertFalse(close_retry.accepted)
+        self.assertEqual(close_retry.reason, "EVENT_ID_CONFLICT")
+
+        after = ledger.snapshot({})
+        self.assertEqual(len(ledger.events()), event_count)
+        for field in ("cash", "realized_net_pnl", "total_fees", "equity", "total_pnl"):
+            self.assertEqual(after[field], before[field])
+        self.assertTrue(ledger.verify_integrity())
+
     def test_close_retry_is_idempotent_after_position_is_closed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
