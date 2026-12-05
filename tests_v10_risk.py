@@ -80,6 +80,18 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertEqual(decision.stop_risk_usdt, __import__("decimal").Decimal("0.1"))
         self.assertEqual(decision.portfolio_remaining_risk_usdt, __import__("decimal").Decimal("0.10"))
 
+    def test_open_position_risk_missing_field_fails_closed(self):
+        governor = RiskGovernor()
+        with self.assertRaisesRegex(ValueError, "missing risk_usdt"):
+            governor.approve_entry(
+                symbol="BTCUSDT",
+                side="LONG",
+                entry_price="100",
+                stop_price="98",
+                equity="100",
+                open_positions=[{"symbol": "ETHUSDT"}],
+            )
+
     def test_leverage_cap_is_independent_of_stop_risk_cap(self):
         config = RiskConfig(
             initial_balance="100",
