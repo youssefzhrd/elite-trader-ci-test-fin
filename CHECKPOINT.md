@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `e750e208581ef5bed2c0abd3ffd1ee4918e77c49`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479808697
-- Run ID: `47479808697`
+- HEAD commit: `2387c5d5001a655e394dbbb5cc80dc2a5e6109df`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479895317
+- Run ID: `47479895317`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 118 unit tests passed on each Python version.
+- 120 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -53,25 +53,24 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Duplicate bid or ask price levels are rejected to prevent duplicated depth from inflating simulated liquidity.
 - Spread and slippage thresholds accept exact configured boundary values and reject values above the limits.
 - The static paper-only guard covers Binance REST order endpoints, Binance connector order methods, and common generic order-submission APIs; its own tests verify detection of attribute calls, direct function calls, dynamic `getattr`, and endpoint strings.
-- The paper simulator is synchronous and does not maintain resting/pending orders. Unfilled remainder is audited but not held as an open position or persistent risk reservation.
+- The paper simulator is synchronous and does not maintain resting/pending orders. Unfilled remainder is audited but is not an open position or persistent risk reservation.
 
 ### Public market-data integrity
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
 - Funding-rate timestamps and symbols are validated; ticker and order-book responses are checked for symbol identity when the response includes it.
 - Bulk mark-price and ticker responses reject duplicate symbols.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
-- Malformed timestamp values, missing required exchange timestamps, mismatched symbols, and duplicate data are rejected/fail closed.
+- Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
+- Kline validation checks OHLC consistency, nonnegative volume/trades, taker-buy volume bounds, and chronological unique candle times.
 
 ## Existing paper-core safeguards
-- Exchange-provided mark-price/open-interest timestamps are used for freshness checks; stale exchange data blocks entries.
 - Market-health snapshots combine bulk freshness and symbol-specific failure information.
-- Kline validation covers OHLC consistency, nonnegative volume/trades, taker-buy volume bounds, and chronological unique candle times.
 - Timestamp validation requires timezone-aware datetimes in relevant execution/market/risk paths.
 - Keep paper-only safeguards and all risk/accounting invariants intact as work proceeds.
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit future-dated and malformed exchange timestamps, raw payload shapes, and remaining symbol identity checks.
+1. Audit remaining raw market-data payload validation and ensure malformed responses never appear fresh.
 2. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 3. Audit order-book depth, slippage, and rejected-fill behavior, ensuring rejected fills never mutate the ledger.
 4. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
