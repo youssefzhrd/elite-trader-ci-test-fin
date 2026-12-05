@@ -484,8 +484,13 @@ class AccountingLedger:
                         "exit_price": _fmt(price),
                         "exit_fee": _fmt(fee),
                     }
+                    normalized_existing = dict(existing_payload)
+                    normalized_existing.setdefault(
+                        "executable_qty",
+                        normalized_existing.get("requested_qty", normalized_existing.get("qty")),
+                    )
                     if (existing_type in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
-                            and all(existing_payload.get(k) == v for k, v in duplicate_fields.items())):
+                            and all(normalized_existing.get(k) == v for k, v in duplicate_fields.items())):
                         if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
                             raise LedgerValidationError(
                                 "event_id was reused with a different close timestamp"
