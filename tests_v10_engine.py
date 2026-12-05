@@ -70,6 +70,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0",
             stop_price="99",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
         result = engine.open_position(
@@ -111,6 +112,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0",
             stop_price="99",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
         result = engine.open_position(
@@ -156,6 +158,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0",
             stop_price="99",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
         result = engine.open_position(
@@ -193,6 +196,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0",
             stop_price="99",
+            occurred_at=self.now.isoformat(),
         )
         ledger.record_position_close(
             event_id="reduce-existing-leverage",
@@ -549,6 +553,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         result = engine.close_position(
@@ -596,6 +601,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.01",
             stop_price="95",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         result = engine.open_position(
@@ -620,6 +626,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             qty="0.1",
             entry_price="100",
             entry_fee="0.01",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         result = engine.open_position(
@@ -646,6 +653,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.05",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         exit_book = self.make_book(
@@ -677,6 +685,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.2",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         partial_execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -759,6 +768,7 @@ class PaperTradingEngineTests(unittest.TestCase):
                 entry_price="100",
                 entry_fee="0.01",
                 stop_price="98",
+                occurred_at=self.now.isoformat(),
             )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         exit_book = self.make_book(
@@ -792,6 +802,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.1",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         partial_execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -832,6 +843,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.1",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         partial_execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -880,6 +892,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.1",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         partial_execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -983,6 +996,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.01",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         close_args = dict(
@@ -1044,6 +1058,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.01",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         first = engine.close_position(
@@ -1082,6 +1097,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.01",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         close_args = dict(
@@ -1110,6 +1126,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             entry_price="100",
             entry_fee="0.01",
             stop_price="98",
+            occurred_at=self.now.isoformat(),
         )
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         result = engine.close_position(
