@@ -64,6 +64,49 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(closed["unfilled_qty"], "0.4")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_event_id_reuse_with_different_chunk_plan_is_rejected(self):
+        ledger = self.make_ledger("100")
+        open_args = dict(
+            event_id="same-chunk-plan-open",
+            position_id="same-chunk-plan-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1.4",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            requested_qty="1.4",
+            executable_qty="1.4",
+            execution_chunks=("0.7", "0.7"),
+        )
+        self.assertTrue(ledger.record_position_open(**open_args))
+        with self.assertRaisesRegex(
+            LedgerValidationError, "event_id was reused with different event content"
+        ):
+            ledger.record_position_open(
+                **{**open_args, "execution_chunks": ("1.0", "0.4")}
+            )
+
+        close_args = dict(
+            event_id="same-chunk-plan-close",
+            position_id="same-chunk-plan-position",
+            qty="1.4",
+            exit_price="100",
+            exit_fee="0",
+            requested_qty="1.4",
+            executable_qty="1.4",
+            execution_chunks=("0.7", "0.7"),
+            close_all=True,
+        )
+        self.assertTrue(ledger.record_position_close(**close_args))
+        with self.assertRaisesRegex(
+            LedgerValidationError, "event_id was reused with different event content"
+        ):
+            ledger.record_position_close(
+                **{**close_args, "execution_chunks": ("1.0", "0.4")}
+            )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
