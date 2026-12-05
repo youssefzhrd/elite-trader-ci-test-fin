@@ -8,6 +8,7 @@ from elite_trader_v10.execution import (
     ExecutionConfig,
     OrderBookSnapshot,
     PaperExecutionSimulator,
+    SymbolTradingRules,
 )
 
 
@@ -22,6 +23,22 @@ class PaperExecutionTests(unittest.TestCase):
             asks=tuple(asks or [("100.05", "20")]),
             mark_price="100",
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
+        )
+
+    def make_rules(
+        self, *, step="0.1", min_qty="0.1", max_qty="10",
+        min_notional="5", tick="0.05", min_price="0", max_price="0",
+    ):
+        return SymbolTradingRules(
+            symbol="BTCUSDT",
+            status="TRADING",
+            price_tick_size=Decimal(tick),
+            min_price=Decimal(min_price),
+            max_price=Decimal(max_price),
+            market_min_qty=Decimal(min_qty),
+            market_max_qty=Decimal(max_qty),
+            market_step_size=Decimal(step),
+            min_notional=Decimal(min_notional),
         )
 
     def test_buy_walks_ask_depth_and_calculates_fee_and_slippage(self):
@@ -118,6 +135,96 @@ class PaperExecutionTests(unittest.TestCase):
         )
         self.assertEqual(fill.notional_usdt, Decimal("300.25"))
         self.assertEqual(fill.fee_usdt, Decimal("0.150125"))
+
+    def test_required_symbol_rules_fail_closed_when_missing(self):
+        config = ExecutionConfig(require_symbol_rules=True)
+        fill = PaperExecutionSimulator(config).simulate_market_order(
+            book=self.make_book(), side="BUY", quantity="1", now=self.now
+        )
+        self.assertFalse(fill.accepted)
+        self.assertEqual(fill.reason, "SYMBOL_RULES_UNAVAILABLE")
+        self.assertIsNone(fill.executable_qty)
+
+    def test_market_quantity_step_rounding_is_explicit_in_paper_fill(self):
+        config = ExecutionConfig(
+            max_spread_bps="20", max_slippage_bps="50",
+            max_book_age_ms=1000, assumed_latency_ms=0,
+            depth_participation_rate="1", require_symbol_rules=True,
+        )
+        simulator = PaperExecutionSimulator(
+            config, symbol_rules={"BTCUSDT": self.make_rules()}
+        )
+        fill = simulator.simulate_market_order(
+            book=self.make_book(), side="BUY", quantity="1.29", now=self.now
+        )
+        self.assertTrue(fill.accepted, fill.reason)
+        self.assertEqual(fill.status, "PARTIAL")
+        self.assertEqual(fill.requested_qty, Decimal("1.29"))
+        self.assertEqual(fill.executable_qty, Decimal("1.2"))
+        self.assertEqual(fill.filled_qty, Decimal("1.2"))
+        self.assertEqual(fill.unfilled_qty, Decimal("0.09"))
+        self.assertEqual(fill.reason, "QUANTITY_STEP_ROUNDED")
+
+    def test_market_rules_enforce_minimum_quantity_maximum_and_notional(self):
+        config = ExecutionConfig(
+            max_spread_bps="20", max_slippage_bps="50",
+            max_book_age_ms=1000, assumed_latency_ms=0,
+            depth_participation_rate="1", require_symbol_rules=True,
+        )
+        rules = self.make_rules(min_qty="0.2", max_qty="2", min_notional="50")
+        simulator = PaperExecutionSimulator(config, symbol_rules={"BTCUSDT": rules})
+        for quantity, reason in (
+            ("0.19", "BELOW_MINIMUM_QUANTITY"),
+            ("2.19", "ABOVE_MAXIMUM_QUANTITY"),
+            ("0.4", "BELOW_MINIMUM_NOTIONAL"),
+        ):
+            with self.subTest(quantity=quantity):
+                fill = simulator.simulate_market_order(
+                    book=self.make_book(), side="BUY", quantity=quantity, now=self.now
+                )
+                self.assertFalse(fill.accepted)
+                self.assertEqual(fill.reason, reason)
+                self.assertEqual(fill.filled_qty, Decimal("0"))
+
+    def test_market_book_prices_must_obey_exchange_tick_size(self):
+        config = ExecutionConfig(
+            max_spread_bps="20", max_slippage_bps="50",
+            max_book_age_ms=1000, assumed_latency_ms=0,
+            require_symbol_rules=True,
+        )
+        simulator = PaperExecutionSimulator(
+            config, symbol_rules={"BTCUSDT": self.make_rules(tick="0.05")}
+        )
+        invalid_book = self.make_book(
+            bids=[("99.95", "20")], asks=[("100.06", "20")]
+        )
+        fill = simulator.simulate_market_order(
+            book=invalid_book, side="BUY", quantity="1", now=self.now
+        )
+        self.assertFalse(fill.accepted)
+        self.assertEqual(fill.reason, "PRICE_TICK_SIZE_VIOLATION")
+
+    def test_depth_participation_is_rounded_down_to_market_step(self):
+        config = ExecutionConfig(
+            max_spread_bps="20", max_slippage_bps="50",
+            max_book_age_ms=1000, assumed_latency_ms=0,
+            depth_participation_rate="0.25", require_symbol_rules=True,
+        )
+        simulator = PaperExecutionSimulator(
+            config, symbol_rules={"BTCUSDT": self.make_rules(step="0.01")}
+        )
+        book = self.make_book(
+            bids=[("99.95", "0.08")], asks=[("100.05", "0.08")]
+        )
+        fill = simulator.simulate_market_order(
+            book=book, side="BUY", quantity="0.03", now=self.now
+        )
+        self.assertTrue(fill.accepted, fill.reason)
+        self.assertEqual(fill.status, "PARTIAL")
+        self.assertEqual(fill.executable_qty, Decimal("0.03"))
+        self.assertEqual(fill.filled_qty, Decimal("0.02"))
+        self.assertEqual(fill.unfilled_qty, Decimal("0.01"))
+        self.assertEqual(fill.fills[0].quantity, Decimal("0.02"))
 
     def test_naive_timestamps_are_rejected(self):
         naive = datetime(2026, 12, 5, 12, 0)
