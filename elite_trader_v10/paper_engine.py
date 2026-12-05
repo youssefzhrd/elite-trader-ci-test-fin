@@ -757,6 +757,7 @@ class PaperTradingEngine:
 
         after = self.ledger.snapshot(marks)
         if after["accounting_complete"]:
+            self._refresh_risk_state_from_ledger()
             self.risk.update_equity(after["equity"], at=at)
             self._persist_risk_state_if_changed()
         return PaperEngineResult(
