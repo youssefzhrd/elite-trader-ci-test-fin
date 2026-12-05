@@ -765,6 +765,24 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.latest_risk_state(), newest_state)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_risk_state_schema_is_validated_before_append(self):
+        ledger = self.make_ledger("100")
+        missing_equity = RiskGovernor().state_dict()
+        del missing_equity["peak_equity"]
+        with self.assertRaisesRegex(LedgerValidationError, "risk peak_equity"):
+            ledger.record_risk_state(
+                event_id="risk-state-missing-equity", state=missing_equity
+            )
+
+        invalid_latch = RiskGovernor().state_dict()
+        invalid_latch["daily_loss_paused"] = "false"
+        with self.assertRaisesRegex(LedgerValidationError, "latch values must be booleans"):
+            ledger.record_risk_state(
+                event_id="risk-state-invalid-latch", state=invalid_latch
+            )
+        self.assertEqual(len(ledger.events()), 1)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_risk_state_replay_rejects_timestamp_regression(self):
         ledger = self.make_ledger("100")
         newest = RiskGovernor()
