@@ -2272,12 +2272,6 @@ class AccountingLedger:
                 raise LedgerValidationError(f"mark price for {symbol} must be positive")
 
         with self._lock:
-            if risk_policy_config is not None:
-                for risk_state in risk_states_for_policy:
-                    _validate_risk_state_against_policy(
-                        risk_state, risk_policy_config, LedgerIntegrityError
-                    )
-
             state = self._conn.execute(
                 "SELECT * FROM account_state WHERE account_id = ?",
                 (self.account_id,),
@@ -3070,6 +3064,11 @@ class AccountingLedger:
 
             if init_count != 1:
                 raise LedgerIntegrityError("Ledger must contain exactly one account initialization event")
+            if risk_policy_config is not None:
+                for risk_state in risk_states_for_policy:
+                    _validate_risk_state_against_policy(
+                        risk_state, risk_policy_config, LedgerIntegrityError
+                    )
 
             state = self._conn.execute(
                 "SELECT * FROM account_state WHERE account_id = ?",
