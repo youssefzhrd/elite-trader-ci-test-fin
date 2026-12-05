@@ -365,6 +365,38 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be an integer"):
             self.adapter.get_funding_rate("BTCUSDT")
 
+    def test_single_symbol_endpoints_reject_blank_symbols_without_calling_binance(self):
+        def unexpected_call(*args, **kwargs):
+            self.fail("Binance client must not be called for an invalid symbol")
+
+        self.client.futures_exchange_info = unexpected_call
+        self.client.futures_mark_price = unexpected_call
+        self.client.futures_order_book = unexpected_call
+        self.client.futures_klines = unexpected_call
+        self.client.futures_funding_rate = unexpected_call
+        self.client.futures_open_interest = unexpected_call
+        self.client.futures_ticker = unexpected_call
+
+        methods = (
+            self.adapter.get_symbol_rules,
+            self.adapter.get_mark_price,
+            self.adapter.get_order_book,
+            self.adapter.get_klines,
+            self.adapter.get_premium_index,
+            self.adapter.get_funding_rate,
+            self.adapter.get_open_interest,
+        )
+        for method in methods:
+            for invalid_symbol in ("", "   ", None):
+                with self.subTest(method=method.__name__, symbol=invalid_symbol):
+                    with self.assertRaisesRegex(ValueError, "symbol must be a non-empty string"):
+                        method(invalid_symbol)
+
+        for invalid_symbol in ("", "   "):
+            with self.subTest(method="get_24h_ticker", symbol=invalid_symbol):
+                with self.assertRaisesRegex(ValueError, "symbol must be a non-empty string"):
+                    self.adapter.get_24h_ticker(invalid_symbol)
+
     def test_order_book_and_ticker_responses_must_match_requested_symbol(self):
         self.client.futures_order_book = lambda symbol, limit: {
             "symbol": "ETHUSDT",
