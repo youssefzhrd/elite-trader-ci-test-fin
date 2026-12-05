@@ -404,7 +404,7 @@ class AccountingLedgerTests(unittest.TestCase):
                 **{**stop_args, "occurred_at": "2026-12-05T12:00:11+00:00"}
             )
 
-        state = {"emergency_stop_latched": True}
+        state = RiskGovernor().state_dict()
         risk_at = "2026-12-05T12:00:20+00:00"
         self.assertTrue(ledger.record_risk_state(
             event_id="risk-time-key", state=state, occurred_at=risk_at
