@@ -260,20 +260,26 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be an integer"):
             self.adapter.get_open_interest("BTCUSDT")
 
-    def test_future_exchange_timestamps_are_not_fresh(self):
+    def test_future_exchange_timestamps_are_rejected_without_poisoning_health(self):
         future_ms = self.client.now_ms + 60000
         self.client.futures_mark_price = lambda symbol=None: {
             "symbol": symbol, "markPrice": "100.25", "time": future_ms
         }
-        self.adapter.get_mark_price("BTCUSDT")
-        self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
+        with self.assertRaisesRegex(ValueError, "cannot be in the future"):
+            self.adapter.get_mark_price("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]
+        self.assertIsNone(state["last_success"])
+        self.assertEqual(state["consecutive_failures"], 1)
         self.assertFalse(self.health.can_open_new_entries("BTCUSDT", self.now))
 
         self.client.futures_open_interest = lambda symbol: {
             "symbol": symbol, "openInterest": "1234.5", "time": future_ms
         }
-        self.adapter.get_open_interest("BTCUSDT")
-        self.assertFalse(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
+        with self.assertRaisesRegex(ValueError, "cannot be in the future"):
+            self.adapter.get_open_interest("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["open_interest"]
+        self.assertIsNone(state["last_success"])
+        self.assertEqual(state["consecutive_failures"], 1)
 
     def test_malformed_raw_order_book_payload_is_rejected(self):
         self.client.futures_order_book = lambda symbol, limit: [
@@ -395,6 +401,22 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(str(oi["open_interest"]), "1234.5")
         self.assertTrue(self.health.is_fresh("funding", "BTCUSDT"))
         self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
+
+    def test_funding_freshness_uses_exchange_funding_event_time(self):
+        stale_ms = self.client.now_ms - 3600000
+        self.client.futures_funding_rate = lambda symbol, limit: [{
+            "symbol": symbol,
+            "fundingRate": "0.0001",
+            "fundingTime": stale_ms,
+        }]
+        self.adapter.get_funding_rate("BTCUSDT")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["funding"]
+        self.assertEqual(
+            state["last_data_at"],
+            datetime.fromtimestamp(stale_ms / 1000, tz=timezone.utc).isoformat(),
+        )
+        self.assertGreater(state["age_seconds"], 900)
+        self.assertFalse(state["fresh"])
 
     def test_bulk_ticker_updates_each_symbol_health(self):
         self.adapter.get_24h_ticker()
