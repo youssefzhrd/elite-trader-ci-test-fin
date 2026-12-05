@@ -273,6 +273,30 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "server time cannot be in the future"):
             self.adapter.get_all_symbol_rules()
 
+    def test_exchange_info_requires_integer_server_time_before_publishing_health(self):
+        valid_symbols = [self._exchange_info_symbol("BTCUSDT")]
+        for payload in (
+            {"symbols": valid_symbols},
+            {"serverTime": 1.5, "symbols": valid_symbols},
+            {"serverTime": True, "symbols": valid_symbols},
+        ):
+            self.client.futures_exchange_info = lambda payload=payload: payload
+            with self.subTest(server_time=payload.get("serverTime", "missing")):
+                with self.assertRaisesRegex(ValueError, "server time must be an integer"):
+                    self.adapter.get_all_symbol_rules()
+                self.assertFalse(
+                    self.health.is_fresh("symbol_rules", "BTCUSDT", self.now)
+                )
+
+    def test_expected_symbol_universe_rejects_duplicates_and_invalid_values(self):
+        for expected in (["BTCUSDT", "btcusdt"], [], ["BTCUSDT", ""]):
+            with self.subTest(expected=expected):
+                with self.assertRaises(ValueError):
+                    self.adapter.get_all_symbol_rules(expected_symbols=expected)
+        self.assertFalse(
+            self.health.is_fresh("symbol_rules", "BTCUSDT", self.now)
+        )
+
     def test_exchange_info_rejects_duplicate_symbols_and_filters_atomically(self):
         valid = self._exchange_info_symbol("BTCUSDT")
         self.client.futures_exchange_info = lambda: {
