@@ -483,7 +483,12 @@ class PaperTradingEngine:
                 fill=fill,
                 snapshot=before,
                 operator_action_required=fill.reason in {
-                    "BELOW_MINIMUM_QUANTITY", "BELOW_MINIMUM_NOTIONAL"
+                    "BELOW_MINIMUM_QUANTITY",
+                    "BELOW_MINIMUM_NOTIONAL",
+                    "ABOVE_MAXIMUM_QUANTITY",
+                    "SYMBOL_RULES_UNAVAILABLE",
+                    "SYMBOL_RULES_TIMESTAMP_MISSING",
+                    "SYMBOL_RULES_TIMESTAMP_IN_FUTURE",
                 },
             )
         try:
