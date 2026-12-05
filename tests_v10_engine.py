@@ -581,6 +581,37 @@ class PaperTradingEngineTests(unittest.TestCase):
         ))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_stale_close_book_is_not_used_as_fallback_mark_in_result_snapshot(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="stale-close-fallback-open",
+            position_id="stale-close-fallback-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        stale_book = self.make_book(
+            mark="50",
+            captured_at=self.now - timedelta(seconds=2),
+        )
+        result = engine.close_position(
+            event_id="stale-close-fallback-event",
+            position_id="stale-close-fallback-position",
+            book=stale_book,
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "STALE_ORDER_BOOK")
+        self.assertFalse(result.snapshot["accounting_complete"])
+        self.assertIsNone(result.snapshot["open_positions"][0]["mark_price"])
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_stale_execution_book_rejects_close_without_position_mutation(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
