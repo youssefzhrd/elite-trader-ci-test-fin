@@ -113,11 +113,14 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - README readable-context audit trail documentation commit: `f79c692bea82206d7b75594834029a5dc4a667a6`.
 - Latest bulk expected-symbol coverage implementation commit: `5e232a11ede95a7a4c50aa81a97aba4fb6682251`.
 - Latest bulk expected-symbol coverage regression-test commit: `a83bf9c82138515725953ed4449a955933435eb7`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545030789
-- Run ID: `47545030789`
+- Latest ledger execution-context/event-symbol consistency implementation commit: `851b230c7115becef508376b75e7cbbe9e1e0ac3`.
+- Latest ledger context-symbol write/replay regression-test commit: `e824e2737d12b75058ac068809fb2a6a5de647c7`.
+- Latest close-path execution-context fingerprint regression-test commit: `2853d9db75779a028506841a1da0f16720913eef`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545385296
+- Run ID: `47545385296`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 203 unit tests passed on each Python version.
+- 207 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -151,6 +154,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - A stale exit book is no longer used as a fallback mark when `close_position` builds a rejected-result snapshot; if no independent mark was supplied, the snapshot correctly remains accounting-incomplete instead of displaying PnL from stale depth data.
 - Idempotent entry retries apply the same freshness-aware mark fallback: a stale retry book cannot contaminate the returned snapshot with a stale mark, while a fresh explicit mark remains authoritative.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
+- Execution-context symbol filters must match the associated position symbol on entry and close writes. Ledger replay independently checks entry contexts against the event symbol and close contexts against the opening position's symbol, so recomputing a valid fingerprint cannot legitimize cross-symbol filter tampering. Close-path idempotent retries also reject changed execution policy even when the simulated fill is otherwise identical.
 - Append-only hash-chain and projection replay integrity checks pass.
 
 ### Risk and leverage
@@ -204,7 +208,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, aggregate-vs-per-order depth reconciliation, execution-policy/filter fingerprinting, and model-version bump checks are complete. The model-version bump regression confirms changing `paper-depth-v1` to `paper-depth-v2` conflicts even with unchanged config, filters, and fills. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Execution-context validation checks decimal strings/ranges, exact integer and boolean types, uppercase symbol/status, tick/step positivity, price and quantity bound consistency, minimum notional, and required rules. README semantic-validation documentation is complete at `ad1f966`. Context/event symbol consistency and close-path fingerprint tests remain part of the audit. Latest CI before the bulk-coverage change: 201 tests on both Python versions and 25/25 concurrency repetitions.
+1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, aggregate-vs-per-order depth reconciliation, execution-policy/filter fingerprinting, model-version bump checks, execution-context semantic validation, context/event symbol consistency, and close-path fingerprint retry tests are complete. Changing `paper-depth-v1` to `paper-depth-v2` conflicts even with unchanged config, filters, and fills. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Execution-context validation checks decimal strings/ranges, exact integer and boolean types, uppercase symbol/status, tick/step positivity, price and quantity bound consistency, minimum notional, required rules, and that recorded symbol filters match the actual position symbol during writes and replay. README semantic-validation documentation is complete at `ad1f966`. Latest CI: 207 tests on both Python versions and 25/25 concurrency repetitions.
 2. Caller-owned expected-symbol coverage for bulk mark prices and 24-hour tickers is now implemented and regression-tested: missing expected symbols reject the entire batch atomically. Continue auditing order-book depth, slippage, malformed market-data payloads, and remaining response-completeness edge cases.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
