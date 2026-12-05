@@ -247,6 +247,28 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unix-millisecond timestamp"):
             self.adapter.get_open_interest("BTCUSDT")
 
+    def test_future_exchange_timestamps_are_not_fresh(self):
+        future_ms = self.client.now_ms + 60000
+        self.client.futures_mark_price = lambda symbol=None: {
+            "symbol": symbol, "markPrice": "100.25", "time": future_ms
+        }
+        self.adapter.get_mark_price("BTCUSDT")
+        self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
+        self.assertFalse(self.health.can_open_new_entries("BTCUSDT", self.now))
+
+        self.client.futures_open_interest = lambda symbol: {
+            "symbol": symbol, "openInterest": "1234.5", "time": future_ms
+        }
+        self.adapter.get_open_interest("BTCUSDT")
+        self.assertFalse(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
+
+    def test_malformed_raw_order_book_payload_is_rejected(self):
+        self.client.futures_order_book = lambda symbol, limit: [
+            ["100.20", "5"], ["100.30", "6"]
+        ]
+        with self.assertRaisesRegex(ValueError, "response must be an object"):
+            self.adapter.get_order_book("BTCUSDT")
+
     def test_mark_price_health_uses_exchange_data_timestamp(self):
         stale_ms = self.client.now_ms - 60000
         self.client.futures_mark_price = lambda symbol=None: {
