@@ -443,6 +443,8 @@ class BinanceUsdMMarketData:
             )
             if next_funding_time <= 0:
                 raise ValueError("next funding time must be positive")
+            if next_funding_time <= int(snapshot_at.timestamp() * 1000):
+                raise ValueError("next funding time must be after the premium-index snapshot")
             result = {
                 "symbol": symbol,
                 "mark_price": mark_price,
