@@ -123,11 +123,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest blank-symbol request regression-test commit: `dd74d0f1785dc0157e2496169995fe5211594d82`.
 - Latest strict exchange-response symbol validation implementation commit: `47307a37f2581ba4d14a30e55c8690a58c203a31`.
 - Latest malformed exchange-response symbol regression-test commit: `602355a98c4ebd36cea10be699990b328985e3e5`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545852791
-- Run ID: `47545852791`
+- Latest order-book explicit-null-symbol validation implementation commit: `02177b60dfdf1cba548727bfe400f3133a57c9fb`.
+- Latest order-book explicit-null-symbol regression-test commit: `55d61d59a2f297ebbe1507a1fcf1cad4f4351705`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545926340
+- Run ID: `47545926340`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 211 unit tests passed on each Python version.
+- 212 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -193,7 +195,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Bulk mark-price and 24-hour ticker timestamps are checked against one captured receive-time before any per-symbol freshness update; future-dated later items cannot partially mark earlier symbols fresh.
 - Bulk mark-price and 24-hour ticker methods accept an optional caller-owned `expected_symbols` universe. Missing expected symbols reject the entire batch before any symbol freshness is updated; additional returned symbols are preserved. Regression tests cover incomplete mark-price and ticker responses atomically.
 - All single-symbol market-data methods reject blank, whitespace-only, and non-string symbols before making a Binance request. In particular, `get_24h_ticker("")` can no longer accidentally fall through to the bulk ticker endpoint.
-- Exchange-info, bulk mark-price, bulk ticker, and symbol-specific market-data responses now reject missing, blank, whitespace-only, or non-string symbol identifiers instead of coercing values such as `None` into fake symbols. Bulk failures remain atomic and do not publish per-symbol freshness.
+- Exchange-info, bulk mark-price, bulk ticker, and symbol-specific market-data responses now reject missing, blank, whitespace-only, or non-string symbol identifiers instead of coercing values such as `None` into fake symbols. Bulk failures remain atomic and do not publish per-symbol freshness. REST order-book responses may omit the symbol field, but if the field is present it must be a valid non-empty symbol matching the request; explicit `null` is rejected.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
 - Kline responses must be lists of exact 12-field rows; open/close times and trade counts must be integral; open/close times and close-time ordering must be valid.
