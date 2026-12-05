@@ -176,6 +176,31 @@ class DecisionJournalTests(unittest.TestCase):
         self.assertEqual(after["recent_events"][-1].event_id, "concurrent-dashboard-event")
         self.assertTrue(after["integrity"])
 
+    def test_duplicate_engine_event_id_requests_fail_closed(self):
+        self.journal.append_batch((
+            JournalAppend(
+                "paper-request:duplicate-engine-id",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": "duplicate-engine-id"},
+                1000,
+            ),
+            JournalAppend(
+                "paper-request:duplicate-engine-id-alias",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": "duplicate-engine-id"},
+                2000,
+            ),
+        ))
+        with self.assertRaises(JournalIntegrityError):
+            self.journal.unresolved_paper_execution_requests()
+        with self.assertRaises(JournalIntegrityError):
+            self.journal.reserve_paper_execution_request(JournalAppend(
+                "paper-request:new-engine-id",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": "new-engine-id"},
+                3000,
+            ))
+
     def test_concurrent_appends_remain_sequential_and_valid(self):
         def append_one(index):
             return self.journal.append(JournalAppend(
