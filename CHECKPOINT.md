@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `2387c5d5001a655e394dbbb5cc80dc2a5e6109df`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479895317
-- Run ID: `47479895317`
+- HEAD commit: `adf7adb86c20e753782cb8d7554000cdbf773dc6`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480081306
+- Run ID: `47480081306`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 120 unit tests passed on each Python version.
+- 121 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -61,7 +61,8 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Bulk mark-price and ticker responses reject duplicate symbols.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
-- Kline validation checks OHLC consistency, nonnegative volume/trades, taker-buy volume bounds, and chronological unique candle times.
+- Kline responses must be lists of exact 12-field rows; open/close times and trade counts must be integral; open/close times and close-time ordering must be valid.
+- Kline OHLC, volume, taker-buy volume, and chronological uniqueness checks remain enforced.
 
 ## Existing paper-core safeguards
 - Market-health snapshots combine bulk freshness and symbol-specific failure information.
@@ -70,7 +71,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit remaining raw market-data payload validation and ensure malformed responses never appear fresh.
+1. Audit remaining raw market-data payload validation and malformed/future timestamps.
 2. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 3. Audit order-book depth, slippage, and rejected-fill behavior, ensuring rejected fills never mutate the ledger.
 4. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
