@@ -53,5 +53,5 @@ __all__ += ["DashboardCandidate", "DashboardEvent", "DashboardHealth", "Dashboar
 from .replay import (OHLCVReplayRunner, ReplayInputError, ReplayResult, ReplayTrade, ReplayResearchRunner, ReplayResearchReport)
 __all__ += ["OHLCVReplayRunner", "ReplayInputError", "ReplayResult", "ReplayTrade", "ReplayResearchRunner", "ReplayResearchReport"]
 
-from .historical_data import (HistoricalDataError, HistoricalKlineDataset, HistoricalKlineFetcher, HistoricalResearchJob, HistoricalResearchReport)
-__all__ += ["HistoricalDataError", "HistoricalKlineDataset", "HistoricalKlineFetcher", "HistoricalResearchJob", "HistoricalResearchReport"]
+from .historical_data import (HistoricalDataError, HistoricalKlineDataset, HistoricalKlineFetcher, HistoricalFundingDataset, HistoricalFundingFetcher, HistoricalResearchJob, HistoricalResearchReport)
+__all__ += ["HistoricalDataError", "HistoricalKlineDataset", "HistoricalKlineFetcher", "HistoricalFundingDataset", "HistoricalFundingFetcher", "HistoricalResearchJob", "HistoricalResearchReport"]

@@ -205,6 +205,7 @@ class HistoricalResearchReport:
     job_id: str
     generated_at_ms: int
     datasets: tuple[HistoricalKlineDataset, ...]
+    funding_datasets: tuple[HistoricalFundingDataset, ...]
     replay_report: ReplayResearchReport
     model_version: str
 
@@ -228,6 +229,21 @@ class HistoricalResearchReport:
                     "model_version": item.model_version,
                 }
                 for item in self.datasets
+            ],
+            "funding_datasets": [
+                {
+                    "symbol": item.symbol,
+                    "requested_start_ms": item.requested_start_ms,
+                    "requested_end_ms": item.requested_end_ms,
+                    "fetched_at_ms": item.fetched_at_ms,
+                    "actual_start_ms": item.actual_start_ms,
+                    "actual_end_ms": item.actual_end_ms,
+                    "event_count": len(item.events),
+                    "source": item.source,
+                    "fingerprint": item.fingerprint,
+                    "model_version": item.model_version,
+                }
+                for item in self.funding_datasets
             ],
             "replay": {
                 "report_id": self.replay_report.report_id,
@@ -307,10 +323,14 @@ class HistoricalResearchJob:
         *,
         replay_runner: Optional[OHLCVReplayRunner] = None,
         validator: Optional[WalkForwardValidator] = None,
+        funding_fetcher: Optional[HistoricalFundingFetcher] = None,
     ) -> None:
         if not isinstance(fetcher, HistoricalKlineFetcher):
             raise TypeError("fetcher must be a HistoricalKlineFetcher")
+        if funding_fetcher is not None and not isinstance(funding_fetcher, HistoricalFundingFetcher):
+            raise TypeError("funding_fetcher must be a HistoricalFundingFetcher")
         self.fetcher = fetcher
+        self.funding_fetcher = funding_fetcher or HistoricalFundingFetcher(fetcher.market_data)
         self.replay_research = ReplayResearchRunner(
             replay_runner=replay_runner,
             validator=validator,
@@ -327,13 +347,17 @@ class HistoricalResearchJob:
         max_candles_per_symbol: int = 100_000,
         now: Optional[datetime] = None,
         funding_events_by_symbol: Optional[Mapping[str, Any]] = None,
+        include_funding: bool = True,
     ) -> HistoricalResearchReport:
         if not isinstance(symbols, (list, tuple)) or not symbols:
             raise HistoricalDataError("symbols must be a non-empty list or tuple")
         normalized = tuple(_normalize_symbol(item) for item in symbols)
         if len(set(normalized)) != len(normalized):
             raise HistoricalDataError("symbols must be unique after normalization")
+        if not isinstance(include_funding, bool):
+            raise HistoricalDataError("include_funding must be boolean")
         generated_at_ms = int(_utc(now).timestamp() * 1000)
+        generated_at = datetime.fromtimestamp(generated_at_ms / 1000, tz=timezone.utc)
         datasets = tuple(
             self.fetcher.fetch(
                 symbol, timeframe,
@@ -345,15 +369,38 @@ class HistoricalResearchJob:
             )
             for symbol in normalized
         )
+        funding_datasets: tuple[HistoricalFundingDataset, ...] = ()
+        effective_funding = funding_events_by_symbol
+        if funding_events_by_symbol is None and include_funding:
+            funding_datasets = tuple(
+                self.funding_fetcher.fetch(
+                    symbol,
+                    start_time_ms=start_time_ms,
+                    end_time_ms=end_time_ms,
+                    page_limit=min(page_limit, 1000),
+                    max_events=max_candles_per_symbol,
+                    now=generated_at,
+                )
+                for symbol in normalized
+            )
+            effective_funding = {
+                dataset.symbol: tuple({
+                    "funding_time_ms": event["funding_time_ms"],
+                    "funding_rate": event["funding_rate"],
+                    "mark_price": event["mark_price"],
+                } for event in dataset.events)
+                for dataset in funding_datasets
+            }
         replay = self.replay_research.run_many(
             {item.symbol: item.candles for item in datasets},
             timeframe=timeframe,
-            funding_by_symbol=funding_events_by_symbol,
+            funding_by_symbol=effective_funding,
         )
         payload = {
             "model_version": self.MODEL_VERSION,
             "generated_at_ms": generated_at_ms,
             "datasets": [(item.symbol, item.fingerprint) for item in datasets],
+            "funding_datasets": [(item.symbol, item.fingerprint) for item in funding_datasets],
             "replay_report_id": replay.report_id,
         }
         job_id = hashlib.sha256(
@@ -363,6 +410,149 @@ class HistoricalResearchJob:
             job_id=job_id,
             generated_at_ms=generated_at_ms,
             datasets=datasets,
+            funding_datasets=funding_datasets,
             replay_report=replay,
             model_version=self.MODEL_VERSION,
+        )
+
+
+@dataclass(frozen=True)
+class HistoricalFundingDataset:
+    symbol: str
+    requested_start_ms: int
+    requested_end_ms: int
+    fetched_at_ms: int
+    actual_start_ms: Optional[int]
+    actual_end_ms: Optional[int]
+    events: tuple[Mapping[str, Any], ...]
+    source: str
+    fingerprint: str
+    model_version: str
+
+
+class HistoricalFundingFetcher:
+    """Paginated public USD-M funding-rate history with immutable provenance."""
+
+    SOURCE = "binance_usdm_public_futures_funding_rate"
+
+    def __init__(self, market_data: BinanceUsdMMarketData) -> None:
+        if not isinstance(market_data, BinanceUsdMMarketData):
+            raise TypeError("market_data must be a BinanceUsdMMarketData adapter")
+        self.market_data = market_data
+
+    def fetch(
+        self,
+        symbol: str,
+        *,
+        start_time_ms: int,
+        end_time_ms: int,
+        page_limit: int = 1000,
+        max_events: int = 100_000,
+        now: Optional[datetime] = None,
+    ) -> HistoricalFundingDataset:
+        symbol = _normalize_symbol(symbol)
+        for name, value in (("start_time_ms", start_time_ms), ("end_time_ms", end_time_ms)):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise HistoricalDataError(f"{name} must be a positive integer")
+        if end_time_ms < start_time_ms:
+            raise HistoricalDataError("funding end_time_ms must not precede start_time_ms")
+        if isinstance(page_limit, bool) or not isinstance(page_limit, int) or not 1 <= page_limit <= 1000:
+            raise HistoricalDataError("funding page_limit must be between 1 and 1000")
+        if isinstance(max_events, bool) or not isinstance(max_events, int) or not 1 <= max_events <= 500_000:
+            raise HistoricalDataError("max_events must be between 1 and 500000")
+        fetched_at = _utc(now)
+        now_ms = int(fetched_at.timestamp() * 1000)
+        if end_time_ms > now_ms:
+            raise HistoricalDataError("requested funding end time cannot be in the future")
+
+        events: list[Mapping[str, Any]] = []
+        cursor = start_time_ms
+        previous_time: Optional[int] = None
+        while cursor <= end_time_ms:
+            try:
+                raw_page = self.market_data.client.futures_funding_rate(
+                    symbol=symbol, startTime=cursor, endTime=end_time_ms, limit=page_limit
+                )
+            except Exception as exc:
+                raise HistoricalDataError(f"public funding-history request failed: {exc}") from exc
+            if not isinstance(raw_page, (list, tuple)):
+                raise HistoricalDataError("funding-history page must be a sequence")
+            if len(raw_page) > page_limit:
+                raise HistoricalDataError("funding-history page exceeds requested limit")
+            if not raw_page:
+                break
+
+            page_last_time: Optional[int] = None
+            for index, raw in enumerate(raw_page):
+                if not isinstance(raw, Mapping):
+                    raise HistoricalDataError(f"funding row {index} must be an object")
+                try:
+                    row_symbol = _normalize_symbol(raw.get("symbol"))
+                    if row_symbol != symbol:
+                        raise ValueError("funding response symbol does not match request")
+                    timestamp = _integer_value(raw.get("fundingTime"), "fundingTime")
+                    if timestamp < cursor or timestamp > end_time_ms or timestamp > now_ms:
+                        raise ValueError("funding timestamp is outside the requested closed window")
+                    if previous_time is not None and timestamp <= previous_time:
+                        raise ValueError("funding events are duplicated or out of chronological order")
+                    rate = _decimal(raw.get("fundingRate"), "fundingRate")
+                    mark = _decimal(raw.get("markPrice"), "markPrice")
+                    rate_type = raw.get("rateType")
+                    if abs(rate) > Decimal("0.05") or mark <= 0:
+                        raise ValueError("funding rate or mark price is outside accepted bounds")
+                    if rate_type not in ("Regular", "Special"):
+                        raise ValueError("funding rateType must be Regular or Special")
+                except (TypeError, ValueError) as exc:
+                    raise HistoricalDataError(f"funding row {index} rejected: {exc}") from exc
+                events.append(MappingProxyType({
+                    "event_id": f"{symbol}:{timestamp}",
+                    "symbol": symbol,
+                    "funding_time_ms": timestamp,
+                    "funding_rate": rate,
+                    "mark_price": mark,
+                    "rate_type": rate_type,
+                }))
+                previous_time = timestamp
+                page_last_time = timestamp
+                if len(events) > max_events:
+                    raise HistoricalDataError("funding dataset exceeds max_events")
+
+            if page_last_time is None:
+                break
+            next_cursor = page_last_time + 1
+            if next_cursor <= cursor:
+                raise HistoricalDataError("funding pagination cursor did not advance")
+            if len(raw_page) < page_limit:
+                break
+            cursor = next_cursor
+
+        canonical = [
+            {
+                key: (format(value, "f") if isinstance(value, Decimal) else value)
+                for key, value in event.items()
+            }
+            for event in events
+        ]
+        fingerprint_payload = {
+            "model_version": HISTORICAL_DATA_MODEL_VERSION,
+            "source": self.SOURCE,
+            "symbol": symbol,
+            "requested_start_ms": start_time_ms,
+            "requested_end_ms": end_time_ms,
+            "events": canonical,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        return HistoricalFundingDataset(
+            symbol=symbol,
+            requested_start_ms=start_time_ms,
+            requested_end_ms=end_time_ms,
+            fetched_at_ms=now_ms,
+            actual_start_ms=events[0]["funding_time_ms"] if events else None,
+            actual_end_ms=events[-1]["funding_time_ms"] if events else None,
+            events=tuple(events),
+            source=self.SOURCE,
+            fingerprint=fingerprint,
+            model_version=HISTORICAL_DATA_MODEL_VERSION,
         )

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import unittest
 
 from elite_trader_v10.market_data import BinanceUsdMMarketData
-from elite_trader_v10.historical_data import HistoricalDataError, HistoricalKlineFetcher, HistoricalResearchJob
+from elite_trader_v10.historical_data import HistoricalDataError, HistoricalKlineFetcher, HistoricalFundingFetcher, HistoricalResearchJob
 from elite_trader_v10.replay import OHLCVReplayRunner
 from elite_trader_v10.strategies import StrategyDefinition, StrategyRegistry
 from decimal import Decimal
@@ -30,6 +30,8 @@ class FakeClient:
     def __init__(self, rows):
         self.rows = rows
         self.calls = []
+        self.funding_rows = []
+        self.funding_calls = []
 
     def futures_klines(self, **kwargs):
         self.calls.append(dict(kwargs))
@@ -38,6 +40,28 @@ class FakeClient:
             if row[0] >= kwargs["startTime"] and row[0] <= kwargs["endTime"]
         ]
         return selected[:kwargs["limit"]]
+
+    def futures_funding_rate(self, **kwargs):
+        self.funding_calls.append(dict(kwargs))
+        selected = [
+            row for row in self.funding_rows
+            if row["fundingTime"] >= kwargs["startTime"]
+            and row["fundingTime"] <= kwargs["endTime"]
+        ]
+        return selected[:kwargs["limit"]]
+
+
+def funding_rows(count=5):
+    return [
+        {
+            "symbol": "BTCUSDT",
+            "fundingTime": START + index * INTERVAL,
+            "fundingRate": "0.001",
+            "markPrice": "100",
+            "rateType": "Regular",
+        }
+        for index in range(count)
+    ]
 
 
 def fetcher(rows):
@@ -212,6 +236,37 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
         self.assertTrue(client.calls)
         self.assertFalse(hasattr(client, "futures_create_order"))
 
+    def test_research_job_fetches_and_records_funding_provenance_by_default(self):
+        rows = raw_rows(65)
+        client = FakeClient(rows)
+        client.funding_rows = [{
+            "symbol": "BTCUSDT",
+            "fundingTime": START + 60 * INTERVAL,
+            "fundingRate": "0.001",
+            "markPrice": "100",
+            "rateType": "Regular",
+        }]
+        job = HistoricalResearchJob(
+            HistoricalKlineFetcher(BinanceUsdMMarketData(client=client))
+        )
+        now = datetime.fromtimestamp((START + 100 * INTERVAL) / 1000, tz=timezone.utc)
+        report = job.run(
+            ["BTCUSDT"], "5m",
+            start_time_ms=START,
+            end_time_ms=START + 65 * INTERVAL - 1,
+            now=now,
+        )
+        self.assertEqual(len(report.funding_datasets), 1)
+        self.assertEqual(len(report.funding_datasets[0].events), 1)
+        self.assertEqual(report.replay_report.replay_results[0].funding_event_count, 1)
+        artifact = json.loads(report.to_json())
+        self.assertEqual(artifact["funding_datasets"][0]["event_count"], 1)
+        self.assertEqual(
+            artifact["funding_datasets"][0]["source"],
+            "binance_usdm_public_futures_funding_rate",
+        )
+        self.assertTrue(client.funding_calls)
+
     def test_historical_research_job_rejects_duplicate_symbols(self):
         job = HistoricalResearchJob(
             HistoricalKlineFetcher(BinanceUsdMMarketData(client=FakeClient(raw_rows(65))))
@@ -222,6 +277,74 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
                 ["BTCUSDT", "btcusdt"], "5m",
                 start_time_ms=START, end_time_ms=START + 65 * INTERVAL - 1,
                 now=now,
+            )
+
+    def test_funding_fetcher_paginates_and_fingerprints_events(self):
+        client = FakeClient([])
+        client.funding_rows = funding_rows(5)
+        source = HistoricalFundingFetcher(BinanceUsdMMarketData(client=client))
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        dataset = source.fetch(
+            "BTCUSDT", start_time_ms=START,
+            end_time_ms=START + 5 * INTERVAL,
+            page_limit=2, max_events=10, now=now,
+        )
+        self.assertEqual(len(dataset.events), 5)
+        self.assertEqual(len(client.funding_calls), 3)
+        self.assertEqual(dataset.actual_start_ms, START)
+        self.assertEqual(dataset.actual_end_ms, START + 4 * INTERVAL)
+        self.assertEqual(dataset.source, "binance_usdm_public_futures_funding_rate")
+        self.assertEqual(
+            dataset.fingerprint,
+            source.fetch(
+                "BTCUSDT", start_time_ms=START,
+                end_time_ms=START + 5 * INTERVAL,
+                page_limit=2, max_events=10, now=now,
+            ).fingerprint,
+        )
+
+    def test_funding_fetcher_rejects_duplicate_wrong_symbol_and_bad_rate(self):
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        rows = funding_rows(3)
+        rows[1] = dict(rows[0])
+        client = FakeClient([])
+        client.funding_rows = rows
+        with self.assertRaises(HistoricalDataError):
+            HistoricalFundingFetcher(BinanceUsdMMarketData(client=client)).fetch(
+                "BTCUSDT", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL, now=now,
+            )
+        rows = funding_rows(1)
+        rows[0]["symbol"] = "ETHUSDT"
+        client.funding_rows = rows
+        with self.assertRaises(HistoricalDataError):
+            HistoricalFundingFetcher(BinanceUsdMMarketData(client=client)).fetch(
+                "BTCUSDT", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL, now=now,
+            )
+        rows = funding_rows(1)
+        rows[0]["fundingRate"] = "0.06"
+        client.funding_rows = rows
+        with self.assertRaises(HistoricalDataError):
+            HistoricalFundingFetcher(BinanceUsdMMarketData(client=client)).fetch(
+                "BTCUSDT", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL, now=now,
+            )
+
+    def test_funding_fetcher_allows_empty_history_and_rejects_future_end(self):
+        client = FakeClient([])
+        source = HistoricalFundingFetcher(BinanceUsdMMarketData(client=client))
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        empty = source.fetch(
+            "BTCUSDT", start_time_ms=START,
+            end_time_ms=START + 10 * INTERVAL, now=now,
+        )
+        self.assertEqual(empty.events, ())
+        self.assertIsNone(empty.actual_start_ms)
+        with self.assertRaises(HistoricalDataError):
+            source.fetch(
+                "BTCUSDT", start_time_ms=START,
+                end_time_ms=START + 100 * INTERVAL, now=now,
             )
 
     def test_dataset_candles_are_immutable(self):

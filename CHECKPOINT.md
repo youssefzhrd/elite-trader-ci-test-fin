@@ -1087,3 +1087,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Funding replay verification: first CI attempt exposed two stale/overly strict assertions: the deterministic assumptions test still expected the previous "not modeled" wording, and the end-to-end test assumed a settlement necessarily occurred after its selected strategy's first entry. The wording assertion was updated; the end-to-end test now checks that per-symbol funding events reach replay and that funding is consistently represented in both trade and evidence records. Separate replay tests verify exact long debit, short credit, same-open exclusion, and timestamp validation.
 - Corrected funding verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47572158673 completed successfully. Python 3.12 and Python 3.15 each passed all 467 tests; both 25/25 concurrency stress loops passed.
 - Funding replay implementation commit: `70f6db70142e8f68d35521f1739ea7d069a84e51`; corrected test commit: `e61b861baa4d8673f811fad12fcfa1e7a97e502b`.
+
+
+## Continuation checkpoint — paginated public historical funding ingestion — 2026-12-05
+- Added `HistoricalFundingFetcher` for paginated public Binance USD-M `futures_funding_rate` history with explicit requested time bounds, page/event caps, symbol matching, strictly ascending unique timestamps, bounded finite funding rates, positive mark prices, and accepted rate-type validation.
+- Added immutable `HistoricalFundingDataset` provenance records with requested and actual event coverage, fetch time, source, model version, and SHA-256 fingerprint.
+- `HistoricalResearchJob` now fetches funding history by default per symbol and forwards normalized settlement events into replay. Caller-supplied funding events remain supported; `include_funding=False` is an explicit no-funding sensitivity mode.
+- JSON artifacts include funding source fingerprints, coverage, event counts, and per-trade funding cash flows. Replay still rejects settlement timestamps that cannot be aligned exactly to a candle open.
+- Added tests for funding pagination, deterministic fingerprints, duplicate/wrong-symbol/invalid-rate rejection, empty/future windows, and automatic funding ingestion by the research job.
+- Next: run CI, then continue toward synchronized portfolio-aware replay and actual operator application UI.

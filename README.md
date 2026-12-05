@@ -236,3 +236,9 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Positive funding rates debit longs and credit shorts; negative rates reverse the cash flow. Funding is included in trade net PnL and the `StrategyTradeEvidence.funding` field, separately from trading fees and gross trading PnL.
 - Misaligned, duplicate, out-of-order, non-finite, or unreasonable funding events are rejected. Same-open entries do not receive a funding charge/credit.
 - Historical ingestion can supply funding events to `HistoricalResearchJob.run(funding_events_by_symbol=...)`; funding is not silently assumed to be zero when callers have settlement data available.
+
+
+### Public historical funding ingestion
+- `HistoricalFundingFetcher` paginates the public USD-M funding-rate history endpoint, verifies symbol identity, event timestamps, rate type, finite bounded funding rates, positive settlement mark prices, and chronological uniqueness.
+- `HistoricalResearchJob` now fetches funding history by default for each requested symbol and passes settlement events into replay. Set `include_funding=False` only when deliberately running a no-funding sensitivity test; caller-supplied `funding_events_by_symbol` can be used when funding data comes from a separately verified source.
+- Funding datasets have their own requested/actual coverage, source label, event count, and SHA-256 fingerprint in the research artifact. Replay rejects settlement timestamps that cannot be aligned safely to the selected candle timeframe.
