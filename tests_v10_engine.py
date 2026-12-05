@@ -2971,6 +2971,43 @@ class PaperTradingEngineTests(unittest.TestCase):
             PaperTradingEngine(ledger, execution={})
         self.assertIsInstance(PaperTradingEngine(ledger).risk, RiskGovernor)
 
+    def test_close_retry_conflicts_when_unused_orderbook_depth_changes(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="close-full-book-open",
+            position_id="close-full-book-position",
+            symbol="BTCUSDT", side="LONG", qty="1",
+            entry_price="100", entry_fee="0", stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        original_book = self.make_book(
+            bids=[("99.95", "20"), ("99.90", "10")],
+            asks=[("100.05", "20"), ("100.10", "10")],
+        )
+        args = dict(
+            event_id="close-full-book-context",
+            position_id="close-full-book-position",
+            book=original_book,
+            mark_prices={"BTCUSDT": "100"},
+            at=self.now,
+        )
+        first = engine.close_position(**args)
+        self.assertTrue(first.accepted, first.reason)
+        event = ledger.get_event("close-full-book-context")
+        market_snapshot = event["payload"]["execution_context"]["market_snapshot"]
+        self.assertEqual(len(market_snapshot["bids"]), 2)
+        self.assertEqual(len(market_snapshot["asks"]), 2)
+        changed_book = self.make_book(
+            bids=[("99.95", "20"), ("99.85", "50")],
+            asks=[("100.05", "20"), ("100.15", "50")],
+        )
+        retry = engine.close_position(**{**args, "book": changed_book})
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_close_retry_is_idempotent_after_position_is_closed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
