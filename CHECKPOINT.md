@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest tested code commit: `30f0e897955ad8fceff4f2802f9ae41990d5f668`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522023053
-- Run ID: `47522023053`
+- Latest tested code commit: `fd2b620d5fe48e5cf71b6f7497fb050fc88d0c8f`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522221109
+- Run ID: `47522221109`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 133 unit tests passed on each Python version.
+- 135 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -43,7 +43,8 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Accounting identities are asserted: total PnL = realized net PnL + unrealized net PnL; equity = cash + gross unrealized PnL; equity = initial balance + total PnL.
 - Risk-state writes validate the complete schema, reject backwards/unknown timestamps, and require UTC-day consistency.
 - Funding-channel freshness is based on Binance's exchange funding event timestamp, not local receive time; stale funding responses are therefore recognized.
-- Funding-rate requests explicitly ask for one record and now reject empty, non-list, or ambiguous multi-record responses instead of silently selecting the last item. Regression coverage verifies empty and multi-record responses fail closed.
+- Funding-rate history requests explicitly ask for one record and reject empty, non-list, or ambiguous multi-record responses instead of silently selecting the last item. The method is documented as settled funding history, not a live/predicted funding quote.
+- A separate `get_premium_index` method reads Binance's current premium-index snapshot, validates symbol, positive mark/index prices, finite latest funding rate, next funding timestamp, and exchange snapshot time. It returns `last_funding_rate` and `next_funding_time_ms` explicitly and tracks freshness on a separate `premium_index` channel (10-second default), avoiding confusion with the older settled-funding history channel. Tests verify the two channels remain distinct and malformed premium-index data fails closed.
 - Bulk mark-price responses now fail closed on a non-positive price for any symbol instead of silently skipping that symbol and returning a seemingly healthy partial universe. Regression coverage checks the invalid symbol does not become fresh.
 - 24-hour ticker responses validate symbol identity, unique symbols, exchange close time, finite percent change, positive last price, and non-negative quote volume. A bulk ticker batch is validated completely before any symbol's freshness is updated, preventing a malformed later item from leaving an earlier item marked as a successful batch. Tests cover malformed numeric fields, invalid prices/volumes, duplicate symbols, and stale exchange timestamps.
 - Future exchange timestamps are rejected before they can poison the freshness state and suppress later valid updates.
@@ -67,7 +68,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ### Public market-data integrity
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
-- Funding-rate timestamps and symbols are validated; ticker and order-book responses are checked for symbol identity when the response includes it.
+- Funding-rate timestamps and symbols are validated; ticker and order-book responses are checked for symbol identity when the response includes it. Current premium-index snapshots and settled funding history are separate data paths with separate freshness semantics.
 - 24-hour ticker freshness uses the exchange-provided close time instead of local receive time.
 - Bulk mark-price and ticker responses reject duplicate symbols; bulk ticker validation is all-or-nothing before health freshness updates.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
@@ -84,9 +85,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 Continue from the current public `main` state. Keep changes small and evidence-led:
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
-3. Review bulk endpoint partial-response semantics and ensure one malformed symbol cannot be mistaken for a fully healthy market universe. Bulk mark-price and ticker validation now fail closed; continue examining symbol coverage and stale timestamps.
-4. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
-5. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
-6. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
+3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
+4. Review bulk endpoint partial-response semantics and ensure one malformed symbol cannot be mistaken for a fully healthy market universe. Bulk mark-price and ticker validation now fail closed; continue examining symbol coverage and stale timestamps.
+5. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
+6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
+7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
