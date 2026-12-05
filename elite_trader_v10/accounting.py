@@ -482,6 +482,17 @@ class AccountingLedger:
                         raise LedgerValidationError(
                             "close timestamp predates an already-recorded funding event"
                         )
+                prior_stop_updates = self._conn.execute(
+                    "SELECT occurred_at, payload_json FROM ledger_events "
+                    "WHERE event_type = 'POSITION_STOP_UPDATED'"
+                ).fetchall()
+                for stop_event in prior_stop_updates:
+                    stop_payload = json.loads(stop_event["payload_json"])
+                    if (stop_payload.get("position_id") == position_id
+                            and str(stop_event["occurred_at"]) > timestamp):
+                        raise LedgerValidationError(
+                            "close timestamp predates an already-recorded stop update"
+                        )
 
                 remaining = _decimal(row["remaining_qty"], "remaining_qty")
                 entry = _decimal(row["entry_price"], "entry_price")
@@ -607,6 +618,8 @@ class AccountingLedger:
                 ).fetchone()
                 if row is None or row["status"] != "OPEN":
                     raise LedgerValidationError("stop update position is missing or not open")
+                if timestamp < str(row["opened_at"]):
+                    raise LedgerValidationError("stop-update timestamp predates position open")
                 if row["stop_reason"] == "PROTECTIVE_STOP_TRIGGERED":
                     raise LedgerValidationError("protective stop is triggered; position must be closed")
                 entry = _decimal(row["entry_price"], "entry_price")
@@ -1046,6 +1059,7 @@ class AccountingLedger:
                         "opened_at": str(row["occurred_at"]),
                         "closed_at": None,
                         "last_funding_at": None,
+                        "last_stop_update_at": None,
                     }
                     cash -= fee
                     total_fees += fee
@@ -1062,6 +1076,9 @@ class AccountingLedger:
                     last_funding_at = position["last_funding_at"]
                     if last_funding_at is not None and close_at < last_funding_at:
                         raise LedgerIntegrityError("Close event predates an applied funding event")
+                    last_stop_update_at = position["last_stop_update_at"]
+                    if last_stop_update_at is not None and close_at < last_stop_update_at:
+                        raise LedgerIntegrityError("Close event predates an applied stop update")
                     quantity = _decimal(payload["qty"], "close qty")
                     exit_price = _decimal(payload["exit_price"], "exit_price")
                     exit_fee = _decimal(payload["exit_fee"], "exit_fee")
@@ -1119,6 +1136,9 @@ class AccountingLedger:
                         raise LedgerIntegrityError("Stop update references a non-open position")
                     if position["stop_reason"] == "PROTECTIVE_STOP_TRIGGERED":
                         raise LedgerIntegrityError("Stop update follows a latched protective-stop trigger")
+                    stop_update_at = str(row["occurred_at"])
+                    if stop_update_at < position["opened_at"]:
+                        raise LedgerIntegrityError("Stop update predates position open")
                     old_raw = payload.get("old_stop_price")
                     old_stop = _decimal(old_raw, "old stop") if old_raw is not None else None
                     new_stop = _decimal(payload["new_stop_price"], "new stop")
@@ -1139,6 +1159,10 @@ class AccountingLedger:
                         raise LedgerIntegrityError("Protective stop update loosens risk")
                     position["stop_price"] = new_stop
                     position["stop_reason"] = reason
+                    previous_stop_update_at = position["last_stop_update_at"]
+                    if (previous_stop_update_at is None
+                            or stop_update_at > previous_stop_update_at):
+                        position["last_stop_update_at"] = stop_update_at
                     continue
 
                 if event_type == "RISK_STATE_SNAPSHOT":
