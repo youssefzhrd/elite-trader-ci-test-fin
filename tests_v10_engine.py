@@ -2216,6 +2216,15 @@ class PaperTradingEngineTests(unittest.TestCase):
             engine.reset_emergency_stop()
         self.assertTrue(engine.risk.emergency_stop_latched)
 
+        original_persist = ledger.record_risk_state
+        def fail_persist(**kwargs):
+            raise OSError("simulated durable-store outage")
+        ledger.record_risk_state = fail_persist
+        with self.assertRaisesRegex(OSError, "durable-store outage"):
+            engine.reset_emergency_stop(operator_approved=True)
+        self.assertTrue(engine.risk.emergency_stop_latched)
+        ledger.record_risk_state = original_persist
+
         state = engine.reset_emergency_stop(operator_approved=True)
         self.assertFalse(state["emergency_stop_latched"])
         self.assertFalse(ledger.latest_risk_state()["emergency_stop_latched"])
