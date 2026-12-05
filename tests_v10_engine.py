@@ -166,6 +166,44 @@ class PaperTradingEngineTests(unittest.TestCase):
                 signed_position_qty="1", mark_price="100", funding_rate="NaN"
             )
 
+    def test_close_marks_incompatible_market_filters_as_operator_action(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="incompatible-close-open",
+            position_id="incompatible-close-position",
+            symbol="BTCUSDT", side="LONG", qty="1",
+            entry_price="100", entry_fee="0", stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("200"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_spread_bps="20", max_slippage_bps="50",
+                max_book_age_ms=1000, assumed_latency_ms=0,
+                require_symbol_rules=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        result = engine.close_position(
+            event_id="incompatible-close-attempt",
+            position_id="incompatible-close-position",
+            book=self.make_book(), at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "MARKET_FILTERS_INCOMPATIBLE")
+        self.assertTrue(result.operator_action_required)
+        health = engine.execution_health({"BTCUSDT": "100"}, now=self.now)
+        self.assertTrue(health["positions"][0]["operator_action_required"])
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+
     def test_chunked_protective_close_leaves_dust_and_flags_it_after_restart(self):
         class PublicExchangeInfoClient:
             step = "0.05"
