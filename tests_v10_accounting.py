@@ -357,6 +357,65 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["total_pnl"], "-0.6")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_duplicate_position_events_reject_changed_explicit_timestamps(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        ledger.record_position_open(
+            event_id="timestamped-open", position_id="timestamped-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0.01", stop_price="98", occurred_at=opened_at,
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "entry timestamp"):
+            ledger.record_position_open(
+                event_id="timestamped-open", position_id="timestamped-position",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0.01", stop_price="98",
+                occurred_at="2026-12-05T12:00:01+00:00",
+            )
+        closed_at = "2026-12-05T12:01:00+00:00"
+        ledger.record_position_close(
+            event_id="timestamped-close", position_id="timestamped-position",
+            qty="1", exit_price="101", exit_fee="0.01", occurred_at=closed_at,
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "close timestamp"):
+            ledger.record_position_close(
+                event_id="timestamped-close", position_id="timestamped-position",
+                qty="1", exit_price="101", exit_fee="0.01",
+                occurred_at="2026-12-05T12:01:01+00:00",
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_stop_and_risk_state_retries_reject_changed_explicit_timestamps(self):
+        ledger = self.make_ledger("100")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        ledger.record_position_open(
+            event_id="open-stop-time", position_id="position-stop-time",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0.01", stop_price="98", occurred_at=opened_at,
+        )
+        stop_at = "2026-12-05T12:00:10+00:00"
+        stop_args = dict(
+            event_id="stop-time-key", position_id="position-stop-time",
+            new_stop_price="99", reason="trailing", occurred_at=stop_at,
+        )
+        self.assertTrue(ledger.record_position_stop_update(**stop_args))
+        with self.assertRaisesRegex(LedgerValidationError, "stop-update timestamp"):
+            ledger.record_position_stop_update(
+                **{**stop_args, "occurred_at": "2026-12-05T12:00:11+00:00"}
+            )
+
+        state = {"emergency_stop_latched": True}
+        risk_at = "2026-12-05T12:00:20+00:00"
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-time-key", state=state, occurred_at=risk_at
+        ))
+        with self.assertRaisesRegex(LedgerValidationError, "risk-state timestamp"):
+            ledger.record_risk_state(
+                event_id="risk-time-key", state=state,
+                occurred_at="2026-12-05T12:00:21+00:00",
+            )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_event_timestamps_require_timezone_and_normalize_to_utc(self):
         ledger = self.make_ledger("100")
         with self.assertRaises(LedgerValidationError):
