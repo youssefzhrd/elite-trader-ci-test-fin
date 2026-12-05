@@ -470,30 +470,46 @@ class BinanceUsdMMarketData:
     def get_24h_ticker(self, symbol: Optional[str] = None) -> Any:
         normalized = symbol.upper() if symbol else None
         try:
-            response = self.client.futures_ticker(symbol=normalized) if normalized else self.client.futures_ticker()
+            response = (
+                self.client.futures_ticker(symbol=normalized)
+                if normalized else self.client.futures_ticker()
+            )
             if normalized:
                 if not isinstance(response, Mapping):
                     raise ValueError("24h ticker response must be an object")
-                response_symbol = str(response.get("symbol", "")).upper()
-                if response_symbol != normalized:
-                    raise ValueError("24h ticker response symbol does not match request")
-                data_at = _exchange_timestamp(response.get("closeTime"), "24h ticker close time")
-                self.health.record_success("ticker_24h", normalized, data_at=data_at)
+                items = [response]
             else:
                 if not isinstance(response, list) or not response:
                     raise RuntimeError("Binance returned no 24h ticker data")
-                seen_symbols: set[str] = set()
-                for item in response:
-                    if not isinstance(item, Mapping):
-                        raise ValueError("bulk 24h ticker item must be an object")
-                    item_symbol = str(item.get("symbol", "")).upper()
-                    if not item_symbol:
-                        raise ValueError("bulk 24h ticker item has no symbol")
-                    if item_symbol in seen_symbols:
-                        raise ValueError(f"duplicate bulk 24h ticker symbol: {item_symbol}")
-                    seen_symbols.add(item_symbol)
-                    data_at = _exchange_timestamp(item.get("closeTime"), "24h ticker close time")
-                    self.health.record_success("ticker_24h", item_symbol, data_at=data_at)
+                items = response
+
+            validated: list[tuple[str, datetime]] = []
+            seen_symbols: set[str] = set()
+            for item in items:
+                if not isinstance(item, Mapping):
+                    raise ValueError("24h ticker item must be an object")
+                item_symbol = str(item.get("symbol", "")).upper()
+                if not item_symbol:
+                    raise ValueError("24h ticker item has no symbol")
+                if normalized and item_symbol != normalized:
+                    raise ValueError("24h ticker response symbol does not match request")
+                if item_symbol in seen_symbols:
+                    raise ValueError(f"duplicate 24h ticker symbol: {item_symbol}")
+                seen_symbols.add(item_symbol)
+
+                last_price = _decimal(item["lastPrice"], "24h ticker lastPrice")
+                quote_volume = _decimal(item["quoteVolume"], "24h ticker quoteVolume")
+                _decimal(item["priceChangePercent"], "24h ticker priceChangePercent")
+                if last_price <= 0:
+                    raise ValueError("24h ticker lastPrice must be positive")
+                if quote_volume < 0:
+                    raise ValueError("24h ticker quoteVolume cannot be negative")
+                data_at = _exchange_timestamp(item.get("closeTime"), "24h ticker close time")
+                validated.append((item_symbol, data_at))
+
+            # Only mark the batch healthy after every item has passed validation.
+            for item_symbol, data_at in validated:
+                self.health.record_success("ticker_24h", item_symbol, data_at=data_at)
             return response
         except Exception as exc:
             self.health.record_failure("ticker_24h", exc, normalized)
