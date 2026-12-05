@@ -89,7 +89,7 @@ class AccountingLedgerTests(unittest.TestCase):
                 "invalid-chunk-replay",
                 "POSITION_OPENED",
                 invalid_payload,
-                (self.now + timedelta(seconds=1)).isoformat(),
+                (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(),
             )
         with self.assertRaisesRegex(
             LedgerIntegrityError, "execution_chunks must be positive and sum"
