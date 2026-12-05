@@ -2473,6 +2473,67 @@ class PaperTradingEngineTests(unittest.TestCase):
             self.assertEqual(after_retry[field], before_retry[field])
         self.assertTrue(recovered.verify_integrity())
 
+    def test_legacy_entry_and_close_retries_without_order_fill_metadata_after_restart(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        entry_args = dict(
+            event_id="legacy-order-fill-entry",
+            position_id="legacy-order-fill-position",
+            book=self.make_book(captured_at=self.now - timedelta(milliseconds=100)),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+
+        close_at = self.now + timedelta(seconds=1)
+        close_args = dict(
+            event_id="legacy-order-fill-close",
+            position_id="legacy-order-fill-position",
+            book=self.make_book(captured_at=close_at - timedelta(milliseconds=100)),
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        closed = engine.close_position(**close_args)
+        self.assertTrue(closed.accepted, closed.reason)
+        before = ledger.snapshot({})
+
+        # Emulate ledger events written before per-order fill metadata existed.
+        legacy_events = []
+        for event_id in ("legacy-order-fill-entry", "legacy-order-fill-close"):
+            event = ledger.get_event(event_id)
+            payload = dict(event["payload"])
+            payload.pop("execution_order_fills", None)
+            legacy_events.append((event_id, event["event_type"], payload, event["occurred_at"]))
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            for event_id, event_type, payload, occurred_at in legacy_events:
+                ledger._conn.execute(
+                    "DELETE FROM ledger_events WHERE event_id = ?", (event_id,)
+                )
+                ledger._insert_event_locked(event_id, event_type, payload, occurred_at)
+            ledger._conn.execute("COMMIT")
+        self.assertTrue(ledger.verify_integrity())
+
+        recovered = AccountingLedger(self.path, "paper-engine-account")
+        self.addCleanup(recovered.close)
+        recovered_engine = PaperTradingEngine(recovered, RiskGovernor(), self.execution)
+        entry_retry = recovered_engine.open_position(**entry_args)
+        self.assertTrue(entry_retry.accepted, entry_retry.reason)
+        self.assertEqual(entry_retry.reason, "ALREADY_RECORDED")
+        close_retry = recovered_engine.close_position(**close_args)
+        self.assertTrue(close_retry.accepted, close_retry.reason)
+        self.assertEqual(close_retry.reason, "ALREADY_RECORDED")
+        after = recovered.snapshot({})
+        for field in ("cash", "realized_net_pnl", "total_fees", "equity", "total_pnl"):
+            self.assertEqual(after[field], before[field])
+        self.assertTrue(recovered.verify_integrity())
+
     def test_close_retry_is_idempotent_after_position_is_closed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
