@@ -36,12 +36,16 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest protective-stop restart regression-test commit: `224a589ee95d1fcac5c499d589516fbdceb35b83`.
 - Latest execution depth-participation regression-test commit: `5b95228446eb364b8222023c847f1aaacc03f40b`.
 - Previous paper-execution assumptions documentation commit: `3237ce766bea5ac1e4366d5ec00f2415b085d3d8`.
-- Latest exchange-symbol-filter limitation documentation commit: `21aa9f1aed5b6edeaee14d771bfd4c40f5add921`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533847293
-- Run ID: `47533847293`
+- Previous exchange-symbol-filter limitation documentation commit: `21aa9f1aed5b6edeaee14d771bfd4c40f5add921`.
+- Latest symbol-rules model implementation commit: `bc7cc733712e7514a3c08482fc828be6dd594964`.
+- Latest exchange-info adapter implementation commit: `aaebcb1a4d951c5c3fe9adb6e4affee6d09e48ce`.
+- Latest exchange-info regression-test commit: `d343efb8a1eef0ccd99537476cec73890f5e5721`.
+- Latest package export commit: `87b5708e6230b4eaaea97c145ddc7b08856aa2a0`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47534100829
+- Run ID: `47534100829`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 151 unit tests passed on each Python version.
+- 154 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -112,7 +116,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 ## Existing paper-core safeguards
 - Market-health snapshots combine bulk freshness and symbol-specific failure information.
 - Timestamp validation requires timezone-aware datetimes in relevant execution/market/risk paths.
-- Exchange symbol filters are not yet integrated: price tick size, market quantity step/min/max, and minimum notional are not enforced. Simulated quantities/prices are therefore not guaranteed to satisfy current Binance symbol rules. Binance USD-M documents `PRICE_FILTER`, `MARKET_LOT_SIZE`, and `MIN_NOTIONAL` in exchange information.
+- Public `/fapi/v1/exchangeInfo` parsing and the immutable `SymbolTradingRules` model are now implemented. The adapter validates active-symbol `PRICE_FILTER`, `MARKET_LOT_SIZE`, and `MIN_NOTIONAL` data atomically and tracks a 24-hour symbol-rules freshness channel. The rules are not yet wired into simulator quantity/price validation; do not treat fills as exchange-valid until that enforcement stage is complete.
 - Keep paper-only safeguards and all risk/accounting invariants intact as work proceeds.
 
 ## Next engineering sequence
@@ -120,7 +124,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Multi-level depth participation and exact partial-fill quantities/fees are tested. The README now explicitly defines slippage as VWAP relative to midpoint and documents that a request exceeding the average-slippage cap is rejected entirely rather than partially filled at better levels. A confirmed integration gap remains: Binance `/fapi/v1/exchangeInfo` is not consumed, so tick size, market lot step/min/max, and minimum notional are not enforced. Next implement public exchange-info parsing plus a symbol-rules object and enforce those rules in paper execution without losing requested-versus-executable quantity auditability.
+4. Public exchange-info parsing and `SymbolTradingRules` are implemented and tested, but enforcement is still pending. Next wire rules into `PaperExecutionSimulator`: fail closed when rules are required but missing, enforce market quantity step/min/max and minimum notional, validate book price ticks, and preserve requested quantity versus executable/filled/unfilled quantities in every result and ledger event.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
