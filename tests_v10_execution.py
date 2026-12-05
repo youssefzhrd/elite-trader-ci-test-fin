@@ -263,6 +263,29 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.reason, "SYMBOL_RULES_UNAVAILABLE")
         self.assertIsNone(fill.executable_qty)
 
+    def test_chunk_plans_obey_non_aligned_minimum_and_maximum_filters(self):
+        rules = self.make_rules(
+            step="0.1", min_qty="0.15", max_qty="0.45", min_notional="12"
+        )
+        for requested in ("0.1", "0.2", "0.5", "0.95", "1.05"):
+            with self.subTest(requested=requested):
+                executable, chunks, reason = rules.plan_market_orders(
+                    requested, mark_price="100"
+                )
+                if executable == 0:
+                    self.assertEqual(reason, "BELOW_MINIMUM_QUANTITY")
+                    self.assertEqual(chunks, ())
+                    continue
+                self.assertEqual(sum(chunks, Decimal("0")), executable)
+                self.assertLessEqual(executable, Decimal(requested))
+                for chunk in chunks:
+                    self.assertGreaterEqual(chunk, rules.market_min_qty)
+                    self.assertLessEqual(chunk, rules.market_max_qty)
+                    self.assertEqual(chunk % rules.market_step_size, Decimal("0"))
+                    self.assertGreaterEqual(
+                        chunk * Decimal("100"), rules.min_notional
+                    )
+
     def test_chunking_splits_oversized_orders_without_reusing_book_depth(self):
         config = ExecutionConfig(
             max_spread_bps="20", max_slippage_bps="50",
