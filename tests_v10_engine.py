@@ -1666,6 +1666,22 @@ class PaperTradingEngineTests(unittest.TestCase):
             dict(engine.correlation_groups),
         )
         with self.assertRaisesRegex(
+            LedgerValidationError, "risk policy configuration conflicts"
+        ):
+            PaperTradingEngine(
+                ledger,
+                RiskGovernor(RiskConfig(
+                    initial_balance="100", correlation_limit=1,
+                    max_daily_loss_pct="0.51",
+                )),
+                self.execution,
+                correlation_groups={
+                    "BTCUSDT": "MAJOR",
+                    "ETHUSDT": "MAJOR",
+                    "SOLUSDT": "ALT",
+                },
+            )
+        with self.assertRaisesRegex(
             LedgerValidationError, "correlation policy configuration conflicts"
         ):
             PaperTradingEngine(
