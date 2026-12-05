@@ -191,6 +191,27 @@ class RiskGovernorTests(unittest.TestCase):
         governor.reset_emergency_stop(operator_approved=True)
         self.assertFalse(governor.emergency_stop_latched)
 
+    def test_non_positive_equity_on_new_utc_day_keeps_risk_state_restorable(self):
+        config = RiskConfig(
+            initial_balance="100",
+            max_daily_loss_pct="0.50",
+            emergency_drawdown_pct="1.0",
+        )
+        governor = RiskGovernor(config)
+        day_one = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        governor.update_equity("100", at=day_one)
+        day_two = datetime(2026, 12, 6, 0, 1, tzinfo=timezone.utc)
+        status = governor.update_equity("-1", at=day_two)
+        self.assertEqual(governor.daily_start_equity, Decimal("100"))
+        self.assertTrue(status.daily_loss_paused)
+        self.assertTrue(status.emergency_stop_latched)
+
+        recovered = RiskGovernor(config)
+        recovered.restore_state(governor.state_dict())
+        self.assertEqual(recovered.daily_start_equity, Decimal("100"))
+        self.assertTrue(recovered.daily_loss_paused)
+        self.assertTrue(recovered.emergency_stop_latched)
+
     def test_daily_loss_pause_resets_on_new_utc_day_but_emergency_latch_does_not(self):
         config = RiskConfig(
             initial_balance="100",
