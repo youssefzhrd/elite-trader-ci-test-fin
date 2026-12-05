@@ -244,6 +244,7 @@ class PaperTradingEngine:
         ledger: AccountingLedger,
         risk_governor: Optional[RiskGovernor] = None,
         execution: Optional[PaperExecutionSimulator] = None,
+        correlation_groups: Optional[Mapping[str, str]] = None,
     ) -> None:
         if not isinstance(ledger, AccountingLedger):
             raise TypeError("ledger must be an AccountingLedger")
@@ -255,10 +256,24 @@ class PaperTradingEngine:
             execution = PaperExecutionSimulator()
         elif not isinstance(execution, PaperExecutionSimulator):
             raise TypeError("execution must be a PaperExecutionSimulator")
+        normalized_groups: dict[str, str] = {}
+        if correlation_groups is not None:
+            if not isinstance(correlation_groups, Mapping):
+                raise TypeError("correlation_groups must be a symbol-to-group mapping")
+            for raw_symbol, raw_group in correlation_groups.items():
+                if not isinstance(raw_symbol, str) or not raw_symbol.strip():
+                    raise ValueError("correlation group symbols must be non-empty strings")
+                if not isinstance(raw_group, str) or not raw_group.strip():
+                    raise ValueError("correlation group names must be non-empty strings")
+                symbol = raw_symbol.strip().upper()
+                if symbol in normalized_groups:
+                    raise ValueError(f"duplicate correlation group symbol: {symbol}")
+                normalized_groups[symbol] = raw_group.strip().upper()
         self._operation_lock = threading.RLock()
         self.ledger = ledger
         self.risk = risk_governor
         self.execution = execution
+        self.correlation_groups = normalized_groups
         ledger_initial = _decimal(
             self.ledger.snapshot({})["initial_balance"], "ledger initial balance"
         )
@@ -270,6 +285,25 @@ class PaperTradingEngine:
             self._last_persisted_risk = self._durable_risk_fields(persisted)
         else:
             self._last_persisted_risk = None
+
+    @staticmethod
+    def _conservative_count(value: Optional[int], derived: int, field: str) -> int:
+        if value is None:
+            return derived
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{field} must be a non-negative integer")
+        return max(value, derived)
+
+    def _daily_open_count(self, at: Optional[datetime]) -> int:
+        current = at or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("entry timestamp must include an explicit timezone")
+        utc_day = current.astimezone(timezone.utc).date().isoformat()
+        return sum(
+            1 for event in self.ledger.events()
+            if event["event_type"] == "POSITION_OPENED"
+            and str(event["occurred_at"])[:10] == utc_day
+        )
 
     @staticmethod
     def _durable_risk_fields(state: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -516,6 +550,39 @@ class PaperTradingEngine:
             return PaperEngineResult(
                 False, f"OPEN_POSITION_RISK_UNAVAILABLE: {exc}",
                 position_id=position_id, snapshot=before,
+            )
+
+        if self.risk.config.max_daily_trades > 0:
+            daily_trade_count = self._conservative_count(
+                daily_trade_count, self._daily_open_count(at), "daily_trade_count"
+            )
+        if self.risk.config.max_same_symbol > 0:
+            derived_same_symbol_count = sum(
+                1 for position in before["open_positions"]
+                if position["symbol"] == book.symbol
+            )
+            same_symbol_open_count = self._conservative_count(
+                same_symbol_open_count, derived_same_symbol_count,
+                "same_symbol_open_count",
+            )
+        if self.risk.config.correlation_limit > 0:
+            target_group = self.correlation_groups.get(book.symbol)
+            unknown_open_symbols = sorted({
+                position["symbol"] for position in before["open_positions"]
+                if position["symbol"] not in self.correlation_groups
+            })
+            if target_group is None or unknown_open_symbols:
+                return PaperEngineResult(
+                    False, "CORRELATION_GROUP_UNAVAILABLE",
+                    position_id=position_id, snapshot=before,
+                )
+            derived_correlated_count = sum(
+                1 for position in before["open_positions"]
+                if self.correlation_groups[position["symbol"]] == target_group
+            )
+            correlated_open_count = self._conservative_count(
+                correlated_open_count, derived_correlated_count,
+                "correlated_open_count",
             )
 
         reference_entry = book.asks[0].price if side == "LONG" else book.bids[0].price
