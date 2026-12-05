@@ -733,6 +733,62 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertLessEqual(state["age_seconds"], 2.0)
         self.assertTrue(self.health.can_manage_position("BTCUSDT"))
 
+    def test_klines_can_include_current_candle_without_future_dating_freshness(self):
+        open_time = self.client.now_ms - 300000
+        close_time = open_time + 300000 - 1
+        current = [
+            open_time, "100", "101", "99", "100.5", "10",
+            close_time, "1000", 20, "5", "500", "0",
+        ]
+        self.client.futures_klines = (
+            lambda symbol, interval, limit: [current]
+        )
+        rows = self.adapter.get_klines(
+            "BTCUSDT", interval="5m", limit=1,
+            closed_only=False, now=self.now,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]["is_closed"])
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["klines"]
+        self.assertTrue(state["fresh"])
+        self.assertEqual(state["last_data_at"], self.now.isoformat())
+
+    def test_kline_rejects_misaligned_open_time_and_unsupported_interval(self):
+        open_time = self.client.now_ms - 300000 + 1000
+        misaligned = [
+            open_time, "100", "101", "99", "100.5", "10",
+            open_time + 300000 - 1, "1000", 20, "5", "500", "0",
+        ]
+        self.client.futures_klines = (
+            lambda symbol, interval, limit: [misaligned]
+        )
+        with self.assertRaisesRegex(ValueError, "not aligned"):
+            self.adapter.get_klines(
+                "BTCUSDT", interval="5m", limit=1, now=self.now
+            )
+        with self.assertRaisesRegex(ValueError, "unsupported USD-M kline interval"):
+            self.adapter.get_klines(
+                "BTCUSDT", interval="2m", limit=1, now=self.now
+            )
+
+    def test_kline_rejects_more_rows_than_requested_limit(self):
+        now_ms = self.client.now_ms
+        first = [
+            now_ms - 600000, "100", "101", "99", "100.5", "10",
+            now_ms - 300001, "1000", 20, "5", "500", "0",
+        ]
+        second = [
+            now_ms - 300000, "100", "101", "99", "100.5", "10",
+            now_ms - 1, "1000", 20, "5", "500", "0",
+        ]
+        self.client.futures_klines = (
+            lambda symbol, interval, limit: [first, second]
+        )
+        with self.assertRaisesRegex(ValueError, "exceeds requested limit"):
+            self.adapter.get_klines(
+                "BTCUSDT", interval="5m", limit=1, now=self.now
+            )
+
     def test_klines_exclude_the_current_unclosed_candle(self):
         rows = self.adapter.get_klines(
             "BTCUSDT", interval="5m", limit=2, now=self.now
