@@ -47,6 +47,9 @@ class FakeBinanceClient:
         ]
         return [closed, open_candle]
 
+    def futures_funding_info(self):
+        return []
+
     def futures_funding_rate(self, symbol, limit):
         return [{
             "symbol": symbol,
