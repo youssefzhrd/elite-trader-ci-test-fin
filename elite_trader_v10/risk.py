@@ -253,7 +253,9 @@ class RiskGovernor:
             if isinstance(item, OpenPositionRisk):
                 value = item.risk_usdt
             elif isinstance(item, dict):
-                value = _d(item.get("risk_usdt", "0"), "open position risk")
+                if "risk_usdt" not in item:
+                    raise ValueError("open position risk is missing risk_usdt")
+                value = _d(item["risk_usdt"], "open position risk")
             else:
                 raise ValueError("open_positions entries must expose risk_usdt")
             if value < 0:
