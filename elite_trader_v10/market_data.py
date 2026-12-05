@@ -473,7 +473,8 @@ class BinanceUsdMMarketData:
                 response_symbol = str(response.get("symbol", "")).upper()
                 if response_symbol != normalized:
                     raise ValueError("24h ticker response symbol does not match request")
-                self.health.record_success("ticker_24h", normalized)
+                data_at = _exchange_timestamp(response.get("closeTime"), "24h ticker close time")
+                self.health.record_success("ticker_24h", normalized, data_at=data_at)
             else:
                 if not isinstance(response, list) or not response:
                     raise RuntimeError("Binance returned no 24h ticker data")
@@ -487,7 +488,8 @@ class BinanceUsdMMarketData:
                     if item_symbol in seen_symbols:
                         raise ValueError(f"duplicate bulk 24h ticker symbol: {item_symbol}")
                     seen_symbols.add(item_symbol)
-                    self.health.record_success("ticker_24h", item_symbol)
+                    data_at = _exchange_timestamp(item.get("closeTime"), "24h ticker close time")
+                    self.health.record_success("ticker_24h", item_symbol, data_at=data_at)
             return response
         except Exception as exc:
             self.health.record_failure("ticker_24h", exc, normalized)
