@@ -82,9 +82,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest per-order ledger replay tamper regression-test commit: `256bcd0a0b6464c518985a4266719e0df5642692`.
 - Latest partial-depth multi-chunk entry/exit integration test commit: `768939a5fc44871f49613aba486f8b93a165f3b4`.
 - Snapshot PnL field-name correction commit: `792e756d99b23497894a11bc4a4666d76c4cde14`.
-- Latest Decimal-based accounting identity assertion commit: `3f421acb920904da4c77c37db9a602b9fc35ec3e`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47539301237
-- Run ID: `47539301237`
+- Latest multi-chunk partial-fill restart/idempotent close-retry regression-test commit: `d1518c1c21ef9c0601fffcabd21e0248d619b751`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47541612466
+- Run ID: `47541612466`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 189 unit tests passed on each Python version.
@@ -173,7 +173,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Next extend mixed partial-fill/restart coverage to the newly persisted per-order fill allocations: restart after a multi-chunk partial exit, verify the order-level audit data is unchanged, retry the same event idempotently, and finish the residual position.
+1. Multi-chunk partial-fill restart coverage is now added: a second ledger connection reopens the persisted account, confirms entry and exit `execution_order_fills` are unchanged, retries the same partial close event and receives `ALREADY_RECORDED`, then verifies residual quantity, cash, realized/unrealized PnL, fees, equity, total PnL, and ledger integrity remain unchanged. Next extend this scenario to finish the residual position after restart and verify per-order fills on the final close.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
