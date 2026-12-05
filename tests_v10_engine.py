@@ -2381,7 +2381,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(len(trigger_events), 1)
         self.assertEqual(
             ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]["remaining_qty"],
-            "3",
+            "3.00",
         )
         self.assertTrue(ledger.verify_integrity())
 
