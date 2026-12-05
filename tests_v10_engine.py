@@ -75,7 +75,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             ),
             symbol_rules={"BTCUSDT": rules},
         )
-        ledger = self.make_ledger("2000")
+        ledger = self.make_ledger("1000")
         engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
         entry_at = self.now
         entry_book = self.make_book(
@@ -91,7 +91,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             stop_price="98.00",
             market_data_fresh=True,
             mark_prices={"BTCUSDT": "100"},
-            requested_notional="200",
+            requested_notional="150",
             at=entry_at,
         )
         opened = engine.open_position(**entry_args)
