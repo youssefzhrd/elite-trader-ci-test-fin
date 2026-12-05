@@ -708,40 +708,7 @@ class AccountingLedger:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                latest_row = self._conn.execute(
-                    "SELECT payload_json FROM ledger_events "
-                    "WHERE event_type = 'RISK_STATE_SNAPSHOT' "
-                    "ORDER BY sequence DESC LIMIT 1"
-                ).fetchone()
-                if latest_row is not None:
-                    latest_payload = json.loads(latest_row["payload_json"])
-                    latest_state = latest_payload.get("state", {})
-                    previous_raw = latest_state.get("last_update_at") if isinstance(latest_state, dict) else None
-                    incoming_raw = payload["state"].get("last_update_at")
-                    if previous_raw is not None and incoming_raw is None:
-                        raise LedgerValidationError(
-                            "risk-state update timestamp cannot become unknown after being established"
-                        )
-                    if incoming_raw is not None:
-                        if not isinstance(incoming_raw, str):
-                            raise LedgerValidationError("risk-state last_update_at must be an ISO timestamp")
-                        try:
-                            incoming_time = datetime.fromisoformat(
-                                incoming_raw.replace("Z", "+00:00")
-                            )
-                            if incoming_time.tzinfo is None or incoming_time.utcoffset() is None:
-                                raise ValueError("timezone is required")
-                            incoming_time = incoming_time.astimezone(timezone.utc)
-                        except ValueError as exc:
-                            raise LedgerValidationError("risk-state last_update_at is invalid") from exc
-                        if previous_raw is not None:
-                            previous_time = datetime.fromisoformat(
-                                str(previous_raw).replace("Z", "+00:00")
-                            ).astimezone(timezone.utc)
-                            if incoming_time < previous_time:
-                                raise LedgerValidationError(
-                                    "risk-state last_update_at cannot move backwards"
-                                )
+                existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
                     if existing_type == "RISK_STATE_SNAPSHOT" and existing_payload == payload:
@@ -752,6 +719,57 @@ class AccountingLedger:
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
+
+                latest_row = self._conn.execute(
+                    "SELECT payload_json FROM ledger_events "
+                    "WHERE event_type = 'RISK_STATE_SNAPSHOT' "
+                    "ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()
+                if latest_row is not None:
+                    latest_payload = json.loads(latest_row["payload_json"])
+                    latest_state = latest_payload.get("state", {})
+                    previous_raw = (
+                        latest_state.get("last_update_at")
+                        if isinstance(latest_state, dict) else None
+                    )
+                    incoming_raw = payload["state"].get("last_update_at")
+                    if previous_raw is not None and incoming_raw is None:
+                        raise LedgerValidationError(
+                            "risk-state update timestamp cannot become unknown after being established"
+                        )
+                    if incoming_raw is not None:
+                        if not isinstance(incoming_raw, str):
+                            raise LedgerValidationError(
+                                "risk-state last_update_at must be an ISO timestamp"
+                            )
+                        try:
+                            incoming_time = datetime.fromisoformat(
+                                incoming_raw.replace("Z", "+00:00")
+                            )
+                            if incoming_time.tzinfo is None or incoming_time.utcoffset() is None:
+                                raise ValueError("timezone is required")
+                            incoming_time = incoming_time.astimezone(timezone.utc)
+                        except ValueError as exc:
+                            raise LedgerValidationError(
+                                "risk-state last_update_at is invalid"
+                            ) from exc
+                        if previous_raw is not None:
+                            try:
+                                previous_time = datetime.fromisoformat(
+                                    str(previous_raw).replace("Z", "+00:00")
+                                )
+                                if previous_time.tzinfo is None or previous_time.utcoffset() is None:
+                                    raise ValueError("timezone is required")
+                                previous_time = previous_time.astimezone(timezone.utc)
+                            except ValueError as exc:
+                                raise LedgerIntegrityError(
+                                    "persisted risk-state last_update_at is invalid"
+                                ) from exc
+                            if incoming_time < previous_time:
+                                raise LedgerValidationError(
+                                    "risk-state last_update_at cannot move backwards"
+                                )
+
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
                 )
