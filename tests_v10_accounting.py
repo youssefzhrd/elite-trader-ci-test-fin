@@ -1744,6 +1744,110 @@ class AccountingLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "applied more than once"):
             ledger.verify_integrity()
 
+    def test_mixed_multi_position_funding_reconciles_accounting_after_restart(self):
+        ledger = self.make_ledger("1000")
+        opened_at = "2026-12-05T12:00:00+00:00"
+        close_a_at = "2026-12-05T12:00:10+00:00"
+        funding_a_at = "2026-12-05T12:00:15+00:00"
+        close_b_at = "2026-12-05T12:00:20+00:00"
+        funding_b_at = "2026-12-05T12:00:30+00:00"
+        ledger.record_position_open(
+            event_id="mixed-long-open", position_id="mixed-long",
+            symbol="BTCUSDT", side="LONG", qty="2", entry_price="100",
+            entry_fee="0.2", occurred_at=opened_at,
+        )
+        ledger.record_position_open(
+            event_id="mixed-short-open", position_id="mixed-short",
+            symbol="BTCUSDT", side="SHORT", qty="3", entry_price="100",
+            entry_fee="0.3", occurred_at=opened_at,
+        )
+        ledger.record_position_close(
+            event_id="mixed-long-partial-close", position_id="mixed-long",
+            qty="1", exit_price="110", exit_fee="0.1", occurred_at=close_a_at,
+        )
+        ledger.record_position_close(
+            event_id="mixed-short-partial-close", position_id="mixed-short",
+            qty="1", exit_price="90", exit_fee="0.1", occurred_at=close_b_at,
+        )
+
+        funding_a_ms = int(datetime.fromisoformat(funding_a_at).timestamp() * 1000)
+        funding_a_id = f"BTCUSDT:{funding_a_ms}"
+        ledger.record_funding_observation(
+            event_id=funding_a_id, symbol="BTCUSDT",
+            funding_time_ms=funding_a_ms, funding_rate="0.001",
+            mark_price="100", rate_type="Regular",
+        )
+        funding_b_ms = int(datetime.fromisoformat(funding_b_at).timestamp() * 1000)
+        funding_b_id = f"BTCUSDT:{funding_b_ms}"
+        ledger.record_funding_observation(
+            event_id=funding_b_id, symbol="BTCUSDT",
+            funding_time_ms=funding_b_ms, funding_rate="-0.002",
+            mark_price="105", rate_type="Special",
+        )
+
+        ledger.apply_funding_observation(
+            event_id="mixed-long-funding-a", source_event_id=funding_a_id,
+            position_id="mixed-long",
+        )
+        ledger.apply_funding_observation(
+            event_id="mixed-short-funding-a", source_event_id=funding_a_id,
+            position_id="mixed-short",
+        )
+        ledger.apply_funding_observation(
+            event_id="mixed-short-funding-b", source_event_id=funding_b_id,
+            position_id="mixed-short",
+        )
+
+        audit_a = ledger.audit_funding_observation_applications(funding_a_id)
+        audit_b = ledger.audit_funding_observation_applications(funding_b_id)
+        self.assertEqual(audit_a["applied_position_count"], 2)
+        self.assertEqual(audit_a["unapplied_position_count"], 0)
+        self.assertEqual(audit_a["applied_cash_flow_total"], "0.20")
+        self.assertEqual(audit_b["applied_position_count"], 1)
+        self.assertEqual(audit_b["unapplied_position_count"], 1)
+        self.assertEqual(audit_b["applied_cash_flow_total"], "-0.42")
+        self.assertEqual(audit_b["unapplied_expected_cash_flow_total"], "0.210")
+
+        before = ledger.snapshot({"BTCUSDT": "105"})
+        self.assertEqual(before["cash"], "1019.08")
+        self.assertEqual(before["realized_net_pnl"], "19.38")
+        self.assertEqual(before["total_fees"], "0.7")
+        self.assertEqual(before["open_position_count"], 2)
+        self.assertEqual(
+            Decimal(before["total_pnl"]),
+            Decimal(before["realized_net_pnl"])
+            + Decimal(before["unrealized_net_pnl"]),
+        )
+        self.assertEqual(
+            Decimal(before["equity"]),
+            Decimal(before["cash"])
+            + Decimal(before["unrealized_gross_pnl"]),
+        )
+        self.assertEqual(
+            Decimal(before["equity"]),
+            Decimal(before["initial_balance"])
+            + Decimal(before["total_pnl"]),
+        )
+        self.assertTrue(ledger.verify_integrity())
+
+        ledger.close()
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        after = recovered.snapshot({"BTCUSDT": "105"})
+        for field in (
+            "cash", "realized_net_pnl", "unrealized_net_pnl",
+            "unrealized_gross_pnl", "total_fees", "equity", "total_pnl",
+            "open_position_count",
+        ):
+            self.assertEqual(after[field], before[field])
+        self.assertEqual(
+            recovered.audit_funding_observation_applications(funding_a_id), audit_a
+        )
+        self.assertEqual(
+            recovered.audit_funding_observation_applications(funding_b_id), audit_b
+        )
+        self.assertTrue(recovered.verify_integrity())
+
     def test_funding_application_audit_reports_applied_and_unapplied_positions_after_restart(self):
         ledger = self.make_ledger("100")
         opened_at = "2026-12-05T12:00:00+00:00"
