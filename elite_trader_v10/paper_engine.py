@@ -188,6 +188,14 @@ class PaperTradingEngine:
                 isinstance(at, datetime)
                 and existing_event.get("occurred_at") == at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
             )
+            recorded_notional = payload.get("requested_notional")
+            requested_notional_matches = (
+                recorded_notional is None and requested_notional is None
+            ) or (
+                recorded_notional is not None and requested_notional is not None
+                and _decimal(recorded_notional, "recorded requested notional")
+                == _decimal(requested_notional, "requested notional")
+            )
             same_entry = (
                 retry_timestamp_matches
                 and existing_event["event_type"] == "POSITION_OPENED"
@@ -195,6 +203,7 @@ class PaperTradingEngine:
                 and payload.get("symbol") == book.symbol
                 and payload.get("side") == side
                 and payload.get("stop_price") == _fmt(_decimal(stop_price, "stop_price"))
+                and requested_notional_matches
             )
             recorded_qty = _decimal(payload.get("qty"), "recorded entry quantity") if same_entry else None
             retry_side = "BUY" if side == "LONG" else "SELL"
@@ -303,6 +312,8 @@ class PaperTradingEngine:
                 entry_fee=fill.fee_usdt,
                 stop_price=stop,
                 occurred_at=at.isoformat() if at is not None else None,
+                requested_qty=decision.quantity,
+                requested_notional=requested_notional,
             )
         except LedgerValidationError as exc:
             return PaperEngineResult(
