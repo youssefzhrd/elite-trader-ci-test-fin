@@ -203,6 +203,17 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
         self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", self.now))
 
+    def test_bulk_mark_price_rejects_future_timestamp_before_any_symbol_is_fresh(self):
+        future_ms = self.client.now_ms + 60000
+        self.client.futures_mark_price = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.client.now_ms},
+            {"symbol": "ETHUSDT", "markPrice": "50.5", "time": future_ms},
+        ]
+        with self.assertRaisesRegex(ValueError, "cannot be in the future"):
+            self.adapter.get_mark_prices()
+        self.assertFalse(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", self.now))
+
     def test_bulk_mark_price_rejects_duplicate_symbols(self):
         self.client.futures_mark_price = lambda symbol=None: [
             {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.client.now_ms},
@@ -513,6 +524,19 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
              "lastPrice": "50.5", "quoteVolume": "6789", "closeTime": self.client.now_ms},
         ]
         with self.assertRaisesRegex(ValueError, "priceChangePercent"):
+            self.adapter.get_24h_ticker()
+        self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("ticker_24h", "ETHUSDT", self.now))
+
+    def test_bulk_ticker_rejects_future_timestamp_before_any_symbol_is_fresh(self):
+        future_ms = self.client.now_ms + 60000
+        self.client.futures_ticker = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "priceChangePercent": "1.2",
+             "lastPrice": "100.25", "quoteVolume": "12345", "closeTime": self.client.now_ms},
+            {"symbol": "ETHUSDT", "priceChangePercent": "-0.5",
+             "lastPrice": "50.5", "quoteVolume": "6789", "closeTime": future_ms},
+        ]
+        with self.assertRaisesRegex(ValueError, "cannot be in the future"):
             self.adapter.get_24h_ticker()
         self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
         self.assertFalse(self.health.is_fresh("ticker_24h", "ETHUSDT", self.now))
