@@ -1,0 +1,152 @@
+"""Public historical kline pagination and provenance tests."""
+from datetime import datetime, timezone
+import unittest
+
+from elite_trader_v10.market_data import BinanceUsdMMarketData
+from elite_trader_v10.historical_data import HistoricalDataError, HistoricalKlineFetcher
+
+
+INTERVAL = 300_000
+START = 1_800_000_000_000
+
+
+def raw_rows(count=5):
+    rows = []
+    for index in range(count):
+        opened = START + index * INTERVAL
+        closed = opened + INTERVAL - 1
+        rows.append([
+            opened, "100", "101", "99", "100", "10", closed,
+            "1000", 20, "5", "500", "0",
+        ])
+    return rows
+
+
+class FakeClient:
+    def __init__(self, rows):
+        self.rows = rows
+        self.calls = []
+
+    def futures_klines(self, **kwargs):
+        self.calls.append(dict(kwargs))
+        selected = [
+            row for row in self.rows
+            if row[0] >= kwargs["startTime"] and row[0] <= kwargs["endTime"]
+        ]
+        return selected[:kwargs["limit"]]
+
+
+def fetcher(rows):
+    return HistoricalKlineFetcher(BinanceUsdMMarketData(client=FakeClient(rows)))
+
+
+class HistoricalKlineFetcherTests(unittest.TestCase):
+    def test_fetch_paginates_and_records_provenance_fingerprint(self):
+        client = FakeClient(raw_rows(5))
+        source = HistoricalKlineFetcher(BinanceUsdMMarketData(client=client))
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        dataset = source.fetch(
+            "btcusdt", "5m", start_time_ms=START,
+            end_time_ms=START + 5 * INTERVAL - 1,
+            page_limit=2, max_candles=10, now=now,
+        )
+        self.assertEqual(dataset.symbol, "BTCUSDT")
+        self.assertEqual(dataset.timeframe, "5m")
+        self.assertEqual(len(dataset.candles), 5)
+        self.assertEqual(len(client.calls), 3)
+        self.assertEqual(dataset.source, "binance_usdm_public_futures_klines")
+        self.assertEqual(len(dataset.fingerprint), 64)
+        self.assertTrue(all(row["is_closed"] for row in dataset.candles))
+        self.assertEqual(dataset.fingerprint, source.fetch(
+            "BTCUSDT", "5m", start_time_ms=START,
+            end_time_ms=START + 5 * INTERVAL - 1,
+            page_limit=2, max_candles=10, now=now,
+        ).fingerprint)
+
+    def test_gap_and_duplicate_candles_are_rejected(self):
+        rows = raw_rows(4)
+        rows[2][0] += INTERVAL
+        rows[2][6] += INTERVAL
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        with self.assertRaises(HistoricalDataError):
+            fetcher(rows).fetch(
+                "BTCUSDT", "5m", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL, now=now,
+            )
+        rows = raw_rows(3)
+        rows[1] = list(rows[0])
+        with self.assertRaises(HistoricalDataError):
+            fetcher(rows).fetch(
+                "BTCUSDT", "5m", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL, now=now,
+            )
+
+    def test_unfinished_candle_is_rejected(self):
+        rows = raw_rows(2)
+        now = datetime.fromtimestamp((rows[-1][6]) / 1000, tz=timezone.utc)
+        with self.assertRaises(HistoricalDataError):
+            fetcher(rows).fetch(
+                "BTCUSDT", "5m", start_time_ms=START,
+                end_time_ms=rows[-1][6], now=now,
+            )
+
+    def test_candle_crossing_requested_end_is_excluded(self):
+        rows = raw_rows(3)
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        dataset = fetcher(rows).fetch(
+            "BTCUSDT", "5m", start_time_ms=START,
+            end_time_ms=START + INTERVAL,
+            now=now,
+        )
+        self.assertEqual(len(dataset.candles), 1)
+
+    def test_max_candle_limit_is_enforced(self):
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        with self.assertRaises(HistoricalDataError):
+            fetcher(raw_rows(4)).fetch(
+                "BTCUSDT", "5m", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL,
+                max_candles=2, page_limit=2, now=now,
+            )
+
+    def test_bad_exchange_row_and_inconsistent_ohlc_are_rejected(self):
+        rows = raw_rows(2)
+        rows[0][2] = "98"
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        with self.assertRaises(HistoricalDataError):
+            fetcher(rows).fetch(
+                "BTCUSDT", "5m", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL, now=now,
+            )
+        with self.assertRaises(HistoricalDataError):
+            fetcher([["short"]]).fetch(
+                "BTCUSDT", "5m", start_time_ms=START,
+                end_time_ms=START + 10 * INTERVAL, now=now,
+            )
+
+    def test_invalid_range_and_future_end_are_rejected(self):
+        now = datetime.fromtimestamp(START / 1000, tz=timezone.utc)
+        source = fetcher(raw_rows(2))
+        with self.assertRaises(HistoricalDataError):
+            source.fetch(
+                "BTCUSDT", "5m", start_time_ms=START + 1,
+                end_time_ms=START, now=now,
+            )
+        with self.assertRaises(HistoricalDataError):
+            source.fetch(
+                "BTCUSDT", "5m", start_time_ms=START,
+                end_time_ms=START + 100 * INTERVAL, now=now,
+            )
+
+    def test_dataset_candles_are_immutable(self):
+        now = datetime.fromtimestamp((START + 10 * INTERVAL) / 1000, tz=timezone.utc)
+        dataset = fetcher(raw_rows(2)).fetch(
+            "BTCUSDT", "5m", start_time_ms=START,
+            end_time_ms=START + 10 * INTERVAL, now=now,
+        )
+        with self.assertRaises(TypeError):
+            dataset.candles[0]["close"] = 200
+
+
+if __name__ == "__main__":
+    unittest.main()

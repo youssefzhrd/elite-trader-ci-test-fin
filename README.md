@@ -214,3 +214,10 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Replay trade IDs include symbol and timeframe to prevent collisions when different markets share timestamps and prices.
 - This is not a shared-capital portfolio backtest: symbols do not compete for capital, correlated exposure, or portfolio drawdown. The report marks `portfolio_simulated=False` and lists this limitation.
 - Stop gaps now fill at the worse bar open before adverse slippage; a stop gap is not assumed to fill at the more favorable stop trigger price.
+
+
+## Public historical candle ingestion
+- `HistoricalKlineFetcher` paginates the public USD-M Futures kline endpoint over an explicit millisecond start/end window and enforces a caller-specified maximum candle count.
+- Every row is checked for exact 12-field exchange shape, interval alignment and duration, closed status, chronological continuity, duplicate/gap rejection, OHLC consistency, non-negative volume, and taker-buy volume bounds.
+- The resulting immutable dataset records symbol, timeframe, requested range, fetch timestamp, public endpoint source label, model version, and SHA-256 fingerprint. It can be passed directly to `OHLCVReplayRunner` via `dataset.candles`.
+- This fetcher does not write accounting or trading state and does not invoke order APIs. It requires a Binance USD-M market-data adapter/client and only calls the public `futures_klines` read endpoint.

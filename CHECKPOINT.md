@@ -1038,3 +1038,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Hardened replay and multi-symbol validation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571081314 completed successfully. Python 3.12 and Python 3.15 each passed all 453 tests; both 25/25 concurrency stress loops passed.
 - Added regression coverage for worse-open stop-gap fills, combined multi-symbol walk-forward reporting, cross-symbol unique trade IDs, and explicit non-portfolio semantics. No implementation failures remain from this verification run.
 - Hardening/wrapper commit: `769cae44bb5b9210f1930fee0d9eac31ce62b679`.
+
+
+## Continuation checkpoint — public historical OHLCV ingestion — 2026-12-05
+- Added `HistoricalKlineFetcher` for paginated public Binance USD-M Futures klines with explicit start/end millisecond boundaries, page-size and total-candle caps.
+- Historical pages are checked for exact exchange row shape, timeframe boundary/close timestamp, closed candles only, chronological continuity, duplicate/gap rejection, OHLC validity, non-negative volumes/trade counts, taker-buy volume bounds, and advancing pagination cursors.
+- Produces immutable `HistoricalKlineDataset` records with requested window, symbol/timeframe, fetch timestamp, public source label, model version, and deterministic SHA-256 data/provenance fingerprint. Dataset candles can be passed directly to the replay runner.
+- No accounting ledger, risk engine, strategy state, or order endpoint is accessed. Only the injected public `futures_klines` read method is called.
+- Added tests for pagination, provenance determinism, gaps/duplicates, unfinished candles, strict end-boundary behavior, maximum data limits, malformed rows/OHLC, invalid ranges/future end, and immutability.
+- Next: run CI, then combine ingestion + replay + walk-forward into a reproducible end-to-end research job with clear data provenance and report artifacts.
