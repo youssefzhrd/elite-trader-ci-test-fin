@@ -114,6 +114,48 @@ class OrderBookSnapshot:
 
 
 @dataclass(frozen=True)
+class SymbolTradingRules:
+    """Validated Binance USD-M trading filters for one currently trading symbol."""
+
+    symbol: str
+    status: str
+    price_tick_size: Decimal
+    min_price: Decimal
+    max_price: Decimal
+    market_min_qty: Decimal
+    market_max_qty: Decimal
+    market_step_size: Decimal
+    min_notional: Decimal
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.symbol, str) or not self.symbol.strip():
+            raise ValueError("trading-rules symbol must be non-empty")
+        status = str(self.status).upper()
+        if status != "TRADING":
+            raise ValueError("symbol trading rules require TRADING status")
+        object.__setattr__(self, "symbol", self.symbol.strip().upper())
+        object.__setattr__(self, "status", status)
+        for field in (
+            "price_tick_size", "min_price", "max_price",
+            "market_min_qty", "market_max_qty", "market_step_size",
+            "min_notional",
+        ):
+            object.__setattr__(self, field, _d(getattr(self, field), field))
+        if self.price_tick_size <= 0 or self.market_step_size <= 0:
+            raise ValueError("price tick size and market step size must be positive")
+        if self.min_price < 0 or self.max_price < 0:
+            raise ValueError("price bounds cannot be negative")
+        if self.max_price > 0 and self.max_price < self.min_price:
+            raise ValueError("maximum price cannot be below minimum price")
+        if self.market_min_qty < 0 or self.market_max_qty < 0:
+            raise ValueError("market quantity bounds cannot be negative")
+        if self.market_max_qty > 0 and self.market_max_qty < self.market_min_qty:
+            raise ValueError("maximum market quantity cannot be below minimum quantity")
+        if self.min_notional <= 0:
+            raise ValueError("minimum notional must be positive")
+
+
+@dataclass(frozen=True)
 class ExecutionConfig:
     taker_fee_rate: Decimal = Decimal("0.0005")
     max_spread_bps: Decimal = Decimal("25")
