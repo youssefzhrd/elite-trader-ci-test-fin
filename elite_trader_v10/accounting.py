@@ -55,7 +55,13 @@ def _utc_iso(value: Optional[str] = None) -> str:
         return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     if not isinstance(value, str) or not value.strip():
         raise LedgerValidationError("occurred_at must be a non-empty timestamp string")
-    return value
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise LedgerValidationError("occurred_at must be a valid ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise LedgerValidationError("occurred_at must include an explicit timezone")
+    return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 class AccountingLedger:
