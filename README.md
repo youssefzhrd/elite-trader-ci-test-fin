@@ -207,3 +207,10 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - The runner validates contiguous fixed-duration OHLCV candles, rejects malformed data and overlarge datasets, and fingerprints its inputs and assumptions. It does not fetch data, mutate the accounting ledger, call the risk engine, or place orders.
 - Explicit limitations: historical funding settlements, liquidation, queue position, order-book depth, market impact, partial fills, portfolio-level shared risk/correlation, and strategy-specific partial exits are not modeled. Data-end exits are forced at the final close and labeled. Results are research evidence, not a promise of future profitability.
 - Run tests with `python -m unittest -v tests_v10_replay`.
+
+
+### Multi-symbol replay research and validation
+- `ReplayResearchRunner.run_many` replays each supplied symbol independently, combines all resulting trade evidence, and runs one chronological validation report so Benjamini-Hochberg correction considers every strategy/symbol/timeframe/regime group included in that report.
+- Replay trade IDs include symbol and timeframe to prevent collisions when different markets share timestamps and prices.
+- This is not a shared-capital portfolio backtest: symbols do not compete for capital, correlated exposure, or portfolio drawdown. The report marks `portfolio_simulated=False` and lists this limitation.
+- Stop gaps now fill at the worse bar open before adverse slippage; a stop gap is not assumed to fill at the more favorable stop trigger price.

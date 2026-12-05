@@ -20,6 +20,7 @@ from .intelligence import MarketContextBuilder, RegimeAssessment, RegimeEngine
 from .performance import StrategyTradeEvidence
 from .scanner import ScanCycle, SymbolScan
 from .strategies import StrategyEvaluator, StrategyRegistry
+from .validation import StrategyValidationReport, WalkForwardValidator
 
 REPLAY_MODEL_VERSION = "ohlcv-next-bar-conservative-v1"
 INTERVAL_MS = {
@@ -387,7 +388,7 @@ class OHLCVReplayRunner:
         slippage = position.entry_slippage_cost + abs(exit_price - raw_exit) * position.quantity
         net = gross - fees
         position_id = hashlib.sha256(
-            f"{position.strategy_id}|{position.entry_time_ms}|{exit_time_ms}|{position.entry}".encode()
+            f"{self._active_symbol}|{self._active_timeframe}|{position.strategy_id}|{position.entry_time_ms}|{exit_time_ms}|{position.entry}".encode()
         ).hexdigest()[:32]
         evidence = StrategyTradeEvidence(
             position_id=position_id, strategy_id=position.strategy_id,
@@ -406,3 +407,77 @@ class OHLCVReplayRunner:
             exit_price=exit_price, quantity=position.quantity,
             exit_reason=reason, gross_pnl=gross, fees=fees, slippage_cost=slippage,
         ))
+
+
+
+@dataclass(frozen=True)
+class ReplayResearchReport:
+    report_id: str
+    model_version: str
+    replay_results: tuple[ReplayResult, ...]
+    validation_report: StrategyValidationReport
+    combined_trade_count: int
+    portfolio_simulated: bool
+    limitations: tuple[str, ...]
+
+
+class ReplayResearchRunner:
+    """Run independent symbol replays and validate all groups in one BH family."""
+
+    def __init__(
+        self,
+        replay_runner: Optional[OHLCVReplayRunner] = None,
+        *,
+        validator: Optional[WalkForwardValidator] = None,
+    ) -> None:
+        self.replay_runner = replay_runner or OHLCVReplayRunner()
+        self.validator = validator or WalkForwardValidator()
+        if not isinstance(self.replay_runner, OHLCVReplayRunner):
+            raise TypeError("replay_runner must be an OHLCVReplayRunner")
+        if not isinstance(self.validator, WalkForwardValidator):
+            raise TypeError("validator must be a WalkForwardValidator")
+
+    def run_many(
+        self,
+        datasets: Mapping[str, Any],
+        *,
+        timeframe: str,
+    ) -> ReplayResearchReport:
+        if not isinstance(datasets, Mapping) or not datasets:
+            raise ReplayInputError("datasets must be a non-empty symbol-to-candles mapping")
+        normalized_symbols = [str(symbol).strip().upper() for symbol in datasets]
+        if any(not symbol for symbol in normalized_symbols) or len(set(normalized_symbols)) != len(normalized_symbols):
+            raise ReplayInputError("dataset symbols must be non-empty and unique after normalization")
+        results = tuple(
+            self.replay_runner.run(datasets[raw_symbol], symbol=str(raw_symbol).strip().upper(),
+                                   timeframe=timeframe)
+            for raw_symbol in sorted(datasets, key=lambda item: str(item).strip().upper())
+        )
+        evidence = tuple(
+            trade.evidence for result in results for trade in result.trades
+        )
+        validation = self.validator.validate(evidence)
+        payload = {
+            "model": REPLAY_MODEL_VERSION,
+            "timeframe": timeframe,
+            "replay_ids": [item.report_id for item in results],
+            "validation_report_id": validation.report_id,
+            "trade_count": len(evidence),
+        }
+        report_id = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()[:32]
+        return ReplayResearchReport(
+            report_id=report_id,
+            model_version=REPLAY_MODEL_VERSION,
+            replay_results=results,
+            validation_report=validation,
+            combined_trade_count=len(evidence),
+            portfolio_simulated=False,
+            limitations=(
+                "symbols are replayed independently; no shared portfolio capital or correlation constraints",
+                "multiple-testing correction covers all groups included in this report only",
+                "historical funding, liquidation, queue priority, partial fills, and market impact are not modeled",
+                "validation eligibility means operator review only; it never auto-promotes a strategy",
+            ),
+        )

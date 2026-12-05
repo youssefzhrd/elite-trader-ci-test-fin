@@ -3,7 +3,7 @@ from decimal import Decimal
 import unittest
 
 from elite_trader_v10.strategies import StrategyDefinition, StrategyRegistry
-from elite_trader_v10.replay import OHLCVReplayRunner, ReplayInputError
+from elite_trader_v10.replay import OHLCVReplayRunner, ReplayInputError, ReplayResearchRunner
 
 
 INTERVAL_MS = 300_000
@@ -94,6 +94,48 @@ class OHLCVReplayRunnerTests(unittest.TestCase):
             with_cost.trades[0].evidence.net_r,
             no_cost.trades[0].evidence.net_r,
         )
+
+    def test_stop_gap_fills_at_worse_bar_open(self):
+        rows = candles(special={
+            51: (Decimal("90"), Decimal("92"), Decimal("88"), Decimal("90"))
+        })
+        result = runner(slippage_bps="0").run(
+            rows, symbol="BTCUSDT", timeframe="5m"
+        )
+        self.assertTrue(result.trades)
+        trade = result.trades[0]
+        self.assertEqual(trade.exit_reason, "STOP_LOSS")
+        self.assertEqual(trade.exit_price, Decimal("90"))
+
+    def test_independent_symbol_replays_feed_one_multiple_testing_report(self):
+        research = ReplayResearchRunner(
+            replay_runner=runner(),
+        )
+        report = research.run_many(
+            {"BTCUSDT": candles(), "ETHUSDT": candles()},
+            timeframe="5m",
+        )
+        self.assertEqual(len(report.replay_results), 2)
+        self.assertEqual(report.combined_trade_count, 2)
+        self.assertFalse(report.portfolio_simulated)
+        self.assertEqual(len(report.validation_report.results), 2)
+        self.assertEqual(
+            {item.symbol for item in report.validation_report.results},
+            {"BTCUSDT", "ETHUSDT"},
+        )
+        self.assertTrue(all(x.status == "INSUFFICIENT_SAMPLE" for x in report.validation_report.results))
+
+    def test_multi_symbol_position_ids_are_distinct(self):
+        report = ReplayResearchRunner(replay_runner=runner()).run_many(
+            {"BTCUSDT": candles(), "ETHUSDT": candles()},
+            timeframe="5m",
+        )
+        ids = [
+            trade.evidence.position_id
+            for result in report.replay_results
+            for trade in result.trades
+        ]
+        self.assertEqual(len(ids), len(set(ids)))
 
     def test_candle_gap_is_rejected(self):
         rows = candles()

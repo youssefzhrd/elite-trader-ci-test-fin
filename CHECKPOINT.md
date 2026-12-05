@@ -1025,3 +1025,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Replay regression coverage includes next-open entry, adverse slippage and fee deductions, stop-first same-bar collision, explicit data-end closure, malformed OHLC and candle-gap rejection, deterministic report/data fingerprints, and confirmation that strategy evaluators receive only the candle prefix available at signal time.
 - Implementation commit: `e8e7171139484179d700899c942223e89efb3b6b`.
 - Replay outputs are now directly shaped as `StrategyTradeEvidence` for the existing validator, but the replay engine does not yet run a portfolio-wide simulation or import historical funding settlements. Before relying on results, next work should stress-test edge cases (especially gap fills, short-side geometry, and final-candle exits), then add a validation-report wrapper and data ingestion provenance.
+
+
+## Continuation checkpoint — replay gap handling and multi-symbol validation wrapper — 2026-12-05
+- Hardened replay trade identity to include symbol and timeframe, preventing position-ID collisions across independent market replays.
+- Stop-loss gaps now use the worse of the stop trigger and candle open, then apply adverse exit slippage. This avoids optimistic fills when price opens through a protective stop.
+- Added `ReplayResearchRunner.run_many`: replay supplied symbols independently, aggregate their ledger-compatible trade-evidence records, and pass all strategy/symbol/timeframe/regime groups through one WalkForwardValidator report (one BH correction family per report).
+- The wrapper explicitly marks `portfolio_simulated=False`; no shared capital, cross-symbol risk/correlation, or portfolio drawdown is modeled. It never auto-promotes strategies.
+- Added tests for stop-gap execution, multi-symbol combined validation, independent replay declaration, and cross-symbol unique trade IDs.
+- Next: extend realistic replay execution with funding/market frictions and portfolio-aware simulation, then connect real historical data ingestion with source/timeframe integrity metadata. Preserve paper-only operation.
