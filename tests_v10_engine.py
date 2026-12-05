@@ -2745,6 +2745,70 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(Decimal(position["remaining_qty"]), Decimal("1"))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_new_close_event_cannot_reuse_same_captured_book_depth(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="book-reuse-open", position_id="book-reuse-position",
+            symbol="BTCUSDT", side="LONG", qty="4", entry_price="100",
+            entry_fee="0.2", stop_price="98", occurred_at=self.now.isoformat(),
+        )
+        execution = PaperExecutionSimulator(ExecutionConfig(
+            taker_fee_rate="0.0005",
+            max_spread_bps="20",
+            max_slippage_bps="50",
+            max_book_age_ms=1000,
+            assumed_latency_ms=0,
+            depth_participation_rate="0.25",
+        ))
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        captured_book = self.make_book(
+            bids=[("99.95", "4")], asks=[("100.05", "4")], mark="100"
+        )
+
+        first = engine.close_position(
+            event_id="book-reuse-close-1",
+            position_id="book-reuse-position",
+            book=captured_book,
+            at=self.now,
+        )
+        self.assertTrue(first.accepted, first.reason)
+        self.assertEqual(first.fill.status, "PARTIAL")
+        self.assertEqual(
+            ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
+            "3",
+        )
+
+        reused = engine.close_position(
+            event_id="book-reuse-close-2",
+            position_id="book-reuse-position",
+            book=captured_book,
+            at=self.now,
+        )
+        self.assertFalse(reused.accepted)
+        self.assertIn("execution context was already used", reused.reason)
+        self.assertEqual(
+            ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
+            "3",
+        )
+
+        fresh_book = self.make_book(
+            bids=[("99.95", "4")], asks=[("100.05", "4")], mark="100",
+            captured_at=self.now + timedelta(milliseconds=100),
+        )
+        fresh = engine.close_position(
+            event_id="book-reuse-close-3",
+            position_id="book-reuse-position",
+            book=fresh_book,
+            at=self.now + timedelta(milliseconds=100),
+        )
+        self.assertTrue(fresh.accepted, fresh.reason)
+        self.assertEqual(fresh.fill.status, "PARTIAL")
+        self.assertEqual(
+            ledger.snapshot({"BTCUSDT": "100"})["open_positions"][0]["remaining_qty"],
+            "2",
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_partial_close_retry_is_idempotent_for_same_requested_quantity(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
