@@ -207,6 +207,21 @@ class PaperExecutionSimulator:
             fills=(),
         )
 
+    def book_freshness(
+        self,
+        book: OrderBookSnapshot,
+        now: Optional[datetime] = None,
+    ) -> tuple[bool, str, int]:
+        """Return freshness, rejection reason, and effective age for a captured book."""
+        current = _utc(now)
+        age = (current - book.captured_at).total_seconds()
+        if age < 0:
+            return False, "BOOK_TIMESTAMP_IN_FUTURE", 0
+        age_ms = math.ceil(age * 1000) + self.config.assumed_latency_ms
+        if age_ms > self.config.max_book_age_ms:
+            return False, "STALE_ORDER_BOOK", age_ms
+        return True, "", age_ms
+
     def simulate_market_order(
         self,
         *,
@@ -223,22 +238,15 @@ class PaperExecutionSimulator:
             raise ValueError("quantity must be positive")
 
         current = _utc(now)
-        age = (current - book.captured_at).total_seconds()
-        if age < 0:
-            return self._rejected(
-                book, side, requested, "BOOK_TIMESTAMP_IN_FUTURE",
-                (book.bids[0].price + book.asks[0].price) / 2,
-                Decimal("0"), 0,
-            )
-        age_ms = math.ceil(age * 1000) + self.config.assumed_latency_ms
+        book_is_fresh, freshness_reason, age_ms = self.book_freshness(book, current)
         best_bid = book.bids[0].price
         best_ask = book.asks[0].price
         mid = (best_bid + best_ask) / 2
         spread_bps = (best_ask - best_bid) / mid * Decimal("10000")
 
-        if age_ms > self.config.max_book_age_ms:
+        if not book_is_fresh:
             return self._rejected(
-                book, side, requested, "STALE_ORDER_BOOK", mid, spread_bps, age_ms
+                book, side, requested, freshness_reason, mid, spread_bps, age_ms
             )
         if spread_bps > self.config.max_spread_bps:
             return self._rejected(
