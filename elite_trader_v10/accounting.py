@@ -1080,12 +1080,9 @@ class AccountingLedger:
                     ).fetchall()
                     for prior_close in prior_close_rows:
                         prior_payload = json.loads(prior_close["payload_json"])
-                        if (
-                            prior_payload.get("position_id") == position_id
-                            and prior_payload.get("execution_context_fingerprint") == execution_context
-                        ):
+                        if prior_payload.get("execution_context_fingerprint") == execution_context:
                             raise LedgerValidationError(
-                                "execution context was already used to close this position"
+                                "execution context was already used for a close on this symbol"
                             )
                 if row["status"] != "OPEN":
                     raise LedgerValidationError("position is missing or not open")
