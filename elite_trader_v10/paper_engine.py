@@ -35,7 +35,9 @@ def _fmt(value: Decimal) -> str:
     return format(normalized, "f")
 
 
-def _execution_context_fingerprint(execution: PaperExecutionSimulator, symbol: str) -> str:
+def _execution_context_snapshot(
+    execution: PaperExecutionSimulator, symbol: str
+) -> dict[str, Any]:
     config = execution.config
     config_data = {
         "taker_fee_rate": format(config.taker_fee_rate, "f"),
@@ -62,8 +64,14 @@ def _execution_context_fingerprint(execution: PaperExecutionSimulator, symbol: s
         "market_step_size": format(rules.market_step_size, "f"),
         "min_notional": format(rules.min_notional, "f"),
     }
+    return {"config": config_data, "symbol_rules": rules_data}
+
+
+def _execution_context_fingerprint(
+    execution: PaperExecutionSimulator, symbol: str
+) -> str:
     encoded = json.dumps(
-        {"config": config_data, "symbol_rules": rules_data},
+        _execution_context_snapshot(execution, symbol),
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -440,6 +448,9 @@ class PaperTradingEngine:
                     fill.executable_qty if fill.executable_qty is not None else decision.quantity,
                 ),
                 execution_order_fills=_serialize_order_fills(fill.order_fills),
+                execution_context=_execution_context_snapshot(
+                    self.execution, book.symbol
+                ),
                 execution_context_fingerprint=_execution_context_fingerprint(
                     self.execution, book.symbol
                 ),
@@ -613,6 +624,9 @@ class PaperTradingEngine:
                     fill.executable_qty if fill.executable_qty is not None else requested,
                 ),
                 execution_order_fills=_serialize_order_fills(fill.order_fills),
+                execution_context=_execution_context_snapshot(
+                    self.execution, book.symbol
+                ),
                 execution_context_fingerprint=_execution_context_fingerprint(
                     self.execution, book.symbol
                 ),
