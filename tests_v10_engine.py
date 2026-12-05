@@ -2196,6 +2196,39 @@ class PaperTradingEngineTests(unittest.TestCase):
             ledger.snapshot({})["realized_net_pnl"], realized_before
         )
 
+    def test_operator_emergency_reset_is_persisted_immediately_and_survives_restart(self):
+        ledger = self.make_ledger("100")
+        config = RiskConfig(
+            initial_balance="100",
+            emergency_drawdown_pct="0.10",
+            max_daily_loss_pct="0.50",
+        )
+        risk = RiskGovernor(config)
+        risk.update_equity("85", at=self.now)
+        risk.update_equity("95", at=self.now + timedelta(seconds=1))
+        self.assertTrue(risk.emergency_stop_latched)
+        self.assertTrue(ledger.record_risk_state(
+            event_id="emergency-before-reset", state=risk.state_dict()
+        ))
+
+        engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
+        with self.assertRaises(PermissionError):
+            engine.reset_emergency_stop()
+        self.assertTrue(engine.risk.emergency_stop_latched)
+
+        state = engine.reset_emergency_stop(operator_approved=True)
+        self.assertFalse(state["emergency_stop_latched"])
+        self.assertFalse(ledger.latest_risk_state()["emergency_stop_latched"])
+
+        ledger.close()
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        restored_engine = PaperTradingEngine(
+            recovered, RiskGovernor(config), self.execution
+        )
+        self.assertFalse(restored_engine.risk.emergency_stop_latched)
+        self.assertTrue(recovered.verify_integrity())
+
     def test_stale_market_data_blocks_entry_before_execution(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
