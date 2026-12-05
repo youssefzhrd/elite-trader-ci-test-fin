@@ -484,19 +484,19 @@ class PaperTradingEngine:
                 continue
             stop_raw = position.get("stop_price")
             mark_raw = marks.get(symbol)
+            stop_latched = position.get("stop_reason") == "PROTECTIVE_STOP_TRIGGERED"
             if stop_raw is None:
                 results.append(PaperEngineResult(
                     False, "MISSING_PROTECTIVE_STOP", position_id=position["position_id"]
                 ))
                 continue
-            if mark_raw is None:
+            if mark_raw is None and not stop_latched:
                 results.append(PaperEngineResult(
                     False, "MISSING_MARK_PRICE", position_id=position["position_id"]
                 ))
                 continue
             stop = _decimal(stop_raw, "stop_price")
-            mark = _decimal(mark_raw, "mark_price")
-            stop_latched = position.get("stop_reason") == "PROTECTIVE_STOP_TRIGGERED"
+            mark = _decimal(mark_raw, "mark_price") if mark_raw is not None else None
             triggered = stop_latched or (
                 (position["side"] == "LONG" and mark <= stop)
                 or (position["side"] == "SHORT" and mark >= stop)
