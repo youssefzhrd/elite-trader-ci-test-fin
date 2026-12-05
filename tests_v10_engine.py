@@ -54,6 +54,131 @@ class PaperTradingEngineTests(unittest.TestCase):
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
 
+    def test_chunked_protective_close_leaves_dust_and_flags_it_after_restart(self):
+        class PublicExchangeInfoClient:
+            step = "0.05"
+            min_qty = "0.05"
+
+            def futures_exchange_info(self):
+                return {
+                    "symbols": [{
+                        "symbol": "BTCUSDT",
+                        "status": "TRADING",
+                        "filters": [
+                            {"filterType": "PRICE_FILTER", "minPrice": "0",
+                             "maxPrice": "0", "tickSize": "0.05"},
+                            {"filterType": "MARKET_LOT_SIZE", "minQty": self.min_qty,
+                             "maxQty": "1", "stepSize": self.step},
+                            {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                        ],
+                    }]
+                }
+
+        client = PublicExchangeInfoClient()
+        adapter = BinanceUsdMMarketData(client, MarketDataHealth())
+        execution = PaperExecutionSimulator.from_market_data(
+            adapter,
+            ExecutionConfig(
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+                max_symbol_rules_age_seconds=60,
+            ),
+        )
+        ledger = self.make_ledger("1000")
+        risk_config = RiskConfig(initial_balance="1000")
+        engine = PaperTradingEngine(ledger, RiskGovernor(risk_config), execution)
+        entry_at = datetime.now(timezone.utc)
+        opened = engine.open_position(
+            event_id="chunk-dust-stop-entry",
+            position_id="chunk-dust-stop-position",
+            book=self.make_book(
+                bids=[("99.95", "10")], asks=[("100.05", "10")],
+                captured_at=entry_at - timedelta(milliseconds=100),
+            ),
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="110",
+            at=entry_at,
+        )
+        self.assertTrue(opened.accepted, opened.reason)
+        self.assertEqual(opened.fill.filled_qty, Decimal("1.05"))
+        self.assertEqual(len(opened.fill.order_quantities), 2)
+
+        # The exchange raises the market minimum while the position is open.
+        client.min_qty = "0.6"
+        execution.refresh_symbol_rules(adapter)
+        trigger_at = datetime.now(timezone.utc)
+        triggered = engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "97.5"},
+            books_by_symbol={
+                "BTCUSDT": self.make_book(
+                    bids=[("97.45", "10")], asks=[("97.55", "10")],
+                    mark="97.5",
+                    captured_at=trigger_at - timedelta(milliseconds=100),
+                )
+            },
+            market_data_fresh=True,
+            at=trigger_at,
+        )
+        self.assertEqual(len(triggered), 1)
+        self.assertTrue(triggered[0].accepted, triggered[0].reason)
+        self.assertEqual(triggered[0].fill.reason, "MAXIMUM_ORDER_QTY_PARTIAL")
+        self.assertEqual(triggered[0].fill.filled_qty, Decimal("1.00"))
+        partial_event = next(
+            event for event in ledger.events()
+            if event["event_id"] == triggered[0].fill and False
+        ) if False else ledger.get_event("chunk-dust-stop-entry")
+        close_events = [
+            event for event in ledger.events()
+            if event["event_type"] == "POSITION_PARTIALLY_CLOSED"
+            and event["payload"].get("position_id") == "chunk-dust-stop-position"
+        ]
+        self.assertEqual(len(close_events), 1)
+        self.assertEqual(close_events[0]["payload"]["execution_chunks"], ["1.00"])
+        self.assertEqual(close_events[0]["payload"]["unfilled_qty"], "0.05")
+
+        # Reopen the ledger and recompute diagnostics from persisted position + current filters.
+        reopened = AccountingLedger(self.path, "paper-engine-account", "1000")
+        self.addCleanup(reopened.close)
+        reopened_engine = PaperTradingEngine(
+            reopened, RiskGovernor(risk_config), execution
+        )
+        diagnostic = reopened_engine.execution_health(
+            {"BTCUSDT": "99.5"}, now=datetime.now(timezone.utc)
+        )["positions"][0]
+        self.assertEqual(diagnostic["remaining_qty"], "0.05")
+        self.assertEqual(diagnostic["close_block_reason"], "BELOW_MINIMUM_QUANTITY")
+        self.assertTrue(diagnostic["operator_action_required"])
+        self.assertEqual(diagnostic["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+
+        rebound_at = datetime.now(timezone.utc)
+        blocked = reopened_engine.process_protective_stops(
+            mark_prices={"BTCUSDT": "99.5"},
+            books_by_symbol={
+                "BTCUSDT": self.make_book(
+                    bids=[("99.45", "10")], asks=[("99.55", "10")],
+                    mark="99.5",
+                    captured_at=rebound_at - timedelta(milliseconds=100),
+                )
+            },
+            market_data_fresh=True,
+            at=rebound_at,
+        )
+        self.assertEqual(len(blocked), 1)
+        self.assertFalse(blocked[0].accepted)
+        self.assertEqual(blocked[0].reason, "BELOW_MINIMUM_QUANTITY")
+        self.assertTrue(blocked[0].operator_action_required)
+        self.assertEqual(
+            reopened.snapshot({"BTCUSDT": "99.5"})["open_positions"][0]["stop_reason"],
+            "PROTECTIVE_STOP_TRIGGERED",
+        )
+        self.assertTrue(reopened.verify_integrity())
+
     def test_chunked_entry_and_close_plans_survive_idempotent_retries(self):
         rules = SymbolTradingRules(
             symbol="BTCUSDT", status="TRADING",
