@@ -944,13 +944,18 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
 
     def test_funding_info_adjusts_settled_event_freshness_by_symbol(self):
-        self.client.futures_funding_info = lambda: [{
-            "symbol": "ADJUSDT",
-            "adjustedFundingRateCap": "0.025",
-            "adjustedFundingRateFloor": "-0.025",
-            "fundingIntervalHours": 1,
-            "disclaimer": False,
-        }]
+        info_calls = 0
+        def funding_info_response():
+            nonlocal info_calls
+            info_calls += 1
+            return [{
+                "symbol": "ADJUSDT",
+                "adjustedFundingRateCap": "0.025",
+                "adjustedFundingRateFloor": "-0.025",
+                "fundingIntervalHours": 1,
+                "disclaimer": False,
+            }]
+        self.client.futures_funding_info = funding_info_response
         info = self.adapter.get_funding_info()
         self.assertEqual(info["ADJUSDT"]["funding_interval_hours"], 1)
         self.assertTrue(self.health.is_fresh("funding_info", now=datetime.now(timezone.utc)))
@@ -966,6 +971,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
 
         self.adapter.get_funding_rate("DEFAULTUSDT")
         self.assertTrue(self.health.is_fresh("funding", "DEFAULTUSDT", self.now))
+        self.assertEqual(info_calls, 1)
 
     def test_funding_info_rejects_duplicate_symbols_and_invalid_intervals(self):
         valid = {
