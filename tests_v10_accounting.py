@@ -1800,6 +1800,42 @@ class AccountingLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "applied more than once"):
             ledger.verify_integrity()
 
+    def test_execution_context_rejects_unsorted_orderbook_snapshot(self):
+        ledger = self.make_ledger("100")
+        context = {
+            "model_version": "paper-execution-v1",
+            "config": {
+                "taker_fee_rate": "0.0005",
+                "max_spread_bps": "20",
+                "max_slippage_bps": "50",
+                "max_book_age_ms": 1000,
+                "assumed_latency_ms": 0,
+                "depth_participation_rate": "1",
+                "require_symbol_rules": False,
+                "allow_order_chunking": False,
+                "max_symbol_rules_age_seconds": "30",
+            },
+            "symbol_rules": None,
+            "market_snapshot": {
+                "symbol": "BTCUSDT",
+                "captured_at": "2026-12-05T12:00:00Z",
+                "mark_price": "100",
+                "bids": [
+                    {"price": "99", "quantity": "1"},
+                    {"price": "99.5", "quantity": "1"},
+                ],
+                "asks": [{"price": "100.05", "quantity": "1"}],
+            },
+        }
+        with self.assertRaisesRegex(LedgerValidationError, "strictly price-sorted"):
+            ledger.record_position_open(
+                event_id="invalid-market-snapshot-open",
+                position_id="invalid-market-snapshot-position",
+                symbol="BTCUSDT", side="LONG", qty="1",
+                entry_price="100", entry_fee="0", stop_price="98",
+                execution_context=context,
+            )
+
     def test_risk_state_rejects_daily_baseline_above_peak_on_write_and_replay(self):
         ledger = self.make_ledger("100")
         valid_state = {
