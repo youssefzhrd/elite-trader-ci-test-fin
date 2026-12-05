@@ -35,8 +35,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest entry snapshot implementation commit: `0a293d893bca0a786283c4c2c1926d8463b551cf`.
 - Latest protective-stop restart regression-test commit: `224a589ee95d1fcac5c499d589516fbdceb35b83`.
 - Latest execution depth-participation regression-test commit: `5b95228446eb364b8222023c847f1aaacc03f40b`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533638088
-- Run ID: `47533638088`
+- Latest paper-execution assumptions documentation commit: `3237ce766bea5ac1e4366d5ec00f2415b085d3d8`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47533737067
+- Run ID: `47533737067`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 151 unit tests passed on each Python version.
@@ -117,7 +118,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Depth participation is now explicitly tested across multiple price levels, including the exact filled/unfilled quantities, per-level slices, notional, and fee. Continue checking partial-fill accounting across entry/exit/restart and spread/slippage limits, especially rejection semantics when average slippage exceeds the configured cap.
+4. Multi-level depth participation and exact partial-fill quantities/fees are tested. The README now explicitly defines slippage as VWAP relative to midpoint and documents that a request exceeding the average-slippage cap is rejected entirely rather than partially filled at better levels. Continue mixed partial-fill entry/exit/restart accounting and risk reconciliation checks.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
