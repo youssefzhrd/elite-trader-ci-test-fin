@@ -64,13 +64,15 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest engine chunk pass-through/idempotency commit: `6bcba22d791811a98b30397d5c978a67bd0a95a3`.
 - Latest numeric stop-price idempotency fix commit: `b1d3594c6404154ed661f5a7882d30a0d12ecefe`.
 - Latest ledger chunk regression-test commit: `ff84672a96114ec718c5c8d8aea1830ec55d9163`.
-- Latest engine chunked retry regression-test commit: `6ce0b84b09bd298d64bcdabb54eff12f2164b956`.
-- Latest README chunking/ledger documentation commit: `0309e7de967975b29ac68933b454dc247f7a9d4f`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47537376067
-- Run ID: `47537376067`
+- Previous engine chunked retry regression-test commit: `6ce0b84b09bd298d64bcdabb54eff12f2164b956`.
+- Latest chunk-aware execution-health implementation commit: `1bd0135b544d439dd526b6b9591531b339fb7f94`.
+- Latest chunk-diagnostic regression-test commit: `3ffe66e00603c0d8110269a450106b0585a3cf71`.
+- Latest README execution-health chunk-plan documentation commit: `652c67414ae07cf4c114006e7f3a70ca0113af1f`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47537590682
+- Run ID: `47537590682`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 177 unit tests passed on each Python version.
+- 179 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -159,7 +161,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Per-order chunk plans are now persisted as `execution_chunks` in entry/exit ledger events, replay validates that they are positive and sum to `executable_qty`, and idempotent retries re-simulate and compare the same plan. A numeric stop-price comparison fix also removed a trailing-zero formatting conflict in entry retries. Next update `execution_health()` to use the chunk planner when chunking is enabled and expose suggested close chunks/residuals to the app, then test chunk-plan diagnostics across restart.
+4. `execution_health()` now uses the chunk planner when enabled and reports suggested per-order close chunks, executable aggregate quantity, residual quantity, and operator-action status. Tests cover fully chunkable positions and residuals that cannot meet per-order minimums. Next add an engine-level protective-stop integration test where chunking closes the valid portion, leaves a below-minimum residual, and preserves that operator-action state across restart.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
