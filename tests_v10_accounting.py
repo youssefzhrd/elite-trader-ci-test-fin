@@ -253,6 +253,41 @@ class AccountingLedgerTests(unittest.TestCase):
             )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_close_timestamp_cannot_precede_already_recorded_funding(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="open-time-order",
+            position_id="position-time-order",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="10",
+            occurred_at="2026-12-01T00:00:00Z",
+        )
+        ledger.record_funding(
+            event_id="funding-time-order",
+            position_id="position-time-order",
+            amount="0.10",
+            occurred_at="2026-12-01T02:00:00Z",
+        )
+        with self.assertRaises(LedgerValidationError):
+            ledger.record_position_close(
+                event_id="close-before-funding",
+                position_id="position-time-order",
+                qty="1",
+                exit_price="11",
+                occurred_at="2026-12-01T01:00:00Z",
+            )
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "11"})["open_position_count"], 1)
+        ledger.record_position_close(
+            event_id="close-after-funding",
+            position_id="position-time-order",
+            qty="1",
+            exit_price="11",
+            occurred_at="2026-12-01T03:00:00Z",
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_entry_fee_cannot_overdraw_account_cash(self):
         ledger = self.make_ledger("0.05")
         with self.assertRaises(LedgerValidationError):
