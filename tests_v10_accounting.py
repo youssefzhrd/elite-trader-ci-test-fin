@@ -2858,14 +2858,13 @@ class AccountingLedgerTests(unittest.TestCase):
             event_id="risk-daily-pause-first", state=first.state_dict()
         ))
 
-        next_day = RiskGovernor(config)
-        next_day.update_equity(
+        first.update_equity(
             "95", at=datetime(2026, 12, 6, 0, 1, tzinfo=timezone.utc)
         )
-        self.assertFalse(next_day.daily_loss_paused)
-        self.assertEqual(next_day.daily_start_equity, Decimal("95"))
+        self.assertFalse(first.daily_loss_paused)
+        self.assertEqual(first.daily_start_equity, Decimal("95"))
         self.assertTrue(ledger.record_risk_state(
-            event_id="risk-daily-pause-reset", state=next_day.state_dict()
+            event_id="risk-daily-pause-reset", state=first.state_dict()
         ))
         self.assertFalse(ledger.latest_risk_state()["daily_loss_paused"])
         self.assertTrue(ledger.verify_integrity())
