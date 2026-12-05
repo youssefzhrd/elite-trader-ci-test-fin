@@ -50,6 +50,47 @@ class PaperTradingEngineTests(unittest.TestCase):
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
 
+    def test_engine_caps_new_notional_against_existing_marked_exposure(self):
+        config = RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.5",
+            max_portfolio_stop_risk_pct="0.8",
+            max_daily_loss_pct="0.9",
+            emergency_drawdown_pct="0.9",
+            max_leverage="3",
+            min_notional="5",
+        )
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-large-exposure",
+            position_id="existing-large-position",
+            symbol="ETHUSDT",
+            side="LONG",
+            qty="2.5",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="99",
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
+        result = engine.open_position(
+            event_id="entry-after-existing-exposure",
+            position_id="new-btc-position",
+            book=self.make_book(symbol="BTCUSDT"),
+            side="LONG",
+            stop_price="99",
+            market_data_fresh=True,
+            mark_prices={"ETHUSDT": "100"},
+            requested_notional="100",
+            at=self.now,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.risk_decision.notional_usdt, Decimal("50"))
+        self.assertLessEqual(
+            result.risk_decision.notional_usdt + Decimal("250"),
+            Decimal("300"),
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_engine_rejects_mismatched_ledger_and_risk_initial_balances(self):
         ledger = self.make_ledger("100")
         with self.assertRaises(ValueError):
