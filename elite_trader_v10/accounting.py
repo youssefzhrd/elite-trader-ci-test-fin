@@ -7,6 +7,7 @@ This module is deliberately independent of the v9.1 portfolio implementation.
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 import sqlite3
 import threading
@@ -591,6 +592,41 @@ class AccountingLedger:
         except Exception:
             self._conn.close()
             raise
+
+    @contextmanager
+    def atomic_write(self):
+        """Hold a cross-process SQLite write reservation across a compound engine operation."""
+        with self._lock:
+            if self._conn.in_transaction:
+                raise LedgerValidationError("atomic_write cannot be nested")
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self._conn.execute("COMMIT")
+            except Exception:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    def _begin_write_locked(self, savepoint: str) -> bool:
+        nested = self._conn.in_transaction
+        if nested:
+            self._conn.execute(f"SAVEPOINT {savepoint}")
+        else:
+            self._conn.execute("BEGIN IMMEDIATE")
+        return nested
+
+    def _commit_write_locked(self, nested: bool, savepoint: str) -> None:
+        self._conn.execute(
+            f"RELEASE SAVEPOINT {savepoint}" if nested else "COMMIT"
+        )
+
+    def _rollback_write_locked(self, nested: bool, savepoint: str) -> None:
+        if nested:
+            self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+        elif self._conn.in_transaction:
+            self._conn.execute("ROLLBACK")
 
     def _create_schema(self) -> None:
         with self._lock:
