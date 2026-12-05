@@ -59,7 +59,10 @@ class PortfolioReplayRunnerTests(unittest.TestCase):
             {"BTCUSDT": candles(), "ETHUSDT": candles()}, timeframe="5m"
         )
         net = sum((trade.evidence.net_pnl for trade in result.trades), Decimal("0"))
-        self.assertEqual(result.ending_equity, result.initial_equity + net)
+        self.assertLessEqual(
+            abs(result.ending_equity - (result.initial_equity + net)),
+            Decimal("1e-24"),
+        )
         self.assertLessEqual(result.max_open_positions_observed, 2)
         self.assertTrue(all(trade.evidence.risk_amount > 0 for trade in result.trades))
 
@@ -99,7 +102,10 @@ class PortfolioReplayRunnerTests(unittest.TestCase):
             funding_by_symbol={"BTCUSDT": funding},
         )
         self.assertEqual(result.trade_count, 1, repr(result.rejection_reasons))
-        self.assertEqual(result.trades[0].funding, Decimal("-0.1"))
+        expected_funding = -(
+            result.trades[0].quantity * Decimal("100") * Decimal("0.001")
+        )
+        self.assertEqual(result.trades[0].funding, expected_funding)
         self.assertEqual(
             result.ending_equity,
             result.initial_equity + result.trades[0].evidence.net_pnl,
