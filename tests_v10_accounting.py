@@ -236,6 +236,59 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_replay_rejects_tampered_per_order_fill_quantity_slice(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="order-slice-replay-source",
+            position_id="order-slice-replay-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.1",
+            stop_price="98",
+            requested_qty="1",
+            executable_qty="1",
+            execution_chunks=("1",),
+            execution_order_fills=[{
+                "requested_qty": "1",
+                "filled_qty": "1",
+                "unfilled_qty": "0",
+                "average_price": "100",
+                "notional_usdt": "100",
+                "fee_usdt": "0.1",
+                "status": "FILLED",
+                "fills": [{"price": "100", "quantity": "1"}],
+            }],
+        )
+        event = ledger.get_event("order-slice-replay-source")
+        invalid_payload = dict(event["payload"])
+        invalid_order = dict(invalid_payload["execution_order_fills"][0])
+        invalid_order["fills"] = [
+            {"price": "100", "quantity": "0.9"}
+        ]
+        invalid_payload["execution_order_fills"] = [invalid_order]
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("order-slice-replay-source",),
+            )
+            ledger._insert_event_locked(
+                "order-slice-replay-source",
+                "POSITION_OPENED",
+                invalid_payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError,
+            "execution_order_fills slices do not reconcile with order totals",
+        ):
+            ledger.verify_integrity()
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
