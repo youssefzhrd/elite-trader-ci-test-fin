@@ -1,4 +1,6 @@
 """Tests for the v10 append-only accounting ledger."""
+import hashlib
+import json
 import os
 import sqlite3
 import tempfile
@@ -532,8 +534,29 @@ class AccountingLedgerTests(unittest.TestCase):
                 **open_args, execution_context_fingerprint="not-a-fingerprint"
             )
 
+        execution_context = {
+            "config": {
+                "taker_fee_rate": "0.0005",
+                "max_spread_bps": "25",
+                "max_slippage_bps": "50",
+                "max_book_age_ms": 2000,
+                "assumed_latency_ms": 150,
+                "depth_participation_rate": "0.25",
+                "require_symbol_rules": False,
+                "allow_order_chunking": False,
+                "max_symbol_rules_age_seconds": "86400",
+            },
+            "symbol_rules": None,
+        }
+        execution_context_fingerprint = hashlib.sha256(
+            json.dumps(
+                execution_context, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        ).hexdigest()
         ledger.record_position_open(
-            **open_args, execution_context_fingerprint="a" * 64
+            **open_args,
+            execution_context=execution_context,
+            execution_context_fingerprint=execution_context_fingerprint,
         )
         event = ledger.get_event("execution-context-fingerprint-source")
         invalid_payload = dict(event["payload"])
