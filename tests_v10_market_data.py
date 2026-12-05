@@ -50,6 +50,8 @@ class FakeBinanceClient:
         return [{
             "symbol": symbol,
             "fundingRate": "0.0001",
+            "markPrice": "100.25",
+            "rateType": "Regular",
             "fundingTime": self.now_ms,
         }]
 
@@ -387,15 +389,35 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             ):
                 self.adapter.get_funding_rate("BTCUSDT")
 
+    def test_funding_rate_requires_positive_mark_price_and_documented_rate_type(self):
+        valid = {
+            "symbol": "BTCUSDT",
+            "fundingRate": "0.0001",
+            "markPrice": "100.25",
+            "rateType": "Regular",
+            "fundingTime": self.client.now_ms,
+        }
+        for field, invalid in (("markPrice", "0"), ("markPrice", "NaN"),
+                               ("rateType", "Projected"), ("rateType", None)):
+            payload = dict(valid)
+            payload[field] = invalid
+            self.client.futures_funding_rate = (
+                lambda symbol, limit, payload=payload: [payload]
+            )
+            with self.subTest(field=field, invalid=invalid), self.assertRaises(ValueError):
+                self.adapter.get_funding_rate("BTCUSDT")
+
     def test_funding_rate_requires_matching_symbol_and_valid_event_time(self):
         self.client.futures_funding_rate = lambda symbol, limit: [{
             "symbol": "ETHUSDT", "fundingRate": "0.0001",
+            "markPrice": "100.25", "rateType": "Regular",
             "fundingTime": self.client.now_ms,
         }]
         with self.assertRaisesRegex(ValueError, "symbol does not match"):
             self.adapter.get_funding_rate("BTCUSDT")
         self.client.futures_funding_rate = lambda symbol, limit: [{
             "symbol": symbol, "fundingRate": "0.0001",
+            "markPrice": "100.25", "rateType": "Regular",
             "fundingTime": self.client.now_ms + 0.5,
         }]
         with self.assertRaisesRegex(ValueError, "must be an integer"):
@@ -804,6 +826,8 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         funding = self.adapter.get_funding_rate("BTCUSDT")
         oi = self.adapter.get_open_interest("BTCUSDT")
         self.assertEqual(str(funding["funding_rate"]), "0.0001")
+        self.assertEqual(str(funding["funding_mark_price"]), "100.25")
+        self.assertEqual(funding["rate_type"], "Regular")
         self.assertEqual(str(oi["open_interest"]), "1234.5")
         self.assertTrue(self.health.is_fresh("funding", "BTCUSDT"))
         self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
@@ -813,6 +837,8 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.client.futures_funding_rate = lambda symbol, limit: [{
             "symbol": symbol,
             "fundingRate": "0.0001",
+            "markPrice": "100.25",
+            "rateType": "Regular",
             "fundingTime": stale_ms,
         }]
         self.adapter.get_funding_rate("BTCUSDT")
