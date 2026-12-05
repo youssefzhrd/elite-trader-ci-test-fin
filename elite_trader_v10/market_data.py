@@ -23,6 +23,12 @@ def _decimal(value: Any, field: str) -> Decimal:
         raise ValueError(f"{field} must be finite")
     return result
 
+def _normalize_symbol(value: Any) -> str:
+    """Validate and normalize a single USD-M symbol argument."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("symbol must be a non-empty string")
+    return value.strip().upper()
+
 
 def _utc(value: Optional[datetime] = None) -> datetime:
     if value is None:
@@ -390,9 +396,7 @@ class BinanceUsdMMarketData:
 
     def get_symbol_rules(self, symbol: str) -> SymbolTradingRules:
         """Return one active symbol's rules; prefer get_all_symbol_rules for scans."""
-        normalized = str(symbol).upper()
-        if not normalized:
-            raise ValueError("symbol must be non-empty")
+        normalized = _normalize_symbol(symbol)
         rules = self.get_all_symbol_rules()
         if normalized not in rules:
             error = ValueError(f"no active USD-M trading rules for {normalized}")
@@ -401,7 +405,7 @@ class BinanceUsdMMarketData:
         return rules[normalized]
 
     def get_mark_price(self, symbol: str) -> Decimal:
-        symbol = symbol.upper()
+        symbol = _normalize_symbol(symbol)
         try:
             response = self.client.futures_mark_price(symbol=symbol)
             if not isinstance(response, Mapping):
@@ -483,7 +487,7 @@ class BinanceUsdMMarketData:
         *,
         limit: int = 20,
     ) -> OrderBookSnapshot:
-        symbol = symbol.upper()
+        symbol = _normalize_symbol(symbol)
         if isinstance(limit, bool) or not isinstance(limit, int) or limit not in (5, 10, 20, 50, 100, 500, 1000):
             raise ValueError("unsupported USD-M order-book depth limit")
         try:
@@ -536,7 +540,7 @@ class BinanceUsdMMarketData:
         closed_only: bool = True,
         now: Optional[datetime] = None,
     ) -> list[dict[str, Any]]:
-        symbol = symbol.upper()
+        symbol = _normalize_symbol(symbol)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1500:
             raise ValueError("kline limit must be between 1 and 1500")
         try:
@@ -619,7 +623,7 @@ class BinanceUsdMMarketData:
 
     def get_premium_index(self, symbol: str) -> dict[str, Any]:
         """Return the current mark/index and latest funding snapshot from premiumIndex."""
-        symbol = symbol.upper()
+        symbol = _normalize_symbol(symbol)
         try:
             response = self.client.futures_mark_price(symbol=symbol)
             if not isinstance(response, Mapping):
@@ -660,7 +664,7 @@ class BinanceUsdMMarketData:
 
     def get_funding_rate(self, symbol: str) -> dict[str, Any]:
         """Return the most recent settled funding event from funding-rate history."""
-        symbol = symbol.upper()
+        symbol = _normalize_symbol(symbol)
         try:
             response = self.client.futures_funding_rate(symbol=symbol, limit=1)
             if not isinstance(response, list) or len(response) != 1:
@@ -684,7 +688,7 @@ class BinanceUsdMMarketData:
             raise
 
     def get_open_interest(self, symbol: str) -> dict[str, Any]:
-        symbol = symbol.upper()
+        symbol = _normalize_symbol(symbol)
         try:
             response = self.client.futures_open_interest(symbol=symbol)
             if not isinstance(response, Mapping):
@@ -713,7 +717,7 @@ class BinanceUsdMMarketData:
         *,
         expected_symbols: Optional[Iterable[str]] = None,
     ) -> Any:
-        normalized = symbol.upper() if symbol else None
+        normalized = _normalize_symbol(symbol) if symbol is not None else None
         expected = _expected_symbol_set(expected_symbols)
         if normalized and expected is not None:
             raise ValueError("expected_symbols is only valid for a bulk 24h ticker request")
