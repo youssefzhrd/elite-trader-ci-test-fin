@@ -198,3 +198,12 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Missing marks suppress equity and paper-submission controls. Retired strategies and unverified PAPER_APPROVED labels are not offered as executable candidates.
 - This is a backend view-model contract, not the finished desktop/mobile UI or installable app. UI design, navigation, packaging, QR distribution, and device testing remain separate product work.
 - Run tests with `python -m unittest -v tests_v10_operator_dashboard`.
+
+
+## Deterministic OHLCV historical replay
+- `OHLCVReplayRunner` evaluates the registered strategy library only on completed historical candles. A signal at candle close enters no earlier than the next candle open, with adverse per-side slippage.
+- Each strategy has at most one replay position at a time. Stop/target checks use candle high/low; if both are touched in one candle, the stop wins. Stop gaps fill at the worse bar open. Full exit is modeled at 2R; no partial take-profit logic is assumed.
+- Entry and exit taker fees are charged. Each trade is emitted as `StrategyTradeEvidence` with net PnL and net R so the existing chronological walk-forward validator can consume replay outputs.
+- The runner validates contiguous fixed-duration OHLCV candles, rejects malformed data and overlarge datasets, and fingerprints its inputs and assumptions. It does not fetch data, mutate the accounting ledger, call the risk engine, or place orders.
+- Explicit limitations: historical funding settlements, liquidation, queue position, order-book depth, market impact, partial fills, portfolio-level shared risk/correlation, and strategy-specific partial exits are not modeled. Data-end exits are forced at the final close and labeled. Results are research evidence, not a promise of future profitability.
+- Run tests with `python -m unittest -v tests_v10_replay`.

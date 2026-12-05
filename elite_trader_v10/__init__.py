@@ -49,3 +49,6 @@ __all__ += ["StrategyLifecycleError", "StrategyLifecycleManager", "StrategyLifec
 
 from .operator_dashboard import (DashboardCandidate, DashboardEvent, DashboardHealth, DashboardMarket, DashboardPosition, DashboardStrategy, OperatorDashboardBuilder, OperatorDashboardSnapshot)
 __all__ += ["DashboardCandidate", "DashboardEvent", "DashboardHealth", "DashboardMarket", "DashboardPosition", "DashboardStrategy", "OperatorDashboardBuilder", "OperatorDashboardSnapshot"]
+
+from .replay import OHLCVReplayRunner, ReplayInputError, ReplayResult, ReplayTrade
+__all__ += ["OHLCVReplayRunner", "ReplayInputError", "ReplayResult", "ReplayTrade"]

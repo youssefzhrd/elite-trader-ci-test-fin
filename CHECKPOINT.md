@@ -1010,3 +1010,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Operator dashboard contract verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47570348309 completed successfully. Python 3.12 and Python 3.15 each passed all 441 tests; both 25/25 concurrency stress loops passed.
 - Dashboard tests verify read-only account/market/strategy/candidate/health projections, explicit unvalidated-paper opt-in, missing-mark suppression, open-position visibility, retired-strategy suppression, journal-failure fail-closed controls, deterministic snapshots, and absence of credentials/direct execution actions.
 - Dashboard contract implementation commit: `0ae5eeae6132f0095ed36fdf9fdb49974bfe1a25`.
+
+
+## Continuation checkpoint — deterministic OHLCV replay engine — 2026-12-05
+- Added `OHLCVReplayRunner`, which evaluates registered strategy rules against historical candles strictly up to each completed signal bar. Entries are filled at the following candle open with adverse slippage; no same-close fills or future candle access are allowed.
+- Replay models per-side taker fees and slippage, one open position per strategy, ATR-derived stop distance, 2R full take-profit, conservative stop-first intrabar collision handling, worse-open stop-gap fills, and explicit final-data-window exits.
+- Every completed replay trade is emitted as `StrategyTradeEvidence` with net PnL, fees, risk amount, and net R, allowing direct handoff to the existing walk-forward validator. Replay does not mutate the accounting ledger, invoke RiskGovernor, access public APIs, or submit orders.
+- Input candles must be contiguous, fixed-duration, timezone-independent UTC millisecond OHLCV records; malformed OHLC, negative volume, unsupported intervals, short history, and overlarge data windows are rejected.
+- Known model limits are explicit: no funding settlements, liquidation, queue priority, book depth, partial fills, market impact, shared portfolio risk/correlation, or partial take-profit. Historical replay is not proof of profitability.
+- Added tests for next-bar fills, costs, stop/target collisions, data-end close, malformed/gapped candles, deterministic fingerprints, and no look-ahead in the feature window.
+- Next: harden replay semantics and connect replay outputs to chronological validation/reporting, then add historical market-data ingestion and multi-symbol portfolio replay. Keep all of this isolated from live execution.
