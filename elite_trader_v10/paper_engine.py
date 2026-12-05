@@ -6,6 +6,8 @@ and cannot submit real orders.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
 from functools import wraps
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Optional
@@ -31,6 +33,41 @@ def _decimal(value: Any, field: str) -> Decimal:
 def _fmt(value: Decimal) -> str:
     normalized = value.normalize()
     return format(normalized, "f")
+
+
+def _execution_context_fingerprint(execution: PaperExecutionSimulator, symbol: str) -> str:
+    config = execution.config
+    config_data = {
+        "taker_fee_rate": format(config.taker_fee_rate, "f"),
+        "max_spread_bps": format(config.max_spread_bps, "f"),
+        "max_slippage_bps": format(config.max_slippage_bps, "f"),
+        "max_book_age_ms": config.max_book_age_ms,
+        "assumed_latency_ms": config.assumed_latency_ms,
+        "depth_participation_rate": format(config.depth_participation_rate, "f"),
+        "require_symbol_rules": config.require_symbol_rules,
+        "allow_order_chunking": config.allow_order_chunking,
+        "max_symbol_rules_age_seconds": format(
+            config.max_symbol_rules_age_seconds, ".17g"
+        ),
+    }
+    rules = execution.symbol_rules.get(str(symbol).upper())
+    rules_data = None if rules is None else {
+        "symbol": rules.symbol,
+        "status": rules.status,
+        "price_tick_size": format(rules.price_tick_size, "f"),
+        "min_price": format(rules.min_price, "f"),
+        "max_price": format(rules.max_price, "f"),
+        "market_min_qty": format(rules.market_min_qty, "f"),
+        "market_max_qty": format(rules.market_max_qty, "f"),
+        "market_step_size": format(rules.market_step_size, "f"),
+        "min_notional": format(rules.min_notional, "f"),
+    }
+    encoded = json.dumps(
+        {"config": config_data, "symbol_rules": rules_data},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _serialize_order_fills(order_fills: Any) -> Optional[list[dict[str, Any]]]:
@@ -255,6 +292,9 @@ class PaperTradingEngine:
                 for value in payload.get("execution_chunks", [recorded_executable_qty])
             ) if same_entry else None
             recorded_order_fills = payload.get("execution_order_fills") if same_entry else None
+            recorded_execution_context = (
+                payload.get("execution_context_fingerprint") if same_entry else None
+            )
             retry_side = "BUY" if side == "LONG" else "SELL"
             retry_fill = (
                 self.execution.simulate_market_order(
@@ -269,6 +309,11 @@ class PaperTradingEngine:
                 and (
                     recorded_order_fills is None
                     or _serialize_order_fills(retry_fill.order_fills) == recorded_order_fills
+                )
+                and (
+                    recorded_execution_context is None
+                    or recorded_execution_context
+                    == _execution_context_fingerprint(self.execution, book.symbol)
                 )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("entry_price"), "recorded entry price")
@@ -395,6 +440,9 @@ class PaperTradingEngine:
                     fill.executable_qty if fill.executable_qty is not None else decision.quantity,
                 ),
                 execution_order_fills=_serialize_order_fills(fill.order_fills),
+                execution_context_fingerprint=_execution_context_fingerprint(
+                    self.execution, book.symbol
+                ),
                 requested_notional=requested_notional,
             )
         except LedgerValidationError as exc:
@@ -455,6 +503,9 @@ class PaperTradingEngine:
                 for value in payload.get("execution_chunks", [recorded_executable_qty])
             ) if same_close else None
             recorded_order_fills = payload.get("execution_order_fills") if same_close else None
+            recorded_execution_context = (
+                payload.get("execution_context_fingerprint") if same_close else None
+            )
             same_quantity = (
                 payload.get("close_all", False) == (quantity is None)
                 and (quantity is None or _decimal(quantity, "close quantity") == recorded_requested_qty)
@@ -484,6 +535,11 @@ class PaperTradingEngine:
                 and (
                     recorded_order_fills is None
                     or _serialize_order_fills(retry_fill.order_fills) == recorded_order_fills
+                )
+                and (
+                    recorded_execution_context is None
+                    or recorded_execution_context
+                    == _execution_context_fingerprint(self.execution, book.symbol)
                 )
                 and retry_fill.filled_qty == recorded_qty
                 and retry_fill.average_price == _decimal(payload.get("exit_price"), "recorded exit price")
@@ -557,6 +613,9 @@ class PaperTradingEngine:
                     fill.executable_qty if fill.executable_qty is not None else requested,
                 ),
                 execution_order_fills=_serialize_order_fills(fill.order_fills),
+                execution_context_fingerprint=_execution_context_fingerprint(
+                    self.execution, book.symbol
+                ),
                 close_all=quantity is None,
             )
         except LedgerValidationError as exc:
