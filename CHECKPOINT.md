@@ -726,3 +726,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47562832523 — Python 3.12 and 3.15 each passed 303 tests and 25/25 concurrency stress repetitions.
 - Commits: integration pipeline test `2c7e9a7d04689acccb5f43e047de50cedef671f3`; expanded synthetic book depth `71990da2e8f94937d3a42e085645db4824fc127d`; exchange-step partial-fill assertions `31f16e168e24641097179ceb867cb7ac2ed1f99d`.
 - Next: extend the adapter-to-engine integration from one symbol/one entry to a multi-symbol paper scan cycle, verifying bulk market-data completeness, per-symbol health, risk-count inputs, and no cross-symbol book/mark contamination.
+
+
+## Latest continuation checkpoint — multi-symbol scan and market-context isolation — 2026-12-05
+- Added a two-symbol paper scan integration test (BTCUSDT and ETHUSDT) using a mocked public Binance USD-M client. It validates complete expected-symbol coverage for exchange info, bulk mark prices, and bulk 24-hour tickers before processing either symbol.
+- The test then loads rules-aware execution, obtains each symbol's own order book and closed kline, checks per-symbol entry freshness, and opens both positions through the paper engine with explicit daily/same-symbol/correlation count inputs.
+- Assertions verify each position retains its own symbol and mark price, both symbols have healthy position-management channels, and the ledger replay/integrity check passes. This guards against cross-symbol mark/book contamination and silent partial bulk responses.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47562953319 — Python 3.12 and 3.15 each passed 304 tests and 25/25 concurrent-entry stress repetitions.
+- Commit: multi-symbol integration test `2fb6793f96a9c2d692bd40ed22344ff3f0a1b1a2`.
+- Next: extend the scan integration to negative paths: incomplete bulk mark/ticker coverage, one-symbol stale or out-of-order data, and a per-symbol execution-rule mismatch. Confirm the affected symbol fails closed without poisoning healthy symbols or opening unintended positions.
