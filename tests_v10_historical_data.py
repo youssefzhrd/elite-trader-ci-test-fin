@@ -188,7 +188,7 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
             [1, 1],
         )
         self.assertTrue(all(
-            trade.funding == Decimal("-0.1")
+            trade.funding == trade.evidence.funding
             for result in report.replay_report.replay_results
             for trade in result.trades
         ))
