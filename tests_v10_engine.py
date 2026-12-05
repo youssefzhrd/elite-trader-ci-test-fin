@@ -54,6 +54,85 @@ class PaperTradingEngineTests(unittest.TestCase):
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
 
+    def test_chunked_entry_and_close_plans_survive_idempotent_retries(self):
+        rules = SymbolTradingRules(
+            symbol="BTCUSDT", status="TRADING",
+            price_tick_size=Decimal("0.05"),
+            min_price=Decimal("0"), max_price=Decimal("0"),
+            market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
+            market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
+            fetched_at=self.now - timedelta(milliseconds=100),
+        )
+        execution = PaperExecutionSimulator(
+            ExecutionConfig(
+                max_spread_bps="20",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+                require_symbol_rules=True,
+                allow_order_chunking=True,
+            ),
+            symbol_rules={"BTCUSDT": rules},
+        )
+        ledger = self.make_ledger("2000")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        entry_at = self.now
+        entry_book = self.make_book(
+            bids=[("99.95", "10")],
+            asks=[("100.05", "10")],
+            captured_at=entry_at - timedelta(milliseconds=100),
+        )
+        entry_args = dict(
+            event_id="chunked-entry-event",
+            position_id="chunked-entry-position",
+            book=entry_book,
+            side="LONG",
+            stop_price="98.00",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "100"},
+            requested_notional="200",
+            at=entry_at,
+        )
+        opened = engine.open_position(**entry_args)
+        self.assertTrue(opened.accepted, opened.reason)
+        self.assertGreater(len(opened.fill.order_quantities), 1)
+        entry_payload = ledger.get_event("chunked-entry-event")["payload"]
+        self.assertEqual(
+            entry_payload["execution_chunks"],
+            [str(value) for value in opened.fill.order_quantities],
+        )
+        retry_open = engine.open_position(**entry_args)
+        self.assertFalse(retry_open.accepted)
+        self.assertEqual(retry_open.reason, "ALREADY_RECORDED")
+
+        close_at = self.now + timedelta(seconds=1)
+        close_book = self.make_book(
+            bids=[("99.95", "10")],
+            asks=[("100.05", "10")],
+            captured_at=close_at - timedelta(milliseconds=100),
+        )
+        close_args = dict(
+            event_id="chunked-close-event",
+            position_id="chunked-entry-position",
+            book=close_book,
+            mark_prices={"BTCUSDT": "100"},
+            at=close_at,
+        )
+        closed = engine.close_position(**close_args)
+        self.assertTrue(closed.accepted, closed.reason)
+        self.assertGreater(len(closed.fill.order_quantities), 1)
+        close_payload = ledger.get_event("chunked-close-event")["payload"]
+        self.assertEqual(
+            close_payload["execution_chunks"],
+            [str(value) for value in closed.fill.order_quantities],
+        )
+        retry_close = engine.close_position(**close_args)
+        self.assertFalse(retry_close.accepted)
+        self.assertEqual(retry_close.reason, "ALREADY_RECORDED")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_executable_quantities_reconcile_across_partial_exit_and_restart(self):
         rules = SymbolTradingRules(
             symbol="BTCUSDT", status="TRADING",
