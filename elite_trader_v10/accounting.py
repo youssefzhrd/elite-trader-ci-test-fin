@@ -749,6 +749,10 @@ class AccountingLedger:
                             if incoming_time.tzinfo is None or incoming_time.utcoffset() is None:
                                 raise ValueError("timezone is required")
                             incoming_time = incoming_time.astimezone(timezone.utc)
+                            incoming_day = payload["state"].get("utc_day")
+                            if (incoming_day is None
+                                    or incoming_time.date().isoformat() != str(incoming_day)):
+                                raise ValueError("UTC day does not match risk-state timestamp")
                         except ValueError as exc:
                             raise LedgerValidationError(
                                 "risk-state last_update_at is invalid"
