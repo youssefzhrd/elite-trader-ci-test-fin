@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `4b2707b9a55888719b6dbee0b0c9583ef8003efe`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480181066
-- Run ID: `47480181066`
+- HEAD commit: `ebdf69829600825df7c39681a96529acd44499b2`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480451079
+- Run ID: `47480451079`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 122 unit tests passed on each Python version.
+- 124 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -38,7 +38,8 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Entry, exit, and funding retries remain idempotent after restart; conflicting payload reuse is rejected.
 - Delayed and out-of-order funding inside a position lifetime reconciles correctly across partial and full closes.
 - Mixed partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore produce identical cash, PnL, fee, equity, and risk-state results.
-- Risk-state persistence rejects older or timestamp-less snapshots after a newer timestamp has been established.
+- Risk-state writes reject timestamps that move backwards, become unknown, or disagree with their UTC day.
+- Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
 - Append-only hash-chain and projection replay integrity checks pass.
 
 ### Risk and leverage
@@ -58,7 +59,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 ### Public market-data integrity
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
 - Funding-rate timestamps and symbols are validated; ticker and order-book responses are checked for symbol identity when the response includes it.
-- 24-hour ticker freshness now uses the exchange-provided close time instead of local receive time.
+- 24-hour ticker freshness uses the exchange-provided close time instead of local receive time.
 - Bulk mark-price and ticker responses reject duplicate symbols.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
@@ -72,10 +73,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit remaining raw market-data payload validation and malformed/future timestamps.
-2. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
-3. Audit order-book depth, slippage, and rejected-fill behavior, ensuring rejected fills never mutate the ledger.
-4. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
+1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
+2. Audit remaining order-book depth, slippage, and malformed market-data edge cases.
+3. Verify paper-only fail-closed behavior remains intact through restart and concurrency.
+4. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
