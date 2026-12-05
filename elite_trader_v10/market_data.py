@@ -459,8 +459,10 @@ class BinanceUsdMMarketData:
             if not rules:
                 raise ValueError("exchange-info returned no active USD-M trading symbols")
             # Publish freshness only after every active symbol's required filters validate.
-            for symbol in rules:
-                self.health.record_success("symbol_rules", symbol, at=received_at)
+            if not self.health.record_success_batch(
+                "symbol_rules", {symbol: None for symbol in rules}, at=received_at
+            ):
+                raise ValueError("out-of-order symbol-rule batch timestamp")
             return rules
         except Exception as exc:
             self.health.record_failure("symbol_rules", exc)
@@ -495,9 +497,10 @@ class BinanceUsdMMarketData:
             data_at = _exchange_timestamp(response.get("time"), "mark-price time")
             if data_at > received_at:
                 raise ValueError("mark-price time cannot be in the future")
-            self.health.record_success(
+            if not self.health.record_success(
                 "mark_price", symbol, at=received_at, data_at=data_at
-            )
+            ):
+                raise ValueError("out-of-order mark-price timestamp")
             return {"symbol": symbol, "mark_price": price, "time": data_at}
         except Exception as exc:
             self.health.record_failure("mark_price", exc, symbol)
@@ -555,10 +558,10 @@ class BinanceUsdMMarketData:
                 )
             # Treat a bulk snapshot atomically: no symbol is marked fresh until
             # every returned item and the caller's required coverage have passed.
-            for symbol, data_at in parsed_timestamps.items():
-                self.health.record_success(
-                    "mark_price", symbol, at=received_at, data_at=data_at
-                )
+            if not self.health.record_success_batch(
+                "mark_price", parsed_timestamps, at=received_at
+            ):
+                raise ValueError("bulk mark-price batch contains out-of-order symbol data")
             return result
         except Exception as exc:
             self.health.record_failure("mark_price", exc)
@@ -616,9 +619,10 @@ class BinanceUsdMMarketData:
                 captured_at=transaction_at,
                 mark_price_at=mark_at,
             )
-            self.health.record_success(
+            if not self.health.record_success(
                 "order_book", symbol, at=received_at, data_at=transaction_at
-            )
+            ):
+                raise ValueError("out-of-order order-book transaction timestamp")
             return book
         except Exception as exc:
             self.health.record_failure("order_book", exc, symbol)
@@ -715,13 +719,14 @@ class BinanceUsdMMarketData:
             else:
                 # An in-progress candle is a live snapshot, not future-dated data.
                 latest_data_at = current_at
-            self.health.record_success(
+            if not self.health.record_success(
                 "klines",
                 symbol,
                 at=current_at,
                 data_at=latest_data_at,
                 max_age_seconds=interval_seconds + 60.0,
-            )
+            ):
+                raise ValueError("out-of-order kline data timestamp")
             return rows
         except Exception as exc:
             self.health.record_failure("klines", exc, symbol)
@@ -762,9 +767,10 @@ class BinanceUsdMMarketData:
                 "next_funding_time_ms": next_funding_time,
                 "time_ms": int(response["time"]),
             }
-            self.health.record_success(
+            if not self.health.record_success(
                 "premium_index", symbol, data_at=snapshot_at
-            )
+            ):
+                raise ValueError("out-of-order premium-index timestamp")
             return result
         except Exception as exc:
             self.health.record_failure("premium_index", exc, symbol)
@@ -811,9 +817,10 @@ class BinanceUsdMMarketData:
             with self._funding_info_lock:
                 self._funding_info_cache = parsed
                 self._funding_info_loaded_at = received_at
-            self.health.record_success(
-                "funding_info", data_at=received_at
-            )
+            if not self.health.record_success(
+                "funding_info", at=received_at, data_at=received_at
+            ):
+                raise ValueError("out-of-order funding-info receive timestamp")
             return {symbol: dict(value) for symbol, value in parsed.items()}
         except Exception as exc:
             self.health.record_failure("funding_info", exc)
@@ -865,10 +872,11 @@ class BinanceUsdMMarketData:
                 "rate_type": rate_type,
                 "funding_time_ms": int(item["fundingTime"]),
             }
-            self.health.record_success(
+            if not self.health.record_success(
                 "funding", symbol, data_at=funding_time,
                 max_age_seconds=funding_interval_hours * 3600.0 + 300.0,
-            )
+            ):
+                raise ValueError("out-of-order settled funding timestamp")
             return result
         except Exception as exc:
             self.health.record_failure("funding", exc, symbol)
@@ -938,13 +946,14 @@ class BinanceUsdMMarketData:
                     "funding_time": funding_time.isoformat(),
                 })
             if events:
-                self.health.record_success(
+                if not self.health.record_success(
                     "funding", symbol,
                     data_at=datetime.fromtimestamp(
                         events[-1]["funding_time_ms"] / 1000, tz=timezone.utc
                     ),
                     max_age_seconds=funding_interval_hours * 3600.0 + 300.0,
-                )
+                ):
+                    raise ValueError("out-of-order funding history timestamp")
             return events
         except Exception as exc:
             self.health.record_failure("funding", exc, symbol)
@@ -970,7 +979,8 @@ class BinanceUsdMMarketData:
                 "open_interest": open_interest,
                 "time_ms": int(response["time"]),
             }
-            self.health.record_success("open_interest", symbol, data_at=data_at)
+            if not self.health.record_success("open_interest", symbol, data_at=data_at):
+                raise ValueError("out-of-order open-interest timestamp")
             return result
         except Exception as exc:
             self.health.record_failure("open_interest", exc, symbol)
@@ -1034,10 +1044,10 @@ class BinanceUsdMMarketData:
                     + ", ".join(sorted(missing))
                 )
             # Only mark the batch healthy after every item and required coverage pass.
-            for item_symbol, data_at in validated:
-                self.health.record_success(
-                    "ticker_24h", item_symbol, at=received_at, data_at=data_at
-                )
+            if not self.health.record_success_batch(
+                "ticker_24h", dict(validated), at=received_at
+            ):
+                raise ValueError("bulk 24h ticker batch contains out-of-order symbol data")
             return response
         except Exception as exc:
             self.health.record_failure("ticker_24h", exc, normalized)
