@@ -363,6 +363,8 @@ class RiskGovernor:
 
         current_equity = _d(equity, "equity")
         status = self.update_equity(current_equity, at)
+        # Sizing must use the effective accepted equity, not a stale rejected input.
+        current_equity = status.current_equity
         per_trade_budget = current_equity * self.config.risk_per_trade_pct
         portfolio_budget = current_equity * self.config.max_portfolio_stop_risk_pct
         open_risk = self._open_risk_total(open_positions)
