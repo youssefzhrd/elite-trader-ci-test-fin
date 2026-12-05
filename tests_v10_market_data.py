@@ -622,19 +622,19 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trade count must be an integer"):
             self.adapter.get_klines("BTCUSDT", interval="5m", limit=1, now=self.now)
 
-        first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
-                 now_ms - 100000, "1000", 20, "5", "500", "0"]
-        second = [now_ms - 300000, "100", "101", "99", "100.5", "10",
-                  now_ms - 200000, "1000", 20, "5", "500", "0"]
+        first = [now_ms - 300000, "100", "101", "99", "100.5", "10",
+                 now_ms - 1, "1000", 20, "5", "500", "0"]
+        second = [now_ms - 600000, "100", "101", "99", "100.5", "10",
+                  now_ms - 300001, "1000", 20, "5", "500", "0"]
         self.client.futures_klines = lambda symbol, interval, limit: [first, second]
         with self.assertRaisesRegex(ValueError, "strictly chronological"):
             self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
 
     def test_kline_gaps_are_rejected_before_marking_channel_fresh(self):
         now_ms = self.client.now_ms
-        first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
-                 now_ms - 300001, "1000", 20, "5", "500", "0"]
-        second = [now_ms - 240000, "100", "101", "99", "100.5", "10",
+        first = [now_ms - 900000, "100", "101", "99", "100.5", "10",
+                 now_ms - 600001, "1000", 20, "5", "500", "0"]
+        second = [now_ms - 300000, "100", "101", "99", "100.5", "10",
                   now_ms - 1, "1000", 20, "5", "500", "0"]
         self.client.futures_klines = lambda symbol, interval, limit: [first, second]
         with self.assertRaisesRegex(ValueError, "missing interval"):
@@ -695,7 +695,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         stale_row = [
             now_ms - 1500000,
             "100", "101", "99", "100", "1",
-            now_ms - 1200000,
+            now_ms - 1200001,
             "100", 1, "1", "100", "0",
         ]
         self.client.futures_klines = lambda symbol, interval, limit: [stale_row]
