@@ -1529,6 +1529,44 @@ class AccountingLedgerTests(unittest.TestCase):
                 )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_settled_funding_replay_rejects_rehashed_metadata_tampering(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="settled-tamper-open", position_id="settled-tamper-position",
+            symbol="BTCUSDT", side="LONG", qty="2", entry_price="100",
+            entry_fee="0", occurred_at="2026-12-05T12:00:00+00:00",
+        )
+        ledger.record_funding(
+            event_id="settled-tamper-funding",
+            position_id="settled-tamper-position", amount="-2",
+            occurred_at="2026-12-05T12:00:10+00:00",
+            settlement_details={
+                "funding_rate": "0.01", "mark_price": "100",
+                "rate_type": "Regular", "signed_position_qty": "2",
+                "cash_flow": "-2",
+            },
+        )
+        event = ledger.get_event("settled-tamper-funding")
+        payload = dict(event["payload"])
+        payload["settlement_details"] = {
+            **payload["settlement_details"], "funding_rate": "0.02"
+        }
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("settled-tamper-funding",),
+            )
+            ledger._insert_event_locked(
+                "settled-tamper-funding", "FUNDING_APPLIED",
+                payload, event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(LedgerIntegrityError, "cash flow does not reconcile"):
+            ledger.verify_integrity()
+
     def test_settled_funding_retry_rejects_changed_metadata(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
