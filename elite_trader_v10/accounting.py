@@ -336,6 +336,7 @@ class AccountingLedger:
         stop_price: Any | None = None,
         occurred_at: Optional[str] = None,
         requested_qty: Any | None = None,
+        executable_qty: Any | None = None,
         requested_notional: Any | None = None,
     ) -> bool:
         """Record a new paper position. Returns False for a duplicate event_id."""
@@ -348,11 +349,14 @@ class AccountingLedger:
             raise LedgerValidationError("side must be LONG or SHORT")
         quantity = _decimal(qty, "qty")
         requested = quantity if requested_qty is None else _decimal(requested_qty, "requested_qty")
+        executable = requested if executable_qty is None else _decimal(executable_qty, "executable_qty")
         notional = None if requested_notional is None else _decimal(requested_notional, "requested_notional")
         price = _decimal(entry_price, "entry_price")
         fee = _decimal(entry_fee, "entry_fee")
-        if requested < quantity or (notional is not None and notional <= 0):
-            raise LedgerValidationError("requested_qty must be at least qty and requested_notional must be positive")
+        if requested < quantity or executable < quantity or executable > requested:
+            raise LedgerValidationError("executable_qty must be between qty and requested_qty")
+        if notional is not None and notional <= 0:
+            raise LedgerValidationError("requested_notional must be positive")
         if quantity <= 0 or price <= 0 or fee < 0:
             raise LedgerValidationError("qty and entry_price must be positive; entry_fee non-negative")
         stop = None if stop_price is None else _decimal(stop_price, "stop_price")
@@ -369,6 +373,7 @@ class AccountingLedger:
             "side": side,
             "qty": _fmt(quantity),
             "requested_qty": _fmt(requested),
+            "executable_qty": _fmt(executable),
             "unfilled_qty": _fmt(requested - quantity),
             "requested_notional": _fmt(notional) if notional is not None else None,
             "entry_price": _fmt(price),
@@ -384,6 +389,7 @@ class AccountingLedger:
                     existing_type, existing_payload = existing_event
                     normalized_existing = dict(existing_payload)
                     normalized_existing.setdefault("requested_qty", existing_payload.get("qty"))
+                    normalized_existing.setdefault("executable_qty", normalized_existing.get("requested_qty"))
                     normalized_existing.setdefault("unfilled_qty", "0")
                     normalized_existing.setdefault("requested_notional", None)
                     if existing_type == "POSITION_OPENED" and normalized_existing == payload:
@@ -447,17 +453,19 @@ class AccountingLedger:
         exit_fee: Any = "0",
         occurred_at: Optional[str] = None,
         requested_qty: Any | None = None,
+        executable_qty: Any | None = None,
         close_all: bool = False,
     ) -> bool:
         """Record a partial or final close; entry fees are allocated pro-rata."""
         quantity = _decimal(qty, "qty")
         requested = quantity if requested_qty is None else _decimal(requested_qty, "requested_qty")
+        executable = requested if executable_qty is None else _decimal(executable_qty, "executable_qty")
         if not isinstance(close_all, bool):
             raise LedgerValidationError("close_all must be a boolean")
         price = _decimal(exit_price, "exit_price")
         fee = _decimal(exit_fee, "exit_fee")
-        if quantity <= 0 or requested < quantity or price <= 0 or fee < 0:
-            raise LedgerValidationError("requested_qty must be at least qty; qty and exit_price positive; exit_fee non-negative")
+        if quantity <= 0 or requested < quantity or executable < quantity or executable > requested or price <= 0 or fee < 0:
+            raise LedgerValidationError("executable_qty must be between qty and requested_qty; qty and exit_price positive; exit_fee non-negative")
         timestamp = _utc_iso(occurred_at)
 
         with self._lock:
@@ -470,6 +478,7 @@ class AccountingLedger:
                         "position_id": position_id,
                         "qty": _fmt(quantity),
                         "requested_qty": _fmt(requested),
+                        "executable_qty": _fmt(executable),
                         "unfilled_qty": _fmt(requested - quantity),
                         "close_all": close_all,
                         "exit_price": _fmt(price),
@@ -550,6 +559,7 @@ class AccountingLedger:
                     "position_id": position_id,
                     "qty": _fmt(quantity),
                     "requested_qty": _fmt(requested),
+                    "executable_qty": _fmt(executable),
                     "unfilled_qty": _fmt(requested - quantity),
                     "close_all": close_all,
                     "exit_price": _fmt(price),
@@ -1163,12 +1173,21 @@ class AccountingLedger:
                     requested_quantity = _decimal(
                         payload.get("requested_qty", payload["qty"]), "requested entry qty"
                     )
+                    executable_quantity = _decimal(
+                        payload.get("executable_qty", requested_quantity),
+                        "executable entry qty",
+                    )
                     unfilled_quantity = _decimal(
                         payload.get("unfilled_qty", requested_quantity - quantity),
                         "unfilled entry qty",
                     )
-                    if requested_quantity < quantity or unfilled_quantity != requested_quantity - quantity:
-                        raise LedgerIntegrityError("Entry-event requested and filled quantities do not reconcile")
+                    if (
+                        requested_quantity < quantity
+                        or executable_quantity < quantity
+                        or executable_quantity > requested_quantity
+                        or unfilled_quantity != requested_quantity - quantity
+                    ):
+                        raise LedgerIntegrityError("Entry-event requested, executable, and filled quantities do not reconcile")
                     raw_requested_notional = payload.get("requested_notional")
                     if raw_requested_notional is not None and _decimal(raw_requested_notional, "requested_notional") <= 0:
                         raise LedgerIntegrityError("Entry-event requested notional is invalid")
@@ -1227,6 +1246,10 @@ class AccountingLedger:
                     requested_quantity = _decimal(
                         payload.get("requested_qty", payload["qty"]), "requested close qty"
                     )
+                    executable_quantity = _decimal(
+                        payload.get("executable_qty", requested_quantity),
+                        "executable close qty",
+                    )
                     unfilled_quantity = _decimal(
                         payload.get("unfilled_qty", requested_quantity - quantity),
                         "unfilled close qty",
@@ -1234,8 +1257,13 @@ class AccountingLedger:
                     close_all = payload.get("close_all", False)
                     if not isinstance(close_all, bool):
                         raise LedgerIntegrityError("Close-event close_all flag is invalid")
-                    if (requested_quantity < quantity or unfilled_quantity != requested_quantity - quantity):
-                        raise LedgerIntegrityError("Close-event requested and filled quantities do not reconcile")
+                    if (
+                        requested_quantity < quantity
+                        or executable_quantity < quantity
+                        or executable_quantity > requested_quantity
+                        or unfilled_quantity != requested_quantity - quantity
+                    ):
+                        raise LedgerIntegrityError("Close-event requested, executable, and filled quantities do not reconcile")
                     exit_price = _decimal(payload["exit_price"], "exit_price")
                     exit_fee = _decimal(payload["exit_fee"], "exit_fee")
                     entry_fee_allocated = _decimal(
