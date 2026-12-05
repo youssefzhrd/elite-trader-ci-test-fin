@@ -535,6 +535,7 @@ class AccountingLedgerTests(unittest.TestCase):
             )
 
         execution_context = {
+            "model_version": "paper-depth-v1",
             "config": {
                 "taker_fee_rate": "0.0005",
                 "max_spread_bps": "25",
@@ -587,6 +588,7 @@ class AccountingLedgerTests(unittest.TestCase):
         ledger = AccountingLedger(path, "context-mismatch-account", "100")
         self.addCleanup(ledger.close)
         context = {
+            "model_version": "paper-depth-v1",
             "config": {
                 "taker_fee_rate": "0.0005",
                 "max_spread_bps": "25",
