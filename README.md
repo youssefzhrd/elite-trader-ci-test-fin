@@ -145,3 +145,10 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - The journal records the risk decision and paper execution result after the engine responds. If post-execution journaling fails, the executor latches new entries and requires reconciliation against the verified accounting ledger. Pending requests are detected after restart.
 - Exact retries are idempotent and do not submit a second paper entry. No live exchange order interface exists.
 - Run tests with `python -m unittest -v tests_v10_handoff`.
+
+
+## Multi-symbol and interrupted-handoff recovery validation
+- Integration tests construct a single multi-symbol scan cycle and verify each symbol receives its own market context and regime assessment.
+- Correlation-group caps are exercised across simultaneously proposed candidates from different symbols.
+- A crash-window test simulates durable request -> paper engine ledger open -> decision-journal result failure -> process restart -> reconciliation from the verified accounting ledger.
+- The recovery test confirms the executor detects pending requests after restart and blocks subsequent handoffs until the ledger result is reconciled into the decision journal.

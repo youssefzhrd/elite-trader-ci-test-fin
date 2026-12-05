@@ -17,6 +17,24 @@ from elite_trader_v10.risk import RiskConfig, RiskGovernor
 from tests_v10_intelligence import make_cycle
 
 
+class FailResultJournal(DecisionJournal):
+    def __init__(self, path):
+        self.fail_result_events = False
+        super().__init__(path)
+
+    def append(self, item):
+        return DecisionJournal.append_batch(self, (item,))[0]
+
+    def append_batch(self, items):
+        entries = tuple(items)
+        if self.fail_result_events and any(
+            item.event_type in ("RISK_DECISION", "PAPER_EXECUTION_RESULT")
+            for item in entries
+        ):
+            raise RuntimeError("simulated result-journal outage")
+        return DecisionJournal.append_batch(self, entries)
+
+
 class PaperCandidateExecutorTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -134,6 +152,31 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(second.journal_status, "ALREADY_JOURNALED")
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
+
+    def test_restart_reconciles_position_when_result_journaling_failed_after_engine_open(self):
+        failing_journal = FailResultJournal(self.root / "recovery-journal.sqlite3")
+        pipeline_result = DecisionPipeline(journal=failing_journal).run(self.cycle)
+        executor = PaperCandidateExecutor(failing_journal)
+        failing_journal.fail_result_events = True
+        result = executor.execute_selected(
+            pipeline_result, self.candidate_id, self.engine,
+            event_id="crash-window-open", position_id="crash-window-position",
+            requested_notional="20", allow_unvalidated_paper=True,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertTrue(result.reconciliation_required)
+        self.assertEqual(result.journal_status, "RECONCILIATION_REQUIRED")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
+
+        # Simulate a process restart: pending state must be reconstructed from durable journal events.
+        failing_journal.fail_result_events = False
+        restarted = PaperCandidateExecutor(failing_journal)
+        self.assertTrue(restarted.reconciliation_required)
+        reconciled = restarted.reconcile_pending(self.engine)
+        self.assertEqual(reconciled[0]["status"], "LEDGER_EVENT_FOUND")
+        self.assertFalse(restarted.reconciliation_required)
+        self.assertTrue(failing_journal.verify_integrity())
+        failing_journal.close()
 
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(

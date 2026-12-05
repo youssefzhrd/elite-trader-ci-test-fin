@@ -1,9 +1,11 @@
 """Integration tests for scan-to-candidate decision orchestration."""
 import unittest
 from datetime import datetime, timezone
+from types import MappingProxyType
 from decimal import Decimal
 
 from elite_trader_v10.journal import DecisionJournal
+from elite_trader_v10.scanner import ScanCycle
 from elite_trader_v10.pipeline import DecisionPipeline, DecisionPipelineError, DecisionPipelineJournalError
 from tests_v10_intelligence import make_cycle
 
@@ -30,6 +32,36 @@ class DecisionPipelineTests(unittest.TestCase):
         self.assertEqual(sum(x.event_type == "REGIME_ASSESSMENT" for x in events), 1)
         self.assertEqual(sum(x.event_type == "STRATEGY_EVALUATION" for x in events), 6)
         self.assertEqual(sum(x.event_type == "CANDIDATE_BATCH" for x in events), 1)
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_multi_symbol_cycle_keeps_contexts_separate_and_applies_correlation_cap(self):
+        btc_cycle, btc_item = make_cycle("BTCUSDT", kind="bull")
+        eth_cycle, eth_item = make_cycle("ETHUSDT", kind="bear")
+        cycle = ScanCycle(
+            cycle_id="multi-symbol-cycle",
+            created_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+            interval="5m",
+            requested_symbols=("BTCUSDT", "ETHUSDT"),
+            selected_symbols=("BTCUSDT", "ETHUSDT"),
+            results=MappingProxyType({"BTCUSDT": btc_item, "ETHUSDT": eth_item}),
+            status="READY",
+            universe_fingerprint="b" * 64,
+        )
+        result = self.pipeline.run(
+            cycle,
+            correlation_groups={"BTCUSDT": "large_caps", "ETHUSDT": "large_caps"},
+            max_per_correlation_group=1,
+        )
+        self.assertEqual(set(result.contexts), {"BTCUSDT", "ETHUSDT"})
+        self.assertNotEqual(result.contexts["BTCUSDT"].context_id, result.contexts["ETHUSDT"].context_id)
+        self.assertEqual(result.regimes["BTCUSDT"].primary_regime, "BULL_TREND")
+        self.assertEqual(result.regimes["ETHUSDT"].primary_regime, "BEAR_TREND")
+        self.assertEqual(len(result.evaluations), 12)
+        selected = [x for x in result.candidate_batch.records if x.disposition == "SELECTED"]
+        limited = [x for x in result.candidate_batch.records if x.disposition == "CORRELATION_LIMITED"]
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(len(limited), 1)
+        self.assertEqual(self.journal.event_count, 18)
         self.assertTrue(self.journal.verify_integrity())
 
     def test_all_no_signal_and_rejection_evaluations_are_still_journaled(self):

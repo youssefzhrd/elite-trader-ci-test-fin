@@ -932,3 +932,10 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Corrected handoff verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47568390624 completed successfully. Python 3.12 and Python 3.15 each passed all 394 tests; both 25/25 concurrency stress loops passed.
 - Handoff tests verify explicit paper-only opt-in for unvalidated strategies, independent RiskGovernor approval, durable request-before-engine ordering, no duplicate on retry, and pending-request reconciliation against the accounting ledger.
 - Handoff implementation commit: `3328c0a59176ce658b20799489c9c3f04e7d948b`; fail-closed journal lookup fix: `ce028169f4e583db3ed7d01bd0bf964c36abb704`.
+
+
+## Continuation checkpoint — multi-symbol and interrupted-handoff recovery tests — 2026-12-05
+- Expanded pipeline integration tests to run BTCUSDT and ETHUSDT in one ScanCycle with independent contexts and opposite regime classifications.
+- Verified explicit correlation-group limits across symbols and that all 12 strategy evaluations plus the full candidate batch are durably journaled.
+- Added crash-window recovery test: journal request persisted, paper engine successfully opened a position in the accounting ledger, result-journal write failed, executor restarted, pending request rediscovered, and result reconciled from the verified ledger.
+- These are regression tests of the isolated paper core, not proof of full application integration or profitability. Next work: audited strategy evidence extraction from completed paper-ledger events, regime/strategy performance segmentation, and walk-forward validation.
