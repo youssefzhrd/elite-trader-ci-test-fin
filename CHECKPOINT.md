@@ -364,3 +364,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550280110 — Python 3.12 and 3.15 each passed 239 tests and 25/25 concurrency stress repetitions.
 - Commits: source-linked ledger application `2d4f2276cb0974207d53e765aa6260ff916c9b96`; explicit apply operation `501c897294393f0add3d931ecaf2b72686baf364`; replay source-link guard `17ac6156f463e54f9b8e760374c492d36ea764af`; regression tests `cc6a161995054f4f215a3859ea5fa89d9b773bb7` and correction `57e0969371cbdcf61f57e58fdbc67a01e3a9e40c`; README `041f3d36069bd63501364bb037df993bd1a2109a`.
 - Next: add a source-event application reconciliation/audit query that compares staged observations with their per-position applications and reports unapplied eligible allocations, already-applied allocations, conflicting/missing links, and totals. Keep this report read-only and verify it after restart. Do not enable automated booking.
+
+
+## Latest continuation checkpoint — source-event application audit — 2026-12-05
+- Added `AccountingLedger.audit_funding_observation_applications(event_id)`, a read-only audit comparing every eligible position allocation from the staged observation with recorded source-linked `FUNDING_APPLIED` events.
+- The report identifies applied and unapplied eligible positions, applied/unapplied expected cash-flow totals, unlinked legacy applications at the same position/event timestamp, multiple/conflicting applications, and applications to ineligible positions. It includes ambiguous position boundaries and explicitly reports `accounting_changed=False`.
+- Added tests for one applied plus one unapplied position, expected totals, restart-stable audit results, completing the remaining explicit application, and detection of a legacy raw funding event that has no source-observation link.
+- README documents the read-only audit query.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550427203 — Python 3.12 and 3.15 each passed 241 tests and 25/25 concurrency stress repetitions.
+- Commits: audit query `0ba89ada343c7e03560f4461fd91d3ef887072bd`; tests `9cea807ace35ca825af805b6cb35872a27fb1f0d`; README `3616d90dde95332aaede663b620532d8f52fb201`.
+- Next: add tamper/replay tests for source-linked applications (wrong source symbol, altered source rate/mark/type, duplicate application under another ID) and validate that integrity replay rejects all such mutations. Then review accounting identities in a multi-position mixed funding scenario. Keep application explicit; do not enable automatic booking.
