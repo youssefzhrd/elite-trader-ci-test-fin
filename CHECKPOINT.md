@@ -1100,3 +1100,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Public funding ingestion verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47572480259 completed successfully. Python 3.12 and Python 3.15 each passed all 471 tests; both 25/25 concurrency stress loops passed.
 - Tests verify paginated funding history, stable fingerprints, actual coverage boundaries, empty history, future-range rejection, duplicate/wrong-symbol/invalid-rate rejection, and automatic funding retrieval/provenance in the research job.
 - Historical funding ingestion implementation commit: `6682391fcb40b06ea10f843063d8b44c0ee79b1d`.
+
+
+## Continuation checkpoint — synchronized shared-risk portfolio replay — 2026-12-05
+- Added `PortfolioReplayRunner` for synchronized multi-symbol historical data. It rejects mismatched candle timestamps, evaluates only completed candles, ranks proposals across symbols deterministically, and enters at next-bar opens with adverse slippage.
+- Reuses the central `RiskGovernor` for shared equity, per-trade and portfolio stop-risk budgets, leverage, daily loss/drawdown latches, daily trade counts, same-symbol caps, and configured correlation groups. It enforces at most one open position per symbol plus a configurable global position cap.
+- Applies supplied funding settlements, entry/exit fees, slippage, conservative stop-first intrabar collision and worse-open stop gaps. Data-end positions are explicitly closed. Trade net PnL reconciles to ending portfolio equity.
+- This is still isolated historical simulation, not a live runtime, and does not touch the accounting ledger or paper engine. Depth/queue/market-impact/partial-fill limitations remain explicit.
+- Added tests for global slot limits, shared equity reconciliation, correlation rejection, risk budget rejection, funding cash flow, synchronized histories, and required correlation metadata.
+- Next: validate portfolio replay in CI and harden edge cases before wiring it into the research job and operator dashboard.

@@ -55,3 +55,6 @@ __all__ += ["OHLCVReplayRunner", "ReplayInputError", "ReplayResult", "ReplayTrad
 
 from .historical_data import (HistoricalDataError, HistoricalKlineDataset, HistoricalKlineFetcher, HistoricalFundingDataset, HistoricalFundingFetcher, HistoricalResearchJob, HistoricalResearchReport)
 __all__ += ["HistoricalDataError", "HistoricalKlineDataset", "HistoricalKlineFetcher", "HistoricalFundingDataset", "HistoricalFundingFetcher", "HistoricalResearchJob", "HistoricalResearchReport"]
+
+from .portfolio_replay import PortfolioReplayResult, PortfolioReplayRunner
+__all__ += ["PortfolioReplayResult", "PortfolioReplayRunner"]

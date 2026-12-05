@@ -242,3 +242,10 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - `HistoricalFundingFetcher` paginates the public USD-M funding-rate history endpoint, verifies symbol identity, event timestamps, rate type, finite bounded funding rates, positive settlement mark prices, and chronological uniqueness.
 - `HistoricalResearchJob` now fetches funding history by default for each requested symbol and passes settlement events into replay. Set `include_funding=False` only when deliberately running a no-funding sensitivity test; caller-supplied `funding_events_by_symbol` can be used when funding data comes from a separately verified source.
 - Funding datasets have their own requested/actual coverage, source label, event count, and SHA-256 fingerprint in the research artifact. Replay rejects settlement timestamps that cannot be aligned safely to the selected candle timeframe.
+
+
+## Shared-risk multi-symbol portfolio replay
+- `PortfolioReplayRunner` requires synchronized candle timestamps across symbols, evaluates signals on completed candles, ranks candidates deterministically across the universe, and fills at the following candle open with adverse slippage.
+- Every entry is approved by the existing `RiskGovernor` using shared marked-to-market equity, current open-position stop risk/notional, daily trade count, same-symbol exposure, correlation groups, leverage, and portfolio stop-risk limits. At most one position per symbol is held, with a separate configurable total position cap.
+- Funding settlements are applied at aligned candle opens before new entries. Fees, slippage, conservative stop-first intrabar ordering, stop-gap fills, and explicit data-end liquidation are included. Ending equity reconciles to the sum of trade net PnL.
+- This remains historical paper simulation; it does not touch the accounting ledger or paper engine, and does not submit orders. Queue position, full depth/market impact, partial fills, and intra-candle funding/stop ordering remain approximations.
