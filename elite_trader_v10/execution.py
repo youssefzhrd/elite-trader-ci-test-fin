@@ -289,7 +289,14 @@ class ExecutionConfig:
             raise ValueError("require_symbol_rules must be a boolean")
         if not isinstance(self.allow_order_chunking, bool):
             raise ValueError("allow_order_chunking must be a boolean")
-        rules_age = float(self.max_symbol_rules_age_seconds)
+        if isinstance(self.max_symbol_rules_age_seconds, bool):
+            raise ValueError("max_symbol_rules_age_seconds must be finite and positive")
+        try:
+            rules_age = float(self.max_symbol_rules_age_seconds)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                "max_symbol_rules_age_seconds must be finite and positive"
+            ) from exc
         if not math.isfinite(rules_age) or rules_age <= 0:
             raise ValueError("max_symbol_rules_age_seconds must be finite and positive")
         object.__setattr__(self, "max_symbol_rules_age_seconds", rules_age)
