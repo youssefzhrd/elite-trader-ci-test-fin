@@ -292,12 +292,13 @@ class DecisionJournal:
             raise JournalValidationError("paper request event_id must match its engine_event_id")
 
         with self._write_transaction():
+            self.verify_integrity()
             rows = self._conn.execute(
                 "SELECT event_id, event_type, payload_json FROM decision_events "
                 "WHERE event_type IN ('PAPER_EXECUTION_REQUEST', 'PAPER_EXECUTION_RESULT') "
                 "ORDER BY sequence"
             ).fetchall()
-            requests: set[str] = set()
+            requests: dict[str, str] = {}
             completed: set[str] = set()
             for row in rows:
                 row_payload = json.loads(row["payload_json"])
@@ -305,13 +306,17 @@ class DecisionJournal:
                 if not isinstance(row_engine_event_id, str) or not row_engine_event_id:
                     continue
                 if row["event_type"] == "PAPER_EXECUTION_REQUEST":
-                    requests.add(row_engine_event_id)
+                    if row_engine_event_id in requests:
+                        raise JournalIntegrityError(
+                            "multiple paper execution requests use the same engine_event_id"
+                        )
+                    requests[row_engine_event_id] = str(row["event_id"])
                 elif (
                     row["event_type"] == "PAPER_EXECUTION_RESULT"
                     and row["event_id"] == f"paper-result:{row_engine_event_id}"
                 ):
                     completed.add(row_engine_event_id)
-            pending = requests - completed
+            pending = set(requests) - completed
             if pending:
                 raise JournalConflictError(
                     "another paper execution request is unresolved; reconciliation is required"
@@ -357,6 +362,10 @@ class DecisionJournal:
             if not isinstance(engine_event_id, str) or not engine_event_id:
                 continue
             if event.event_type == "PAPER_EXECUTION_REQUEST":
+                if engine_event_id in requests:
+                    raise JournalIntegrityError(
+                        "multiple paper execution requests use the same engine_event_id"
+                    )
                 requests[engine_event_id] = event
             elif event.event_id == f"paper-result:{engine_event_id}":
                 completed.add(engine_event_id)
