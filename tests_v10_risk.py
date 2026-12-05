@@ -141,6 +141,29 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertEqual(decision.notional_usdt, __import__("decimal").Decimal("50"))
         self.assertEqual(decision.leverage, __import__("decimal").Decimal("0.5"))
 
+    def test_leverage_cap_counts_generator_open_positions(self):
+        config = RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.5",
+            max_portfolio_stop_risk_pct="0.8",
+            max_daily_loss_pct="0.9",
+            emergency_drawdown_pct="0.9",
+            max_leverage="3",
+            min_notional="5",
+        )
+        open_positions = iter([OpenPositionRisk("ETHUSDT", "0", "250")])
+        decision = RiskGovernor(config).approve_entry(
+            symbol="BTCUSDT",
+            side="LONG",
+            entry_price="100",
+            stop_price="99",
+            equity="100",
+            open_positions=open_positions,
+            requested_notional="100",
+        )
+        self.assertTrue(decision.approved, decision.reason)
+        self.assertEqual(decision.notional_usdt, __import__("decimal").Decimal("50"))
+
     def test_emergency_drawdown_latches_until_operator_reset(self):
         governor = RiskGovernor()
         now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
