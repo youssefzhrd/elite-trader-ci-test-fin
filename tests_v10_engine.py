@@ -1212,6 +1212,132 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 0)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_multi_symbol_public_scan_preserves_symbol_health_and_market_context(self):
+        symbols = ("BTCUSDT", "ETHUSDT")
+        prices = {"BTCUSDT": "100", "ETHUSDT": "50"}
+        class MultiSymbolPublicClient:
+            def __init__(self):
+                self.now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+            def _filters(self):
+                return [
+                    {"filterType": "PRICE_FILTER", "minPrice": "0",
+                     "maxPrice": "0", "tickSize": "0.01"},
+                    {"filterType": "MARKET_LOT_SIZE", "minQty": "0.01",
+                     "maxQty": "1000", "stepSize": "0.01"},
+                    {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                ]
+
+            def futures_exchange_info(self):
+                return {
+                    "serverTime": self.now_ms,
+                    "symbols": [
+                        {"symbol": symbol, "status": "TRADING", "filters": self._filters()}
+                        for symbol in symbols
+                    ],
+                }
+
+            def futures_mark_price(self, symbol=None):
+                def item(name):
+                    price = prices[name]
+                    return {
+                        "symbol": name, "markPrice": price, "indexPrice": price,
+                        "lastFundingRate": "0",
+                        "nextFundingTime": self.now_ms + 8 * 60 * 60 * 1000,
+                        "time": self.now_ms,
+                    }
+                return item(symbol) if symbol else [item(name) for name in symbols]
+
+            def futures_ticker(self, symbol=None):
+                def item(name):
+                    return {
+                        "symbol": name, "priceChangePercent": "1.0",
+                        "lastPrice": prices[name], "quoteVolume": "10000000",
+                        "closeTime": self.now_ms,
+                    }
+                return item(symbol) if symbol else [item(name) for name in symbols]
+
+            def futures_order_book(self, symbol, limit):
+                mid = Decimal(prices[symbol])
+                bid = mid - Decimal("0.05")
+                ask = mid + Decimal("0.05")
+                return {
+                    "symbol": symbol, "lastUpdateId": self.now_ms,
+                    "E": self.now_ms, "T": self.now_ms,
+                    "bids": [[str(bid), "1000000"]],
+                    "asks": [[str(ask), "1000000"]],
+                }
+
+            def futures_klines(self, symbol, interval, limit):
+                current_open = self.now_ms - (self.now_ms % 300000)
+                price = prices[symbol]
+                return [[
+                    current_open - 300000, price, price, price, price, "10",
+                    current_open - 1, "1000", 20, "5", "500", "0",
+                ]]
+
+        client = MultiSymbolPublicClient()
+        health = MarketDataHealth()
+        adapter = BinanceUsdMMarketData(client, health)
+        rules = adapter.get_all_symbol_rules(expected_symbols=symbols)
+        self.assertEqual(set(rules), set(symbols))
+        bulk_marks = adapter.get_mark_prices(expected_symbols=symbols)
+        adapter.get_24h_ticker(expected_symbols=symbols)
+        execution = PaperExecutionSimulator.from_market_data(
+            adapter,
+            ExecutionConfig(
+                max_spread_bps="20", max_slippage_bps="50",
+                max_book_age_ms=2000, assumed_latency_ms=0,
+                require_symbol_rules=True, max_symbol_rules_age_seconds=60,
+                depth_participation_rate="1",
+            ),
+        )
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        opened_ids = []
+        now = datetime.now(timezone.utc)
+
+        for index, symbol in enumerate(symbols):
+            now = datetime.now(timezone.utc)
+            client.now_ms = int(now.timestamp() * 1000)
+            book = adapter.get_order_book(symbol, limit=20)
+            adapter.get_klines(
+                symbol, interval="5m", limit=1, closed_only=True, now=now
+            )
+            self.assertTrue(health.can_open_new_entries(symbol, now))
+            self.assertEqual(book.symbol, symbol)
+            self.assertEqual(book.mark_price, Decimal(prices[symbol]))
+            self.assertEqual(bulk_marks[symbol], Decimal(prices[symbol]))
+            result = engine.open_position(
+                event_id=f"multi-scan-entry-{symbol}",
+                position_id=f"multi-scan-position-{symbol}",
+                book=book,
+                side="LONG",
+                stop_price=str(Decimal(prices[symbol]) * Decimal("0.98")),
+                market_data_fresh=health.can_open_new_entries(symbol, now),
+                mark_prices=bulk_marks,
+                requested_notional="10",
+                daily_trade_count=index,
+                same_symbol_open_count=0,
+                correlated_open_count=0,
+                at=now,
+            )
+            self.assertTrue(result.accepted, result.reason)
+            self.assertEqual(result.fill.symbol, symbol)
+            opened_ids.append(f"multi-scan-position-{symbol}")
+
+        positions = {
+            item["position_id"]: item
+            for item in ledger.snapshot(bulk_marks)["open_positions"]
+        }
+        self.assertEqual(set(positions), set(opened_ids))
+        self.assertEqual(
+            {positions[key]["symbol"] for key in opened_ids},
+            set(symbols),
+        )
+        self.assertTrue(all(health.can_manage_position(symbol, now) for symbol in symbols))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
             def futures_exchange_info(self):
