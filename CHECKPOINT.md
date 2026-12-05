@@ -88,11 +88,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous per-order fill price-slice tampering/replay regression-test commit: `59b2efe6515d99974cf6ea96feb24551f90e9785`.
 - Legacy per-order-metadata-absent restart retry test commit: `e2df45d93222a7e5aacf26da4aabfb6e24eb0f65`.
 - Legacy test hash-chain rebuild correction commit: `e50cb7794bcef9f91702b5ebfbcfb25f7d40bcaf`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542112105
-- Run ID: `47542112105`
+- Strict per-order and price-level fill schema implementation commit: `2eba39947d0e0b2d67439001b795c765dca28b71`.
+- Strict per-order/price-level schema regression-test commit: `3eaae8e9bc0f593e23329f24a183b06d41464a1d`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542228807
+- Run ID: `47542228807`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 192 unit tests passed on each Python version.
+- 194 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -178,7 +180,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill restart coverage verifies persisted entry/exit per-order fills, idempotent retry, unchanged accounting projections, and final residual closure after restart. Quantity-slice and price-slice tampering are both rejected by replay. Legacy compatibility is now tested: entry and close events with the newer `execution_order_fills` field removed replay and retry after restart as `ALREADY_RECORDED`. The first test attempt exposed a test-fixture issue: deleting and reinserting events without rebuilding later hash-chain links caused the expected integrity failure; the fixture now rebuilds the full ordered event chain using the ledger's insertion method. Next inspect replay validation for missing per-order schema invariants (unknown keys/statuses, duplicate or malformed fill slices, and fee/notional precision), then consider explicit legacy close/open coverage without chunk metadata.
+1. Multi-chunk partial-fill restart coverage verifies persisted per-order entry/exit fills, idempotent retries, unchanged accounting projections, and final residual closure. Quantity-slice and price-slice tampering are rejected. Legacy entry and close events with `execution_order_fills` removed replay and retry after restart as `ALREADY_RECORDED`; the test fixture rebuilds the full ordered hash chain after simulating older payloads. Replay validation now rejects unknown/missing keys in both per-order records and individual price-level slices, preventing unrecognized data from being silently ignored. Next audit remaining per-order invariants: fee-to-notional consistency where a fee rate is available, zero/partial/full status edge cases, empty slice arrays, and compatibility with legacy chunk metadata.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
