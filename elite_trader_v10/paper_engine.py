@@ -1078,7 +1078,6 @@ class PaperTradingEngine:
             snapshot["open_positions"],
             key=lambda position: (
                 last_close_sequence.get(position["position_id"], 0),
-                position["opened_at"],
                 position["position_id"],
             ),
         )
