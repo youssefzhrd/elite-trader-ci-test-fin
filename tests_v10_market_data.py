@@ -431,6 +431,28 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "strictly chronological"):
             self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
 
+    def test_kline_gaps_are_rejected_before_marking_channel_fresh(self):
+        now_ms = self.client.now_ms
+        first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
+                 now_ms - 300001, "1000", 20, "5", "500", "0"]
+        second = [now_ms - 240000, "100", "101", "99", "100.5", "10",
+                  now_ms - 1, "1000", 20, "5", "500", "0"]
+        self.client.futures_klines = lambda symbol, interval, limit: [first, second]
+        with self.assertRaisesRegex(ValueError, "missing interval"):
+            self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
+        self.assertFalse(self.health.is_fresh("klines", "BTCUSDT", self.now))
+
+    def test_contiguous_closed_klines_are_accepted(self):
+        now_ms = self.client.now_ms
+        first = [now_ms - 600000, "100", "101", "99", "100.5", "10",
+                 now_ms - 300001, "1000", 20, "5", "500", "0"]
+        second = [now_ms - 300000, "100", "101", "99", "100.5", "10",
+                  now_ms - 1, "1000", 20, "5", "500", "0"]
+        self.client.futures_klines = lambda symbol, interval, limit: [first, second]
+        rows = self.adapter.get_klines("BTCUSDT", interval="5m", limit=2, now=self.now)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(self.health.is_fresh("klines", "BTCUSDT", self.now))
+
     def test_old_closed_candles_are_stale_after_successful_request(self):
         now_ms = int(self.now.timestamp() * 1000)
         stale_row = [
