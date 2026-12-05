@@ -294,8 +294,14 @@ class PaperTradingEngine:
     @_engine_serialized
     def reset_emergency_stop(self, *, operator_approved: bool = False) -> dict[str, Any]:
         """Explicitly reset a recovered emergency latch and persist it immediately."""
-        self.risk.reset_emergency_stop(operator_approved=operator_approved)
-        self._persist_risk_state_if_changed()
+        previous_state = self.risk.state_dict()
+        try:
+            self.risk.reset_emergency_stop(operator_approved=operator_approved)
+            self._persist_risk_state_if_changed()
+        except Exception:
+            # Never leave this process trading on an unpersisted latch reset.
+            self.risk.restore_state(previous_state)
+            raise
         return self.risk.state_dict()
 
     def _open_position_risks(self, snapshot: Mapping[str, Any]) -> list[OpenPositionRisk]:
