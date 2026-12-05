@@ -1383,12 +1383,16 @@ class AccountingLedger:
                                 raise LedgerValidationError(
                                     "risk-state last_update_at cannot move backwards"
                                 )
-                            _validate_risk_state_transition(
-                                latest_state, payload["state"],
-                                error_type=LedgerValidationError,
-                                operator_approved=operator_approved,
-                                same_timestamp=incoming_time == previous_time,
-                            )
+                        else:
+                            previous_time = None
+                        _validate_risk_state_transition(
+                            latest_state, payload["state"],
+                            error_type=LedgerValidationError,
+                            operator_approved=operator_approved,
+                            same_timestamp=(
+                                previous_time is not None and incoming_time == previous_time
+                            ),
+                        )
 
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
@@ -2515,18 +2519,19 @@ class AccountingLedger:
                         raise LedgerIntegrityError(
                             "Risk-state timestamps moved backwards during replay"
                         )
-                    if (parsed_last_update is not None
-                            and previous_risk_state_update_at is not None
-                            and previous_risk_state is not None):
+                    if parsed_last_update is not None and previous_risk_state is not None:
                         _validate_risk_state_transition(
                             previous_risk_state, state,
                             error_type=LedgerIntegrityError,
                             operator_approved=operator_approved,
-                            same_timestamp=parsed_last_update == previous_risk_state_update_at,
+                            same_timestamp=(
+                                previous_risk_state_update_at is not None
+                                and parsed_last_update == previous_risk_state_update_at
+                            ),
                         )
                     if parsed_last_update is not None:
                         previous_risk_state_update_at = parsed_last_update
-                        previous_risk_state = dict(state)
+                    previous_risk_state = dict(state)
                     continue
 
                 if event_type == "FUNDING_EVENT_OBSERVED":
