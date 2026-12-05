@@ -3,7 +3,7 @@
 Checkpoint refreshed: 2026-12-05
 
 ## Non-negotiable collaboration instruction
-**Do not ask the user to say “next” or “continue.”** Work continuously through the agreed roadmap within the active session:
+**Do not ask the user to say “next” or “continue.”** Work continuously through the agreed roadmap:
 - When a task is complete, immediately begin the next meaningful task.
 - When tests fail, diagnose, fix, and rerun; do not stop at the first failure.
 - When tests pass, proceed to the next audit or implementation step without requesting another prompt.
@@ -11,32 +11,43 @@ Checkpoint refreshed: 2026-12-05
 - Stop only for a genuine blocker or a decision that genuinely requires the user's input.
 - Do not claim background work continues after the chat/session ends. The user rejected background automation and extra setup.
 
-This is a standing instruction, not a one-time request. It applies across future Elite Trader work and should be carried forward whenever this checkpoint is loaded.
+This is a standing instruction, not a one-time request. Carry it forward whenever this checkpoint is loaded.
 
 ## Source of truth and safety
 - Public repository only: https://github.com/youssefzhrd/elite-trader-ci-test-fin
 - Branch: `main`
-- SHA-1 repository; do not switch to the SHA-256 test repository or the private `elite-trader` repository.
+- SHA-1 repository; do not switch to the SHA-256 test repository or private `elite-trader` repository.
 - This is an isolated v10 paper-core CI mirror, not the complete Elite Trader application.
 - Paper execution only. Public market data only. No API keys and no real orders.
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
-## Latest verified repository state
-- HEAD commit: `8fafd25fcb51884ce86754c2f72b74ebb236c57f`
-- Latest workflow run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47477569184
-- Run ID: `47477569184`
+## Latest verified code state
+- HEAD commit: `e6f9fc1db94ad74ae2ed1d3a0440b392402a8c98`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47477857593
+- Run ID: `47477857593`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 93 unit tests passed on each Python version.
+- 96 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
-## Latest completed engineering fix
-Partial-close retries previously compared the caller's original requested quantity with the quantity actually filled. If a request for 2 units only filled 1, retrying the same request could incorrectly return `EVENT_ID_CONFLICT`.
-- Close ledger events now preserve requested quantity, actual filled quantity, unfilled remainder, and whether the original intent was “close all”.
+## Latest completed engineering work
+### Partial close retry correctness
+- Close events preserve requested quantity, actual filled quantity, unfilled remainder, and whether the original intent was “close all”.
 - Retry validation compares the original request intent while re-simulating the recorded filled quantity and checking execution price/fee.
 - Replay validates requested/filled/unfilled quantity consistency and the close-all flag.
-- Regression coverage verifies same-intent partial-close retry is idempotent and changed close-all intent conflicts without mutating the position.
-- Legacy close events remain replay-compatible through defaults for the newly optional payload fields.
+- Regression tests verify same-intent partial-close retry is idempotent and changed close-all intent conflicts without mutating the position.
+- Legacy close events remain replay-compatible through defaults for new optional payload fields.
+
+### Funding event-time and recovery coverage
+- Added regression coverage for funding events delivered out of timestamp order around partial and full closes.
+- Delayed funding with an event timestamp inside the position lifetime is reconciled to cash and realized PnL, including delivery after final close.
+- Reopening the ledger preserves the exact reconciled cash, PnL, and fees; integrity replay passes.
+
+### Partial entry fill auditability
+- Entry events now persist requested quantity, actual filled quantity, unfilled remainder, and requested notional.
+- Ledger replay validates requested/filled/unfilled consistency.
+- Entry retry validation rejects reuse of an event ID with a different requested notional.
+- Regression tests verify partial-entry event persistence and same-request retry idempotency.
 
 ## Existing paper-core safeguards
 - Exchange-provided mark-price/open-interest timestamps are used for freshness checks; stale exchange data blocks entries.
@@ -45,14 +56,14 @@ Partial-close retries previously compared the caller's original requested quanti
 - Kline validation covers OHLC consistency, nonnegative volume/trades, taker-buy volume bounds, and chronological unique candle times.
 - Timestamp validation requires timezone-aware datetimes in relevant execution/market/risk paths.
 - Accounting uses append-only events, hash-chain integrity checks, and projection replay validation.
-- Continue auditing funding, partial/full closure ordering, restart/replay, and execution-risk reconciliation rather than assuming completeness.
+- Continue auditing accounting, execution, and risk interactions rather than assuming completeness.
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit funding events around partial closes and full closes, including delayed/out-of-order delivery and event-time allocation.
-2. Verify restart/replay reconstructs funding totals, realized PnL, remaining quantities, and position lifetime consistently.
-3. Audit entry partial fills and how actual fill quantity, unfilled remainder, fee, and risk budget are persisted and reconciled.
-4. Check that simulated execution, risk reservations, fees, and ledger balances cannot drift after rejection, partial fill, retry, or restart.
+1. Audit restart/replay of partial entry fills, including fees and requested/unfilled quantities.
+2. Verify risk sizing and exposure are based only on actual filled quantity; confirm no stale or phantom reservation remains for the unfilled remainder in this immediate-fill simulator.
+3. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, and open-position projections through mixed partial-entry/partial-close/restart scenarios.
+4. Audit duplicate fill/event IDs and conflicting payload reuse across entry, exit, and funding paths.
 5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
