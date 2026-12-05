@@ -1338,6 +1338,101 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertTrue(all(health.can_manage_position(symbol, now) for symbol in symbols))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_incomplete_bulk_scan_coverage_blocks_all_symbol_entries(self):
+        symbols = ("BTCUSDT", "ETHUSDT")
+        class TruncatedPublicClient:
+            def __init__(self):
+                self.now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+            def futures_exchange_info(self):
+                filters = [
+                    {"filterType": "PRICE_FILTER", "minPrice": "0",
+                     "maxPrice": "0", "tickSize": "0.01"},
+                    {"filterType": "MARKET_LOT_SIZE", "minQty": "0.01",
+                     "maxQty": "1000", "stepSize": "0.01"},
+                    {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                ]
+                return {
+                    "serverTime": self.now_ms,
+                    "symbols": [
+                        {"symbol": symbol, "status": "TRADING", "filters": filters}
+                        for symbol in symbols
+                    ],
+                }
+
+            def futures_mark_price(self, symbol=None):
+                if symbol:
+                    return {
+                        "symbol": symbol, "markPrice": "100", "indexPrice": "100",
+                        "lastFundingRate": "0",
+                        "nextFundingTime": self.now_ms + 8 * 60 * 60 * 1000,
+                        "time": self.now_ms,
+                    }
+                # A truncated bulk response must not mark BTC healthy just because
+                # its row happened to arrive before the missing ETH row was detected.
+                return [{
+                    "symbol": "BTCUSDT", "markPrice": "100", "time": self.now_ms,
+                }]
+
+            def futures_ticker(self, symbol=None):
+                return [{
+                    "symbol": "BTCUSDT", "priceChangePercent": "1",
+                    "lastPrice": "100", "quoteVolume": "10000000",
+                    "closeTime": self.now_ms,
+                }]
+
+        client = TruncatedPublicClient()
+        health = MarketDataHealth()
+        adapter = BinanceUsdMMarketData(client, health)
+        rules = adapter.get_all_symbol_rules(expected_symbols=symbols)
+        execution = PaperExecutionSimulator.from_market_data(
+            adapter,
+            ExecutionConfig(
+                require_symbol_rules=True, max_symbol_rules_age_seconds=60,
+                max_book_age_ms=2000, assumed_latency_ms=0,
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "missing expected symbols: ETHUSDT"):
+            adapter.get_mark_prices(expected_symbols=symbols)
+        with self.assertRaisesRegex(ValueError, "missing expected symbols: ETHUSDT"):
+            adapter.get_24h_ticker(expected_symbols=symbols)
+        self.assertFalse(health.can_open_new_entries("BTCUSDT"))
+        self.assertFalse(health.can_open_new_entries("ETHUSDT"))
+        for symbol in symbols:
+            self.assertFalse(
+                health.snapshot(symbol)["channels"]["mark_price"]["fresh"]
+            )
+
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), execution)
+        now = datetime.now(timezone.utc)
+        for symbol in symbols:
+            price = Decimal("100")
+            book = OrderBookSnapshot(
+                symbol=symbol,
+                bids=((price - Decimal("0.05"), Decimal("100")),),
+                asks=((price + Decimal("0.05"), Decimal("100")),),
+                mark_price=price,
+                captured_at=now,
+            )
+            result = engine.open_position(
+                event_id=f"truncated-scan-entry-{symbol}",
+                position_id=f"truncated-scan-position-{symbol}",
+                book=book, side="LONG",
+                stop_price="98",
+                market_data_fresh=health.can_open_new_entries(symbol, now),
+                mark_prices={symbol: price},
+                requested_notional="10",
+                daily_trade_count=0,
+                same_symbol_open_count=0,
+                correlated_open_count=0,
+                at=now,
+            )
+            self.assertFalse(result.accepted)
+            self.assertEqual(result.reason, "MARKET_DATA_STALE")
+        self.assertEqual(ledger.snapshot()["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
             def futures_exchange_info(self):
