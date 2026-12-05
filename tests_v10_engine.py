@@ -212,6 +212,7 @@ class PaperTradingEngineTests(unittest.TestCase):
 
             def futures_exchange_info(self):
                 return {
+                    "serverTime": int(datetime.now(timezone.utc).timestamp() * 1000),
                     "symbols": [{
                         "symbol": "BTCUSDT",
                         "status": "TRADING",
@@ -991,6 +992,7 @@ class PaperTradingEngineTests(unittest.TestCase):
 
             def futures_exchange_info(self):
                 return {
+                    "serverTime": int(datetime.now(timezone.utc).timestamp() * 1000),
                     "symbols": [{
                         "symbol": "BTCUSDT",
                         "status": "TRADING",
@@ -1107,6 +1109,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         class PublicExchangeInfoClient:
             def futures_exchange_info(self):
                 return {
+                    "serverTime": int(datetime.now(timezone.utc).timestamp() * 1000),
                     "symbols": [{
                         "symbol": "BTCUSDT",
                         "status": "TRADING",
