@@ -145,6 +145,21 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(str(bulk["ETHUSDT"]), "50.5")
         self.assertTrue(self.health.is_fresh("mark_price", "BTCUSDT"))
 
+    def test_mark_price_health_uses_exchange_data_timestamp(self):
+        stale_ms = self.client.now_ms - 60000
+        self.client.futures_mark_price = lambda symbol=None: {
+            "symbol": symbol, "markPrice": "100.25", "time": stale_ms
+        }
+        price = self.adapter.get_mark_price("BTCUSDT")
+        self.assertEqual(str(price), "100.25")
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]
+        self.assertEqual(
+            state["last_data_at"],
+            datetime.fromtimestamp(stale_ms / 1000, tz=timezone.utc).isoformat(),
+        )
+        self.assertFalse(state["fresh"])
+        self.assertFalse(self.health.can_open_new_entries("BTCUSDT", self.now))
+
     def test_order_book_combines_visible_depth_with_mark_price(self):
         book = self.adapter.get_order_book("btcusdt", limit=20)
         self.assertEqual(book.symbol, "BTCUSDT")
