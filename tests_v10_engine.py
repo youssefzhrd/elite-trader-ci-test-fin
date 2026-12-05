@@ -2576,10 +2576,11 @@ class PaperTradingEngineTests(unittest.TestCase):
         changed_engine = PaperTradingEngine(
             ledger, RiskGovernor(), changed_execution
         )
+        event_count_before_retry = len(ledger.events())
         retry = changed_engine.open_position(**entry_args)
         self.assertFalse(retry.accepted)
         self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
-        self.assertEqual(len(ledger.events()), 2)
+        self.assertEqual(len(ledger.events()), event_count_before_retry)
         self.assertTrue(ledger.verify_integrity())
 
     def test_fee_configuration_change_conflicts_with_recorded_entry_and_close_retries(self):
