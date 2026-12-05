@@ -146,6 +146,23 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertFalse(reset.daily_loss_paused)
         self.assertEqual(reset.daily_start_equity, __import__("decimal").Decimal("90"))
 
+    def test_out_of_order_timestamp_cannot_reset_daily_loss_pause(self):
+        config = RiskConfig(
+            initial_balance="100",
+            max_daily_loss_pct="0.10",
+            emergency_drawdown_pct="0.90",
+        )
+        governor = RiskGovernor(config)
+        day_two = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+        paused = governor.update_equity("89", at=day_two)
+        self.assertTrue(paused.daily_loss_paused)
+
+        older_timestamp = datetime(2026, 12, 5, 23, 59, tzinfo=timezone.utc)
+        stale = governor.update_equity("95", at=older_timestamp)
+        self.assertTrue(stale.daily_loss_paused)
+        self.assertEqual(stale.utc_day, "2026-12-06")
+        self.assertEqual(stale.daily_start_equity, __import__("decimal").Decimal("100"))
+
     def test_zero_count_caps_mean_unlimited_within_risk_budget(self):
         governor = RiskGovernor()
         decision = governor.approve_entry(
