@@ -85,12 +85,14 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous multi-chunk partial-fill restart/idempotent close-retry regression-test commit: `d1518c1c21ef9c0601fffcabd21e0248d619b751`.
 - Previous final-residual multi-chunk close-after-restart regression-test commit: `8e8d66eeaf6272f0d737bf4e9a15512c3322a1b7`.
 - Previous per-order fill quantity-slice tampering/replay regression-test commit: `7a0c5fb6a9e55292135d0e6b8ee1be0c1575a07a`.
-- Latest per-order fill price-slice tampering/replay regression-test commit: `59b2efe6515d99974cf6ea96feb24551f90e9785`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47541866518
-- Run ID: `47541866518`
+- Previous per-order fill price-slice tampering/replay regression-test commit: `59b2efe6515d99974cf6ea96feb24551f90e9785`.
+- Legacy per-order-metadata-absent restart retry test commit: `e2df45d93222a7e5aacf26da4aabfb6e24eb0f65`.
+- Legacy test hash-chain rebuild correction commit: `e50cb7794bcef9f91702b5ebfbcfb25f7d40bcaf`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542112105
+- Run ID: `47542112105`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 191 unit tests passed on each Python version.
+- 192 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -176,7 +178,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill restart coverage verifies persisted entry/exit per-order fills, same-event retry as `ALREADY_RECORDED`, unchanged residual/accounting projections, and final closure of the 1.4-unit residual through two chunks after restart. A price-slice tampering regression now changes a recorded fill price from 100 to 101 while leaving aggregate notional/VWAP intact; replay rejects the inconsistent slice. Quantity-slice tampering is also rejected. Next audit legacy-event compatibility when `execution_order_fills` is absent, including legacy idempotent retries after restart, then inspect replay validation for any missing per-order schema invariants.
+1. Multi-chunk partial-fill restart coverage verifies persisted entry/exit per-order fills, idempotent retry, unchanged accounting projections, and final residual closure after restart. Quantity-slice and price-slice tampering are both rejected by replay. Legacy compatibility is now tested: entry and close events with the newer `execution_order_fills` field removed replay and retry after restart as `ALREADY_RECORDED`. The first test attempt exposed a test-fixture issue: deleting and reinserting events without rebuilding later hash-chain links caused the expected integrity failure; the fixture now rebuilds the full ordered event chain using the ledger's insertion method. Next inspect replay validation for missing per-order schema invariants (unknown keys/statuses, duplicate or malformed fill slices, and fee/notional precision), then consider explicit legacy close/open coverage without chunk metadata.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
