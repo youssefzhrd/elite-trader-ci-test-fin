@@ -16,7 +16,12 @@ import uuid
 from datetime import datetime, timezone
 
 from .accounting import AccountingLedger, LedgerValidationError
-from .execution import OrderBookSnapshot, PaperExecutionSimulator, PaperFill
+from .execution import (
+    PAPER_EXECUTION_MODEL_VERSION,
+    OrderBookSnapshot,
+    PaperExecutionSimulator,
+    PaperFill,
+)
 from .risk import OpenPositionRisk, RiskDecision, RiskGovernor, RiskStatus
 
 
@@ -64,7 +69,11 @@ def _execution_context_snapshot(
         "market_step_size": format(rules.market_step_size, "f"),
         "min_notional": format(rules.min_notional, "f"),
     }
-    return {"config": config_data, "symbol_rules": rules_data}
+    return {
+        "model_version": PAPER_EXECUTION_MODEL_VERSION,
+        "config": config_data,
+        "symbol_rules": rules_data,
+    }
 
 
 def _execution_context_fingerprint(
