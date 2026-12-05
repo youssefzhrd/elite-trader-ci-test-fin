@@ -2802,6 +2802,14 @@ class PaperTradingEngineTests(unittest.TestCase):
             self.assertEqual(after[field], before[field])
         self.assertTrue(ledger.verify_integrity())
 
+    def test_engine_rejects_invalid_components_instead_of_silently_using_defaults(self):
+        ledger = self.make_ledger("100")
+        with self.assertRaisesRegex(TypeError, "risk_governor must be a RiskGovernor"):
+            PaperTradingEngine(ledger, risk_governor={})
+        with self.assertRaisesRegex(TypeError, "execution must be a PaperExecutionSimulator"):
+            PaperTradingEngine(ledger, execution={})
+        self.assertIsInstance(PaperTradingEngine(ledger).risk, RiskGovernor)
+
     def test_close_retry_is_idempotent_after_position_is_closed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
