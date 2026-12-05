@@ -45,6 +45,32 @@ def _decimal(value: Any, field: str) -> Decimal:
 def _fmt(value: Decimal) -> str:
     return format(value, "f")
 
+def _validate_same_timestamp_risk_state(
+    previous: Mapping[str, Any],
+    incoming: Mapping[str, Any],
+    *,
+    error_type: type[Exception],
+) -> None:
+    """Prevent a same-timestamp ledger snapshot from improving shared risk state."""
+    if _decimal(incoming.get("current_equity"), "risk current_equity") > _decimal(
+        previous.get("current_equity"), "previous risk current_equity"
+    ):
+        raise error_type("same-timestamp risk-state equity cannot improve")
+    if _decimal(incoming.get("peak_equity"), "risk peak_equity") != _decimal(
+        previous.get("peak_equity"), "previous risk peak_equity"
+    ):
+        raise error_type("same-timestamp risk-state peak equity cannot change")
+    if _decimal(incoming.get("daily_start_equity"), "risk daily_start_equity") != _decimal(
+        previous.get("daily_start_equity"), "previous risk daily_start_equity"
+    ):
+        raise error_type("same-timestamp risk-state daily baseline cannot change")
+    if incoming.get("utc_day") != previous.get("utc_day"):
+        raise error_type("same-timestamp risk-state UTC day cannot change")
+    for field in ("emergency_stop_latched", "daily_loss_paused"):
+        if previous.get(field) is True and incoming.get(field) is not True:
+            raise error_type(f"same-timestamp risk-state {field} cannot be cleared")
+
+
 def _normalize_settled_funding_details(
     value: Any,
     *,
@@ -1323,6 +1349,11 @@ class AccountingLedger:
                                 raise LedgerValidationError(
                                     "risk-state last_update_at cannot move backwards"
                                 )
+                            if incoming_time == previous_time:
+                                _validate_same_timestamp_risk_state(
+                                    latest_state, payload["state"],
+                                    error_type=LedgerValidationError,
+                                )
 
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
@@ -2124,6 +2155,7 @@ class AccountingLedger:
             total_fees = Decimal("0")
             init_count = 0
             previous_risk_state_update_at: Optional[datetime] = None
+            previous_risk_state: Optional[dict[str, Any]] = None
             applied_funding_sources: set[tuple[str, str]] = set()
 
             for row in rows:
@@ -2446,9 +2478,21 @@ class AccountingLedger:
                             "Risk-state timestamps moved backwards during replay"
                         )
                     if (parsed_last_update is not None
-                            and (previous_risk_state_update_at is None
-                                 or parsed_last_update > previous_risk_state_update_at)):
+                            and previous_risk_state_update_at is not None
+                            and parsed_last_update == previous_risk_state_update_at
+                            and previous_risk_state is not None):
+                        try:
+                            _validate_same_timestamp_risk_state(
+                                previous_risk_state, state,
+                                error_type=LedgerIntegrityError,
+                            )
+                        except LedgerValidationError as exc:
+                            raise LedgerIntegrityError(
+                                f"Risk-state same-timestamp monotonicity failed: {exc}"
+                            ) from exc
+                    if parsed_last_update is not None:
                         previous_risk_state_update_at = parsed_last_update
+                        previous_risk_state = dict(state)
                     continue
 
                 if event_type == "FUNDING_EVENT_OBSERVED":
