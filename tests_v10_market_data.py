@@ -1105,6 +1105,66 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.is_fresh("funding", "DEFAULTUSDT", self.now))
         self.assertEqual(info_calls, 1)
 
+    def test_rejected_funding_info_timestamp_does_not_replace_last_good_cache(self):
+        valid = {
+            "symbol": "BTCUSDT",
+            "adjustedFundingRateCap": "0.025",
+            "adjustedFundingRateFloor": "-0.025",
+            "fundingIntervalHours": 1,
+            "disclaimer": False,
+        }
+        self.client.futures_funding_info = lambda: [valid]
+        accepted = self.adapter.get_funding_info()
+        self.assertEqual(accepted["BTCUSDT"]["funding_interval_hours"], 1)
+        previous_cache = {
+            symbol: dict(value)
+            for symbol, value in self.adapter._funding_info_cache.items()
+        }
+        previous_loaded_at = self.adapter._funding_info_loaded_at
+
+        rejected = dict(valid, symbol="ETHUSDT", fundingIntervalHours=4)
+        original_record_success = self.health.record_success
+
+        def reject_funding_info(channel, *args, **kwargs):
+            if channel == "funding_info":
+                return False
+            return original_record_success(channel, *args, **kwargs)
+
+        self.health.record_success = reject_funding_info
+        self.client.futures_funding_info = lambda: [rejected]
+        with self.assertRaisesRegex(ValueError, "out-of-order funding-info receive timestamp"):
+            self.adapter.get_funding_info()
+
+        self.assertEqual(self.adapter._funding_info_cache, previous_cache)
+        self.assertEqual(self.adapter._funding_info_loaded_at, previous_loaded_at)
+        self.assertEqual(self.adapter._funding_interval_hours_for("BTCUSDT"), 1)
+
+    def test_future_funding_info_cache_timestamp_is_not_considered_fresh(self):
+        self.adapter._funding_info_cache = {
+            "BTCUSDT": {
+                "symbol": "BTCUSDT",
+                "funding_interval_hours": 1,
+                "adjusted_funding_rate_cap": Decimal("0.025"),
+                "adjusted_funding_rate_floor": Decimal("-0.025"),
+                "disclaimer": False,
+            }
+        }
+        self.adapter._funding_info_loaded_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+        calls = 0
+        def fresh_response():
+            nonlocal calls
+            calls += 1
+            return [{
+                "symbol": "BTCUSDT",
+                "adjustedFundingRateCap": "0.025",
+                "adjustedFundingRateFloor": "-0.025",
+                "fundingIntervalHours": 2,
+                "disclaimer": False,
+            }]
+        self.client.futures_funding_info = fresh_response
+        self.assertEqual(self.adapter._funding_interval_hours_for("BTCUSDT"), 2)
+        self.assertEqual(calls, 1)
+
     def test_funding_info_rejects_duplicate_symbols_and_invalid_intervals(self):
         valid = {
             "symbol": "BTCUSDT",
