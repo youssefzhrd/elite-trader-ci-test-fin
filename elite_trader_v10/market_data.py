@@ -284,14 +284,16 @@ class BinanceUsdMMarketData:
             if isinstance(response, dict):
                 response = [response]
             result: dict[str, Decimal] = {}
+            seen_symbols: set[str] = set()
             for item in response:
                 if not isinstance(item, Mapping):
                     raise ValueError("bulk mark-price item must be an object")
                 symbol = str(item.get("symbol", "")).upper()
                 if not symbol:
                     raise ValueError("bulk mark-price item has no symbol")
-                if symbol in result:
+                if symbol in seen_symbols:
                     raise ValueError(f"duplicate bulk mark-price symbol: {symbol}")
+                seen_symbols.add(symbol)
                 price = _decimal(item["markPrice"], "markPrice")
                 if price <= 0:
                     continue
@@ -316,6 +318,11 @@ class BinanceUsdMMarketData:
             raise ValueError("unsupported USD-M order-book depth limit")
         try:
             raw = self.client.futures_order_book(symbol=symbol, limit=limit)
+            if not isinstance(raw, Mapping):
+                raise ValueError("order-book response must be an object")
+            raw_symbol = raw.get("symbol")
+            if raw_symbol is not None and str(raw_symbol).upper() != symbol:
+                raise ValueError("order-book response symbol does not match request")
             captured_at = datetime.now(timezone.utc)
             mark = self.get_mark_price(symbol)
             book = OrderBookSnapshot.from_raw(
@@ -406,7 +413,13 @@ class BinanceUsdMMarketData:
         symbol = symbol.upper()
         try:
             response = self.client.futures_funding_rate(symbol=symbol, limit=1)
-            item = response[-1] if isinstance(response, list) else response
+            item = response[-1] if isinstance(response, list) and response else response
+            if not isinstance(item, Mapping):
+                raise ValueError("funding-rate response must contain an object")
+            response_symbol = str(item.get("symbol", "")).upper()
+            if response_symbol != symbol:
+                raise ValueError("funding-rate response symbol does not match request")
+            funding_time = _exchange_timestamp(item.get("fundingTime"), "funding time")
             result = {
                 "symbol": symbol,
                 "funding_rate": _decimal(item["fundingRate"], "fundingRate"),
@@ -447,16 +460,26 @@ class BinanceUsdMMarketData:
         try:
             response = self.client.futures_ticker(symbol=normalized) if normalized else self.client.futures_ticker()
             if normalized:
+                if not isinstance(response, Mapping):
+                    raise ValueError("24h ticker response must be an object")
+                response_symbol = str(response.get("symbol", "")).upper()
+                if response_symbol != normalized:
+                    raise ValueError("24h ticker response symbol does not match request")
                 self.health.record_success("ticker_24h", normalized)
-            elif isinstance(response, list):
-                for item in response:
-                    item_symbol = item.get("symbol")
-                    if item_symbol:
-                        self.health.record_success("ticker_24h", str(item_symbol))
-                if not response:
-                    raise RuntimeError("Binance returned no 24h ticker data")
             else:
-                self.health.record_success("ticker_24h", "*")
+                if not isinstance(response, list) or not response:
+                    raise RuntimeError("Binance returned no 24h ticker data")
+                seen_symbols: set[str] = set()
+                for item in response:
+                    if not isinstance(item, Mapping):
+                        raise ValueError("bulk 24h ticker item must be an object")
+                    item_symbol = str(item.get("symbol", "")).upper()
+                    if not item_symbol:
+                        raise ValueError("bulk 24h ticker item has no symbol")
+                    if item_symbol in seen_symbols:
+                        raise ValueError(f"duplicate bulk 24h ticker symbol: {item_symbol}")
+                    seen_symbols.add(item_symbol)
+                    self.health.record_success("ticker_24h", item_symbol)
             return response
         except Exception as exc:
             self.health.record_failure("ticker_24h", exc, normalized)
