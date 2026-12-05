@@ -187,6 +187,10 @@ class RiskGovernor:
                     ),
                     utc_day=self._utc_day.isoformat() if self._utc_day else now.date().isoformat(),
                 )
+            if self._last_update_at is not None and now == self._last_update_at and value > self.current_equity:
+                # Same-timestamp snapshots cannot improve the equity reference;
+                # retain the more conservative value until a newer timestamp arrives.
+                value = self.current_equity
             if self._utc_day is None:
                 self._utc_day = now.date()
             elif now.date() > self._utc_day:
@@ -263,7 +267,7 @@ class RiskGovernor:
         current = _d(state.get("current_equity"), "current_equity")
         peak = _d(state.get("peak_equity"), "peak_equity")
         daily_start = _d(state.get("daily_start_equity"), "daily_start_equity")
-        if peak < current or peak <= 0 or daily_start <= 0:
+        if peak < current or peak <= 0 or daily_start <= 0 or daily_start > peak:
             raise ValueError("persisted risk equity references are invalid")
         emergency = state.get("emergency_stop_latched")
         daily_paused = state.get("daily_loss_paused")
