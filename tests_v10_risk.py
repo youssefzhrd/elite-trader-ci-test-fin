@@ -177,6 +177,10 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertTrue(recovered.emergency_stop_latched)
         with self.assertRaises(PermissionError):
             governor.reset_emergency_stop()
+        for invalid_approval in (1, "yes", object()):
+            with self.subTest(approval=invalid_approval):
+                with self.assertRaises(PermissionError):
+                    governor.reset_emergency_stop(operator_approved=invalid_approval)
         governor.reset_emergency_stop(operator_approved=True)
         self.assertFalse(governor.emergency_stop_latched)
 
