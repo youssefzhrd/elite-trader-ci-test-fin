@@ -64,6 +64,38 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(closed["unfilled_qty"], "0.4")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="valid-chunk-source",
+            position_id="valid-chunk-source-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            requested_qty="1.2",
+            executable_qty="1.1",
+            execution_chunks=("0.6", "0.5"),
+        )
+        invalid_payload = dict(
+            ledger.get_event("valid-chunk-source")["payload"]
+        )
+        invalid_payload["position_id"] = "invalid-chunk-replay-position"
+        invalid_payload["execution_chunks"] = ["0.5", "0.5"]
+        with ledger._lock:
+            ledger._insert_event_locked(
+                "invalid-chunk-replay",
+                "POSITION_OPENED",
+                invalid_payload,
+                (self.now + timedelta(seconds=1)).isoformat(),
+            )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "execution_chunks must be positive and sum"
+        ):
+            ledger.verify_integrity()
+
     def test_executable_quantity_must_bound_actual_fill_and_requested_quantity(self):
         ledger = self.make_ledger("100")
         with self.assertRaisesRegex(LedgerValidationError, "execution_chunks must be positive"):
