@@ -135,3 +135,13 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Exact cycle retries are idempotent through deterministic event IDs and journal conflict detection.
 - This layer still does not call the independent risk governor or paper engine. Selected candidates are not orders and do not create positions.
 - Run tests with `python -m unittest -v tests_v10_pipeline`.
+
+
+## Explicit candidate-to-paper-engine handoff
+- `PaperCandidateExecutor.execute_selected` accepts only candidate IDs explicitly selected by the ranked batch. It retrieves the matching source evaluation, scan context, and captured execution book.
+- Unvalidated/review-required strategies are blocked by default. A caller must explicitly opt into `allow_unvalidated_paper=True` for research-only paper experiments; this does not enable live trading.
+- Before calling the engine, the handoff request is appended to the decision journal. If this append fails, the paper engine is not called.
+- All sizing, equity, open-position risk, daily limits, correlation checks, fees, execution constraints, and actual approval remain inside the independent `PaperTradingEngine` and `RiskGovernor`. The strategy/candidate layers cannot supply their own risk approval.
+- The journal records the risk decision and paper execution result after the engine responds. If post-execution journaling fails, the executor latches new entries and requires reconciliation against the verified accounting ledger. Pending requests are detected after restart.
+- Exact retries are idempotent and do not submit a second paper entry. No live exchange order interface exists.
+- Run tests with `python -m unittest -v tests_v10_handoff`.

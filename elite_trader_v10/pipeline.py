@@ -26,6 +26,7 @@ class DecisionPipelineJournalError(DecisionPipelineError):
 @dataclass(frozen=True)
 class DecisionPipelineResult:
     scan_cycle_id: str
+    scan_cycle: ScanCycle
     contexts: Mapping[str, MarketContext]
     regimes: Mapping[str, RegimeAssessment]
     evaluations: tuple[StrategyEvaluation, ...]
@@ -180,6 +181,7 @@ class DecisionPipeline:
             raise DecisionPipelineJournalError("decision journal returned no durable events")
         return DecisionPipelineResult(
             scan_cycle_id=cycle.cycle_id,
+            scan_cycle=cycle,
             contexts=contexts,
             regimes=regimes,
             evaluations=tuple(evaluations),

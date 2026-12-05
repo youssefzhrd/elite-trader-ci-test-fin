@@ -32,3 +32,6 @@ __all__ += ["DecisionJournal", "DecisionJournalError", "JournalAppend", "Journal
 
 from .pipeline import DecisionPipeline, DecisionPipelineError, DecisionPipelineJournalError, DecisionPipelineResult
 __all__ += ["DecisionPipeline", "DecisionPipelineError", "DecisionPipelineJournalError", "DecisionPipelineResult"]
+
+from .handoff import PaperCandidateExecutor, PaperCandidateHandoffResult, PaperHandoffError, PaperHandoffJournalError
+__all__ += ["PaperCandidateExecutor", "PaperCandidateHandoffResult", "PaperHandoffError", "PaperHandoffJournalError"]

@@ -915,3 +915,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 
 - Corrected pipeline integration verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567888748 completed successfully after enabling canonical serialization of immutable dataclass payloads. Python 3.12 and Python 3.15 each passed all 388 tests; both 25/25 concurrency stress loops passed.
 - The first pipeline CI attempt failed because typed records were not accepted by the journal append validator; the failure was diagnosed from workflow logs, fixed, and the complete suite rerun successfully. No failed test is being represented as passed.
+
+
+## Continuation checkpoint — explicit candidate-to-paper-engine risk handoff — 2026-12-05
+- Added `PaperCandidateExecutor` as an explicit, separately invoked handoff. The decision pipeline itself still does not open positions.
+- Only candidate IDs in the ranked batch's `SELECTED` set can reach the handoff. The matching proposal, immutable market context, scan record, and captured `OrderBookSnapshot` are cross-checked.
+- Unvalidated strategies are blocked by default. Research-only paper use requires explicit `allow_unvalidated_paper=True`; no live-trading path is enabled.
+- The handoff journals a durable execution request before calling `PaperTradingEngine.open_position`. Journal failure before the call prevents engine invocation.
+- The existing engine/RiskGovernor remains the only authority for current equity, open-position risk, exposure, limits, fees, quantity, and simulated execution. The handoff never computes or overrides risk approval.
+- Risk decisions and paper execution outcomes are journaled after the engine returns. Pending requests are detected on restart; a post-execution journal failure latches further handoffs until the pending request is reconciled against the verified accounting ledger.
+- Exact handoff retries consult the journal result and do not open a duplicate position.
+- Added tests for default validation blocking, explicit paper-only opt-in, selected-candidate enforcement, independent risk approval, journal-before-engine behavior, idempotent retries, and pending-request reconciliation.
+- Next: complete integration tests across multi-symbol scans, per-symbol correlation metadata, ledger restarts, and recovery of interrupted handoffs; then implement audited historical strategy performance evidence and validation.
