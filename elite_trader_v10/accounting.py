@@ -208,8 +208,16 @@ def _normalize_execution_context(
 ) -> Optional[dict[str, Any]]:
     if value is None:
         return None
-    if not isinstance(value, Mapping) or set(value.keys()) != {"config", "symbol_rules"}:
-        raise error_type("execution_context must contain config and symbol_rules")
+    context_fields = set(value.keys()) if isinstance(value, Mapping) else set()
+    if context_fields not in (
+        {"config", "symbol_rules"},
+        {"model_version", "config", "symbol_rules"},
+    ):
+        raise error_type("execution_context must contain config and symbol_rules and optional model_version")
+    if "model_version" in value and (
+        not isinstance(value["model_version"], str) or not value["model_version"].strip()
+    ):
+        raise error_type("execution_context model_version must be a non-empty string")
     config_fields = {
         "taker_fee_rate", "max_spread_bps", "max_slippage_bps",
         "max_book_age_ms", "assumed_latency_ms", "depth_participation_rate",
@@ -228,10 +236,13 @@ def _normalize_execution_context(
         not isinstance(rules, Mapping) or set(rules.keys()) != rule_fields
     ):
         raise error_type("execution_context symbol_rules has unknown or missing fields")
-    normalized = {
+    normalized = {}
+    if "model_version" in value:
+        normalized["model_version"] = value["model_version"]
+    normalized.update({
         "config": dict(config),
         "symbol_rules": dict(rules) if rules is not None else None,
-    }
+    })
     try:
         _canonical(normalized)
     except (TypeError, ValueError) as exc:
