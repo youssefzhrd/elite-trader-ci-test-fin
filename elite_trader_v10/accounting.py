@@ -748,6 +748,16 @@ class AccountingLedger:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                normalized_settlement = None
+                if settlement_details is not None:
+                    signed_qty = self.signed_position_quantity_at(
+                        position_id=position_id, at=timestamp
+                    )
+                    normalized_settlement = _normalize_settled_funding_details(
+                        settlement_details,
+                        expected_signed_qty=signed_qty,
+                        expected_cash_flow=funding,
+                    )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
@@ -1280,8 +1290,8 @@ class AccountingLedger:
                         "amount": _fmt(funding),
                         "cash_delta": _fmt(funding),
                     }
-                    if settlement_details is not None:
-                        duplicate_payload["settlement_details"] = dict(settlement_details)
+                    if normalized_settlement is not None:
+                        duplicate_payload["settlement_details"] = normalized_settlement
                     if existing_type == "FUNDING_APPLIED" and existing_payload == duplicate_payload:
                         existing_timestamp = self._conn.execute(
                             "SELECT occurred_at FROM ledger_events WHERE event_id = ?",
@@ -1309,16 +1319,6 @@ class AccountingLedger:
                         raise LedgerValidationError("funding timestamp follows position close")
                     if row["status"] not in ("OPEN", "CLOSED"):
                         raise LedgerValidationError("funding position has an invalid status")
-                    normalized_settlement = None
-                    if settlement_details is not None:
-                        signed_qty = self.signed_position_quantity_at(
-                            position_id=position_id, at=timestamp
-                        )
-                        normalized_settlement = _normalize_settled_funding_details(
-                            settlement_details,
-                            expected_signed_qty=signed_qty,
-                            expected_cash_flow=funding,
-                        )
                     new_funding = _decimal(row["funding_total"], "funding_total") + funding
                     self._conn.execute(
                         "UPDATE positions SET funding_total = ? WHERE position_id = ?",
