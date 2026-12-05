@@ -96,12 +96,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Changed fee-configuration idempotent-retry regression-test commit: `83cc965751073a4b3eb43bbfdfbde9172d8de619`.
 - Execution-context fingerprint implementation commits: engine `af54b91d70d734641e6b39ec819ce14f09798896`, ledger `5d34b9c61c0e3ddf212e1bb6263500e51882bf70`.
 - Changed-policy/same-fill regression-test commit: `4f22dbe31da4a91f830aa00abdf10d333f2d6880`.
-- Latest regression-test correction commit: `4235e3d5eb55518dea94cbec7508d8250ba930df`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47542948923
-- Run ID: `47542948923`
+- Previous changed-policy/same-fill regression-test correction commit: `4235e3d5eb55518dea94cbec7508d8250ba930df`.
+- Latest changed-symbol-filter/same-fill regression-test commit: `4e8a393bb026d55135d3c2202a15f737d15646ea`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47543053103
+- Run ID: `47543053103`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 197 unit tests passed on each Python version.
+- 198 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -187,7 +188,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, and aggregate-vs-per-order depth reconciliation checks are complete. Changed fee configuration returns `EVENT_ID_CONFLICT` for entry and close retries. The engine now records a SHA-256 execution-context fingerprint containing every `ExecutionConfig` field and the symbol's semantic filter values (excluding the refresh timestamp); duplicate-event retries compare the current fingerprint as well as re-simulated fills. A regression proves changing the spread policy from 25 to 30 bps conflicts even though the same book produces identical fills. The first CI attempt only failed because the test assumed the ledger had two events; it now compares the event count before/after retry, and the latest run passes. Next add the same no-silent-retry regression for a changed symbol filter that leaves the rounded executable quantity and simulated fill unchanged, then add ledger replay validation for malformed fingerprints and document the execution-context audit trail.
+1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, and aggregate-vs-per-order depth reconciliation checks are complete. The engine persists a SHA-256 execution-context fingerprint containing every `ExecutionConfig` field and semantic symbol-filter values (excluding refresh timestamp). Duplicate retries compare it as well as re-simulated fills. Tests prove changing spread policy or market quantity step (while the same book still yields identical fill quantity/price/fee) causes `EVENT_ID_CONFLICT`; fee-rate changes also conflict for entry and close. Next add replay validation tests for malformed fingerprints, update the README to explain which execution settings/rules are fingerprinted and why refresh timestamps are excluded, then inspect whether context fingerprinting should include any market-data-source/normalization version.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
