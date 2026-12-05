@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `29457dab44b868e26f5dca90c46c0fb43a5487ef`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478427052
-- Run ID: `47478427052`
+- HEAD commit: `da8a227a1853cfcbbdf0f575512c99741001d8d9`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478586632
+- Run ID: `47478586632`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 103 unit tests passed on each Python version.
+- 104 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -58,9 +58,16 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Tests cover aggregate exposure, generator inputs, slippage overrun, mark-to-market changes, and partial-close capacity release.
 
 ### Mixed partial-fill and restart recovery
-- Added an end-to-end test covering partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore.
+- End-to-end coverage includes partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore.
 - Cash, realized PnL, fees, equity, total PnL, and persisted risk state match before and after restart.
-- Ledger hash-chain and projection replay integrity both pass.
+- Entry, exit, and funding retries are verified idempotent after restart; conflicting funding payload reuse is rejected.
+- Ledger hash-chain and projection replay integrity pass.
+
+## Execution/reservation model
+- The paper simulator executes marketable orders synchronously against a captured book; it does not maintain resting or pending orders.
+- Any unfilled remainder is recorded in the event audit payload but is not an open position and has no persistent reservation.
+- Risk and leverage calculations use actual filled/open position quantities only.
+- Do not add pending-order reservations unless a real pending-order lifecycle is introduced and separately designed/tested.
 
 ## Existing paper-core safeguards
 - Exchange-provided mark-price/open-interest timestamps are used for freshness checks; stale exchange data blocks entries.
@@ -73,10 +80,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit duplicate event/fill IDs and conflicting payload reuse across entry, exit, and funding paths, including restart retries.
+1. Continue checking event-time ordering and idempotency edge cases for entry, exit, funding, and risk-state events.
 2. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, marked exposure, and open-position projections through additional mixed partial-fill scenarios.
-3. Verify there is no stale or phantom risk reservation for unfilled immediate-order remainder.
-4. Continue market-data freshness and execution edge-case audits, keeping all execution paper-only.
+3. Audit execution-book freshness, slippage, and depth edge cases, ensuring rejected fills never mutate the ledger.
+4. Verify paper-only safeguards and fail-closed behavior remain intact through restart and concurrency.
 5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
