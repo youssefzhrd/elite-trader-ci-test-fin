@@ -136,6 +136,88 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(snapshot["open_positions"][0]["position_id"], "existing-large-position-slippage")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_mark_price_updates_existing_notional_before_leverage_sizing(self):
+        config = RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.5",
+            max_portfolio_stop_risk_pct="0.8",
+            max_daily_loss_pct="0.9",
+            emergency_drawdown_pct="0.9",
+            max_leverage="3",
+            min_notional="5",
+        )
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-mark-move",
+            position_id="existing-mark-position",
+            symbol="ETHUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="99",
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
+        result = engine.open_position(
+            event_id="entry-after-mark-move",
+            position_id="new-btc-after-mark-move",
+            book=self.make_book(symbol="BTCUSDT"),
+            side="LONG",
+            stop_price="99",
+            market_data_fresh=True,
+            mark_prices={"ETHUSDT": "120"},
+            requested_notional="300",
+            at=self.now,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.snapshot["equity"], "120")
+        self.assertEqual(result.risk_decision.notional_usdt, Decimal("240"))
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_partial_close_releases_marked_leverage_capacity(self):
+        config = RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.5",
+            max_portfolio_stop_risk_pct="0.8",
+            max_daily_loss_pct="0.9",
+            emergency_drawdown_pct="0.9",
+            max_leverage="3",
+            min_notional="5",
+        )
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-partial-close-leverage",
+            position_id="existing-partial-close-position",
+            symbol="ETHUSDT",
+            side="LONG",
+            qty="2.5",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="99",
+        )
+        ledger.record_position_close(
+            event_id="reduce-existing-leverage",
+            position_id="existing-partial-close-position",
+            qty="1.5",
+            exit_price="100",
+            exit_fee="0",
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(config), self.execution)
+        result = engine.open_position(
+            event_id="entry-after-partial-close",
+            position_id="new-btc-after-partial-close",
+            book=self.make_book(symbol="BTCUSDT"),
+            side="LONG",
+            stop_price="99",
+            market_data_fresh=True,
+            mark_prices={"ETHUSDT": "100"},
+            requested_notional="300",
+            at=self.now,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.risk_decision.notional_usdt, Decimal("200"))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_engine_rejects_mismatched_ledger_and_risk_initial_balances(self):
         ledger = self.make_ledger("100")
         with self.assertRaises(ValueError):
