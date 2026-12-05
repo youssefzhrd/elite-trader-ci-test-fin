@@ -22,58 +22,38 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `377eefa2bb8120a485833b2e838b0fb12298f8af`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479140011
-- Run ID: `47479140011`
+- HEAD commit: `f8b8a169042187068607212eb9f493f2ba75aa1f`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47479351430
+- Run ID: `47479351430`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 109 unit tests passed on each Python version.
+- 110 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
-### Partial close retry correctness
-- Close events preserve requested quantity, actual filled quantity, unfilled remainder, and whether the original intent was “close all”.
-- Retry validation compares original request intent while re-simulating recorded filled quantity and checking execution price/fee.
-- Replay validates requested/filled/unfilled quantity consistency and the close-all flag.
-- Regression tests verify same-intent partial-close retry idempotency and changed-intent conflict without position mutation.
-- Legacy close events remain replay-compatible through defaults for new optional payload fields.
-
-### Funding event-time and recovery coverage
-- Added regression coverage for funding events delivered out of timestamp order around partial and full closes.
-- Delayed funding with an event timestamp inside the position lifetime reconciles to cash and realized PnL, including delivery after final close.
-- Reopening the ledger preserves reconciled cash, PnL, and fees; integrity replay passes.
-
-### Partial entry fill auditability
+### Accounting, fills, and restart
 - Entry events persist requested quantity, actual filled quantity, unfilled remainder, and requested notional.
-- Ledger replay validates requested/filled/unfilled consistency.
-- Entry retry validation rejects reuse of an event ID with a different requested notional.
-- Regression tests verify partial-entry event persistence and same-request retry idempotency.
+- Close events persist requested quantity, actual filled quantity, unfilled remainder, and whether the intent was “close all”.
+- Replay validates requested/filled/unfilled consistency.
+- Entry/exit/funding retries remain idempotent after restart; conflicting payload reuse is rejected.
+- Delayed and out-of-order funding inside a position lifetime reconciles correctly across partial and full closes.
+- Mixed partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore produce identical cash, PnL, fee, equity, and risk-state results.
+- Append-only hash-chain and projection replay integrity checks pass.
 
-### Portfolio-wide leverage enforcement
+### Risk and leverage
 - Risk inputs include each open position's current marked notional.
 - New entries are capped by remaining portfolio leverage capacity: equity × max leverage minus marked open notional.
-- Open-position iterables are materialized once so generator inputs cannot lose their notional on the second risk pass.
-- Actual simulated fill notional is checked again after slippage; a fill that would breach the portfolio cap is rejected before it is recorded in the paper ledger.
-- Mark-price changes and partial closes recalculate available leverage capacity from current marked exposure and remaining quantity.
-- Tests cover aggregate exposure, generator inputs, slippage overrun, mark-to-market changes, and partial-close capacity release.
+- Open-position iterables are materialized once so generator inputs cannot lose their notional on a second pass.
+- Actual simulated fill notional is checked again after slippage; fills that would breach the portfolio cap are rejected before ledger recording.
+- Mark-price changes and partial closes recalculate leverage capacity from current marked exposure and remaining quantity.
+- Risk-state persistence rejects snapshots whose `last_update_at` moves backwards or becomes unknown after being established; exact retries remain idempotent.
 
-### Mixed partial-fill and restart recovery
-- End-to-end coverage includes partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore.
-- Cash, realized PnL, fees, equity, total PnL, and persisted risk state match before and after restart.
-- Entry, exit, and funding retries are verified idempotent after restart; conflicting funding payload reuse is rejected.
-- Ledger hash-chain and projection replay integrity pass.
-
-### Risk-state monotonicity
-- Risk-state persistence rejects a snapshot whose `last_update_at` moves backwards or becomes unknown after a timestamp has been established.
-- Exact retries of an existing risk-state event remain idempotent even if later risk snapshots exist.
-- Regression tests verify stale and timestamp-less snapshots cannot overwrite the latest recoverable state.
-
-### Execution-book rejection and depth safety
-- Stale order books are rejected for both entries and exits.
-- Rejected stale-book entries do not create positions or alter cash; rejected stale-book exits do not reduce or close existing positions.
+### Execution and paper-only safety
+- Stale order books are rejected for both entries and exits; tests confirm rejected attempts do not mutate position quantities or cash.
 - Duplicate bid or ask price levels are rejected to prevent duplicated depth from inflating simulated liquidity.
 - Spread and slippage thresholds accept exact configured boundary values and reject values above the limits.
-- Ledger integrity remains valid after rejected entry/exit attempts.
+- The static paper-only guard covers Binance REST order endpoints, Binance connector order methods, and common generic order-submission APIs.
+- The guard has its own regression test proving it detects attribute calls, direct function calls, dynamic `getattr` calls, and order endpoint strings.
 
 ## Execution/reservation model
 - The paper simulator executes marketable orders synchronously against a captured book; it does not maintain resting or pending orders.
@@ -87,15 +67,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Risk governor rejects stale equity updates and persists/restores the accepted update timestamp.
 - Kline validation covers OHLC consistency, nonnegative volume/trades, taker-buy volume bounds, and chronological unique candle times.
 - Timestamp validation requires timezone-aware datetimes in relevant execution/market/risk paths.
-- Accounting uses append-only events, hash-chain integrity checks, and projection replay validation.
-- Continue auditing accounting, execution, and risk interactions rather than assuming completeness.
+- Keep paper-only safeguards and all risk/accounting invariants intact as work proceeds.
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit remaining order-book depth, partial-fill, and slippage boundary cases.
-2. Verify paper-only safeguards and fail-closed behavior remain intact through restart and concurrency.
-3. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
-4. Continue checking event-time ordering and idempotency edge cases across all ledger event types.
-5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
+1. Audit remaining execution-book edge cases, including malformed raw exchange payloads and symbol/mark consistency.
+2. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
+3. Verify paper-only fail-closed behavior through restart and concurrency.
+4. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
