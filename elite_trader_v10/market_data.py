@@ -497,9 +497,9 @@ class BinanceUsdMMarketData:
                     raise ValueError(f"duplicate 24h ticker symbol: {item_symbol}")
                 seen_symbols.add(item_symbol)
 
-                last_price = _decimal(item["lastPrice"], "24h ticker lastPrice")
-                quote_volume = _decimal(item["quoteVolume"], "24h ticker quoteVolume")
-                _decimal(item["priceChangePercent"], "24h ticker priceChangePercent")
+                last_price = _decimal(item.get("lastPrice"), "24h ticker lastPrice")
+                quote_volume = _decimal(item.get("quoteVolume"), "24h ticker quoteVolume")
+                _decimal(item.get("priceChangePercent"), "24h ticker priceChangePercent")
                 if last_price <= 0:
                     raise ValueError("24h ticker lastPrice must be positive")
                 if quote_volume < 0:
