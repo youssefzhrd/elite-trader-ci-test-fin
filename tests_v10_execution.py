@@ -258,6 +258,15 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.filled_qty, Decimal("2.5"))
         self.assertEqual(len(fill.fills), 1)
         self.assertEqual(fill.fills[0].quantity, Decimal("2.5"))
+        self.assertEqual(
+            [order.filled_qty for order in fill.order_fills],
+            [Decimal("0.9"), Decimal("0.8"), Decimal("0.8")],
+        )
+        self.assertTrue(all(order.status == "FILLED" for order in fill.order_fills))
+        self.assertEqual(
+            sum((order.fee_usdt for order in fill.order_fills), Decimal("0")),
+            fill.fee_usdt,
+        )
 
     def test_chunking_partial_depth_consumes_one_shared_depth_budget(self):
         config = ExecutionConfig(
@@ -284,6 +293,18 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.unfilled_qty, Decimal("1.5"))
         self.assertEqual(fill.reason, "INSUFFICIENT_VISIBLE_DEPTH")
         self.assertEqual(sum(fill.order_quantities), Decimal("2.5"))
+        self.assertEqual(
+            [order.filled_qty for order in fill.order_fills],
+            [Decimal("0.9"), Decimal("0.1"), Decimal("0")],
+        )
+        self.assertEqual(
+            [order.status for order in fill.order_fills],
+            ["FILLED", "PARTIAL", "UNFILLED"],
+        )
+        self.assertEqual(
+            sum((order.fee_usdt for order in fill.order_fills), Decimal("0")),
+            fill.fee_usdt,
+        )
 
     def test_chunking_leaves_unorderable_minimum_residual_explicit(self):
         config = ExecutionConfig(
