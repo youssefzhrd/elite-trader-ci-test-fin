@@ -744,3 +744,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47563045505 — Python 3.12 and 3.15 each passed 305 tests and 25/25 concurrent-entry stress repetitions.
 - Commit: incomplete bulk coverage integration test `801e7b9d042c9020174e58fa41bff028388e220a`.
 - Next: add per-symbol stale/out-of-order data and rules-mismatch integration cases, ensuring a bad symbol is isolated where appropriate and never silently inherits another symbol's market context.
+
+
+## Latest continuation checkpoint — per-symbol stale data and rule isolation — 2026-12-05
+- Added an integration test for a two-symbol scan where ETHUSDT later returns an out-of-order mark-price timestamp while BTCUSDT remains healthy. The adapter rejects the stale ETH refresh and preserves the last-good timestamp; BTC's independent health status remains `OK`, while ETH is surfaced as `DEGRADED`.
+- The same test then removes only ETHUSDT's execution rules while retaining fresh per-symbol market data. BTCUSDT entry succeeds using its own book/mark/rules; ETHUSDT fails closed with `SYMBOL_RULES_UNAVAILABLE`. The ledger contains only the BTC position and passes integrity verification.
+- Combined multi-symbol scan coverage now includes: successful independent BTC/ETH market context; incomplete bulk mark/ticker coverage blocking the full scan universe; per-symbol out-of-order mark refresh; per-symbol rule unavailability; and proof that a failing symbol does not contaminate a healthy symbol's market context.
+- Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47563182789 — Python 3.12 and 3.15 each passed 306 tests and 25/25 concurrent-entry stress repetitions.
+- Commit: per-symbol stale-data/rules isolation test `3cbb0fbde508492de55bba746c5204116675a93e`.
+- Next: audit whether the core scan caller can accidentally pass incorrect daily/same-symbol/correlation counts; decide whether counts should be derived from durable ledger state inside the engine rather than trusted as caller-provided inputs. This is a risk-control boundary and should be resolved before connecting a live scanner.
