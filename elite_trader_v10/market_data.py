@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import threading
 import math
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 from .execution import OrderBookSnapshot, SymbolTradingRules
 
@@ -55,6 +55,29 @@ def _exchange_timestamp(value: Any, field: str) -> datetime:
         return datetime.fromtimestamp(milliseconds / 1000, tz=timezone.utc)
     except (OverflowError, OSError, ValueError) as exc:
         raise ValueError(f"{field} is outside the supported timestamp range") from exc
+
+
+def _expected_symbol_set(values: Optional[Iterable[str]]) -> Optional[set[str]]:
+    """Normalize a caller-supplied symbol universe used to verify bulk coverage."""
+    if values is None:
+        return None
+    if isinstance(values, (str, bytes)):
+        raise ValueError("expected_symbols must be an iterable of symbol strings")
+    try:
+        supplied = list(values)
+    except TypeError as exc:
+        raise ValueError("expected_symbols must be an iterable of symbol strings") from exc
+    if not supplied:
+        raise ValueError("expected_symbols must not be empty")
+    normalized: set[str] = set()
+    for value in supplied:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("expected_symbols must contain non-empty strings")
+        symbol = value.strip().upper()
+        if symbol in normalized:
+            raise ValueError(f"duplicate expected symbol: {symbol}")
+        normalized.add(symbol)
+    return normalized
 
 def _interval_seconds(interval: str) -> int:
     """Convert a Binance kline interval to seconds for candle-age validation."""
@@ -368,12 +391,25 @@ class BinanceUsdMMarketData:
             self.health.record_failure("mark_price", exc, symbol)
             raise
 
-    def get_mark_prices(self) -> dict[str, Decimal]:
+    def get_mark_prices(
+        self,
+        expected_symbols: Optional[Iterable[str]] = None,
+    ) -> dict[str, Decimal]:
+        """Fetch bulk marks and optionally require coverage of a caller-owned universe.
+
+        Binance's bulk endpoint does not echo the caller's scan universe. Callers
+        that already know the active symbols (for example, from exchange info)
+        should pass them here so a truncated response cannot masquerade as complete.
+        Additional symbols in Binance's response are retained.
+        """
+        expected = _expected_symbol_set(expected_symbols)
         try:
             response = self.client.futures_mark_price()
             received_at = datetime.now(timezone.utc)
-            if isinstance(response, dict):
+            if isinstance(response, Mapping):
                 response = [response]
+            if not isinstance(response, (list, tuple)):
+                raise ValueError("bulk mark-price response must be a list of objects")
             result: dict[str, Decimal] = {}
             seen_symbols: set[str] = set()
             parsed_timestamps: dict[str, datetime] = {}
@@ -396,8 +432,14 @@ class BinanceUsdMMarketData:
                 parsed_timestamps[symbol] = data_at
             if not result:
                 raise RuntimeError("Binance returned no usable mark prices")
+            missing = (expected or set()) - seen_symbols
+            if missing:
+                raise ValueError(
+                    "bulk mark-price response missing expected symbols: "
+                    + ", ".join(sorted(missing))
+                )
             # Treat a bulk snapshot atomically: no symbol is marked fresh until
-            # every returned item has passed validation.
+            # every returned item and the caller's required coverage have passed.
             for symbol, data_at in parsed_timestamps.items():
                 self.health.record_success(
                     "mark_price", symbol, at=received_at, data_at=data_at
@@ -626,8 +668,16 @@ class BinanceUsdMMarketData:
             self.health.record_failure("open_interest", exc, symbol)
             raise
 
-    def get_24h_ticker(self, symbol: Optional[str] = None) -> Any:
+    def get_24h_ticker(
+        self,
+        symbol: Optional[str] = None,
+        *,
+        expected_symbols: Optional[Iterable[str]] = None,
+    ) -> Any:
         normalized = symbol.upper() if symbol else None
+        expected = _expected_symbol_set(expected_symbols)
+        if normalized and expected is not None:
+            raise ValueError("expected_symbols is only valid for a bulk 24h ticker request")
         try:
             response = (
                 self.client.futures_ticker(symbol=normalized)
@@ -639,7 +689,7 @@ class BinanceUsdMMarketData:
                     raise ValueError("24h ticker response must be an object")
                 items = [response]
             else:
-                if not isinstance(response, list) or not response:
+                if not isinstance(response, (list, tuple)) or not response:
                     raise RuntimeError("Binance returned no 24h ticker data")
                 items = response
 
@@ -669,7 +719,13 @@ class BinanceUsdMMarketData:
                     raise ValueError("exchange data timestamp cannot be in the future")
                 validated.append((item_symbol, data_at))
 
-            # Only mark the batch healthy after every item has passed validation.
+            missing = (expected or set()) - seen_symbols
+            if missing:
+                raise ValueError(
+                    "bulk 24h ticker response missing expected symbols: "
+                    + ", ".join(sorted(missing))
+                )
+            # Only mark the batch healthy after every item and required coverage pass.
             for item_symbol, data_at in validated:
                 self.health.record_success(
                     "ticker_24h", item_symbol, at=received_at, data_at=data_at
