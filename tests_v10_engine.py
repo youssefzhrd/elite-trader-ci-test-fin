@@ -2569,6 +2569,38 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(by_id["b-stop-position"]["remaining_qty"], "3.00")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_protective_stop_trigger_and_close_roll_back_as_one_transaction(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="atomic-stop-open", position_id="atomic-stop-position",
+            symbol="BTCUSDT", side="LONG", qty="1",
+            entry_price="100", entry_fee="0",
+            stop_price="98", occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+
+        def fail_execution(**kwargs):
+            raise RuntimeError("simulated execution failure after stop trigger")
+
+        engine.execution.simulate_market_order = fail_execution
+        with self.assertRaisesRegex(RuntimeError, "after stop trigger"):
+            engine.process_protective_stops(
+                mark_prices={"BTCUSDT": "97.5"},
+                books_by_symbol={"BTCUSDT": self.make_book(mark="97.5")},
+                market_data_fresh=True,
+                at=self.now,
+            )
+
+        position = ledger.snapshot({"BTCUSDT": "97.5"})["open_positions"][0]
+        self.assertIsNone(position["stop_reason"])
+        self.assertEqual(position["remaining_qty"], "1")
+        self.assertFalse(any(
+            event["event_type"] == "POSITION_STOP_UPDATED"
+            and event["payload"].get("reason") == "PROTECTIVE_STOP_TRIGGERED"
+            for event in ledger.events()
+        ))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_concurrent_protective_stop_sweeps_do_not_reuse_same_book_depth(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
