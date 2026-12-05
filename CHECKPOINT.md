@@ -22,12 +22,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `96b5720e6ca03fa83b6fc6c8f3516c99a1e1bc3c`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478330684
-- Run ID: `47478330684`
+- HEAD commit: `29457dab44b868e26f5dca90c46c0fb43a5487ef`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47478427052
+- Run ID: `47478427052`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 102 unit tests passed on each Python version.
+- 103 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -50,13 +50,17 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Regression tests verify partial-entry event persistence and same-request retry idempotency.
 
 ### Portfolio-wide leverage enforcement
-- Previous sizing capped each new position against equity × max leverage but ignored notional already held in open positions.
-- Risk inputs now include each open position's current marked notional.
+- Risk inputs include each open position's current marked notional.
 - New entries are capped by remaining portfolio leverage capacity: equity × max leverage minus marked open notional.
 - Open-position iterables are materialized once so generator inputs cannot lose their notional on the second risk pass.
 - Actual simulated fill notional is checked again after slippage; a fill that would breach the portfolio cap is rejected before it is recorded in the paper ledger.
 - Mark-price changes and partial closes recalculate available leverage capacity from current marked exposure and remaining quantity.
-- Unit and engine integration tests cover aggregate exposure, generator inputs, slippage overrun, mark-to-market changes, and partial-close capacity release.
+- Tests cover aggregate exposure, generator inputs, slippage overrun, mark-to-market changes, and partial-close capacity release.
+
+### Mixed partial-fill and restart recovery
+- Added an end-to-end test covering partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore.
+- Cash, realized PnL, fees, equity, total PnL, and persisted risk state match before and after restart.
+- Ledger hash-chain and projection replay integrity both pass.
 
 ## Existing paper-core safeguards
 - Exchange-provided mark-price/open-interest timestamps are used for freshness checks; stale exchange data blocks entries.
@@ -69,10 +73,10 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Audit restart/replay of partial entry and partial exit events, including fees, unfilled quantities, marked notional, and funding.
-2. Verify risk sizing and exposure use only actual filled quantities and current marks, with no stale or phantom reservation for unfilled immediate-order remainder.
-3. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, marked exposure, and open-position projections through mixed partial-entry/partial-close/restart scenarios.
-4. Audit duplicate fill/event IDs and conflicting payload reuse across entry, exit, and funding paths.
+1. Audit duplicate event/fill IDs and conflicting payload reuse across entry, exit, and funding paths, including restart retries.
+2. Reconcile cash, realized/unrealized PnL, entry/exit fees, funding, marked exposure, and open-position projections through additional mixed partial-fill scenarios.
+3. Verify there is no stale or phantom risk reservation for unfilled immediate-order remainder.
+4. Continue market-data freshness and execution edge-case audits, keeping all execution paper-only.
 5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
