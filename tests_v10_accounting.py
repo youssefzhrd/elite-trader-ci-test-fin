@@ -512,6 +512,53 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_execution_context_fingerprint_is_validated_on_write_and_replay(self):
+        ledger = self.make_ledger("100")
+        open_args = dict(
+            event_id="execution-context-fingerprint-source",
+            position_id="execution-context-fingerprint-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.1",
+            stop_price="98",
+        )
+        with self.assertRaisesRegex(
+            LedgerValidationError,
+            "execution_context_fingerprint must be a lowercase SHA-256 hex digest",
+        ):
+            ledger.record_position_open(
+                **open_args, execution_context_fingerprint="not-a-fingerprint"
+            )
+
+        ledger.record_position_open(
+            **open_args, execution_context_fingerprint="a" * 64
+        )
+        event = ledger.get_event("execution-context-fingerprint-source")
+        invalid_payload = dict(event["payload"])
+        invalid_payload["execution_context_fingerprint"] = "A" * 64
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?",
+                ("execution-context-fingerprint-source",),
+            )
+            ledger._insert_event_locked(
+                "execution-context-fingerprint-source",
+                "POSITION_OPENED",
+                invalid_payload,
+                event["occurred_at"],
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(
+            LedgerIntegrityError,
+            "execution_context_fingerprint must be a lowercase SHA-256 hex digest",
+        ):
+            ledger.verify_integrity()
+
     def test_replay_rejects_chunk_arrays_that_do_not_sum_to_executable_qty(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
