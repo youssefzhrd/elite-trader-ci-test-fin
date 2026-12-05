@@ -402,6 +402,8 @@ class BinanceUsdMMarketData:
                     or close_time <= rows[-1]["close_time_ms"]
                 ):
                     raise ValueError("klines must be strictly chronological without duplicates")
+                if rows and open_time != rows[-1]["close_time_ms"] + 1:
+                    raise ValueError("klines contain a missing interval between candles")
                 rows.append(candle)
             if not rows:
                 raise RuntimeError(f"Binance returned no closed klines for {symbol}")
