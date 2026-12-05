@@ -14,7 +14,7 @@ class FakeBinanceClient:
         if self.fail_mark:
             raise RuntimeError("simulated mark-price outage")
         if symbol:
-            return {"symbol": symbol, "markPrice": "100.25", "time": self.now_ms}
+            return {"symbol": symbol, "markPrice": "100.25", "indexPrice": "100.10", "lastFundingRate": "0.0001", "nextFundingTime": self.now_ms + 28800000, "time": self.now_ms}
         return [
             {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.now_ms},
             {"symbol": "ETHUSDT", "markPrice": "50.5", "time": self.now_ms},
@@ -207,6 +207,32 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "duplicate bulk mark-price symbol"):
             self.adapter.get_mark_prices()
+
+    def test_premium_index_returns_current_snapshot_and_uses_its_own_freshness_channel(self):
+        result = self.adapter.get_premium_index("BTCUSDT")
+        self.assertEqual(str(result["mark_price"]), "100.25")
+        self.assertEqual(str(result["index_price"]), "100.10")
+        self.assertEqual(str(result["last_funding_rate"]), "0.0001")
+        self.assertEqual(result["next_funding_time_ms"], self.client.now_ms + 28800000)
+        self.assertTrue(self.health.is_fresh("premium_index", "BTCUSDT", self.now))
+        self.assertFalse(self.health.is_fresh("funding", "BTCUSDT", self.now))
+
+    def test_premium_index_rejects_mismatched_symbol_and_invalid_prices(self):
+        self.client.futures_mark_price = lambda symbol=None: {
+            "symbol": "ETHUSDT", "markPrice": "100.25", "indexPrice": "100.10",
+            "lastFundingRate": "0.0001", "nextFundingTime": self.client.now_ms + 28800000,
+            "time": self.client.now_ms,
+        }
+        with self.assertRaisesRegex(ValueError, "symbol does not match"):
+            self.adapter.get_premium_index("BTCUSDT")
+        self.client.futures_mark_price = lambda symbol=None: {
+            "symbol": symbol, "markPrice": "0", "indexPrice": "100.10",
+            "lastFundingRate": "0.0001", "nextFundingTime": self.client.now_ms + 28800000,
+            "time": self.client.now_ms,
+        }
+        with self.assertRaisesRegex(ValueError, "prices must be positive"):
+            self.adapter.get_premium_index("BTCUSDT")
+        self.assertFalse(self.health.is_fresh("premium_index", "BTCUSDT", self.now))
 
     def test_funding_rate_rejects_empty_or_ambiguous_response(self):
         for response in ([], [
