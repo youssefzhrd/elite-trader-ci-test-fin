@@ -245,6 +245,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(len(second), 1)
         self.assertFalse(second[0].accepted)
         self.assertEqual(second[0].reason, "BELOW_MINIMUM_QUANTITY")
+        self.assertTrue(second[0].operator_action_required)
         residual = ledger.snapshot({"BTCUSDT": "99.5"})["open_positions"][0]
         self.assertEqual(Decimal(residual["remaining_qty"]), Decimal("0.03"))
         self.assertEqual(residual["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
