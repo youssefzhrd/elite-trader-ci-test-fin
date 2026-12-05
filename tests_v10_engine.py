@@ -473,6 +473,60 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_stale_execution_book_rejects_entry_without_position_mutation(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        result = engine.open_position(
+            event_id="stale-book-entry",
+            position_id="stale-book-position",
+            book=self.make_book(captured_at=self.now - timedelta(seconds=2)),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "STALE_ORDER_BOOK")
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["cash"], "100")
+        self.assertEqual(snapshot["open_position_count"], 0)
+        self.assertFalse(any(
+            event["event_type"] == "POSITION_OPENED" for event in ledger.events()
+        ))
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_stale_execution_book_rejects_close_without_position_mutation(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="stale-book-existing-open",
+            position_id="stale-book-existing-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        result = engine.close_position(
+            event_id="stale-book-close",
+            position_id="stale-book-existing-position",
+            book=self.make_book(captured_at=self.now - timedelta(seconds=2)),
+            mark_prices={"BTCUSDT": "100"},
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "STALE_ORDER_BOOK")
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["cash"], "100")
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(snapshot["open_positions"][0]["remaining_qty"], "1")
+        self.assertFalse(any(
+            event["event_id"] == "stale-book-close" for event in ledger.events()
+        ))
+        self.assertTrue(ledger.verify_integrity())
+
     def test_stale_market_data_blocks_entry_before_execution(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
