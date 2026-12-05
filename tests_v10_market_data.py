@@ -176,7 +176,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         bulk = self.adapter.get_mark_prices()
         self.assertEqual(str(bulk["BTCUSDT"]), "100.25")
         self.assertEqual(str(bulk["ETHUSDT"]), "50.5")
-        self.assertTrue(self.health.is_fresh("mark_price", "BTCUSDT"))
+        self.assertTrue(self.health.is_fresh("mark_price", "BTCUSDT", self.now))
 
     def test_mark_price_requires_matching_symbol_and_exchange_timestamp(self):
         self.client.futures_mark_price = lambda symbol=None: {
@@ -236,7 +236,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(
             datetime.fromisoformat(state["last_success"]), book.captured_at
         )
-        self.assertTrue(self.health.can_manage_position("BTCUSDT"))
+        self.assertTrue(self.health.can_manage_position("BTCUSDT", self.now))
 
     def test_klines_exclude_the_current_unclosed_candle(self):
         rows = self.adapter.get_klines(
