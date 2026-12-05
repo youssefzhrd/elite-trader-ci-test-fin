@@ -37,7 +37,9 @@ def _exchange_timestamp(value: Any, field: str) -> datetime:
         raise ValueError(f"{field} must be a valid Unix-millisecond timestamp")
     if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
         raise ValueError(f"{field} must be an integer Unix-millisecond timestamp")
-    if isinstance(value, Decimal) and value != value.to_integral_value():
+    if isinstance(value, Decimal) and (
+        not value.is_finite() or value != value.to_integral_value()
+    ):
         raise ValueError(f"{field} must be an integer Unix-millisecond timestamp")
     try:
         milliseconds = int(value)
