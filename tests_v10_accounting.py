@@ -1268,6 +1268,70 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(recovered_snapshot["total_fees"], "0.04")
         self.assertTrue(recovered.verify_integrity())
 
+    def test_signed_position_quantity_at_funding_time_replays_partial_closes(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="qty-at-open", position_id="qty-at-position",
+            symbol="BTCUSDT", side="LONG", qty="2",
+            entry_price="100", entry_fee="0",
+            occurred_at="2026-12-01T00:00:00Z",
+        )
+        ledger.record_position_close(
+            event_id="qty-at-partial", position_id="qty-at-position",
+            qty="0.5", exit_price="101", exit_fee="0",
+            occurred_at="2026-12-01T01:00:00Z",
+        )
+        ledger.record_position_close(
+            event_id="qty-at-final", position_id="qty-at-position",
+            qty="1.5", exit_price="102", exit_fee="0",
+            occurred_at="2026-12-01T03:00:00Z",
+        )
+        self.assertEqual(
+            ledger.signed_position_quantity_at(
+                position_id="qty-at-position", at="2026-12-01T00:30:00Z"
+            ),
+            Decimal("2"),
+        )
+        self.assertEqual(
+            ledger.signed_position_quantity_at(
+                position_id="qty-at-position", at="2026-12-01T02:00:00Z"
+            ),
+            Decimal("1.5"),
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "not open"):
+            ledger.signed_position_quantity_at(
+                position_id="qty-at-position", at="2026-12-01T04:00:00Z"
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_signed_position_quantity_at_rejects_ambiguous_event_timestamp(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="qty-tie-open", position_id="qty-tie-position",
+            symbol="BTCUSDT", side="SHORT", qty="2",
+            entry_price="100", entry_fee="0",
+            occurred_at="2026-12-01T00:00:00Z",
+        )
+        ledger.record_position_close(
+            event_id="qty-tie-close", position_id="qty-tie-position",
+            qty="0.5", exit_price="99", exit_fee="0",
+            occurred_at="2026-12-01T01:00:00Z",
+        )
+        self.assertEqual(
+            ledger.signed_position_quantity_at(
+                position_id="qty-tie-position", at="2026-12-01T00:30:00Z"
+            ),
+            Decimal("-2"),
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "ties a position close"):
+            ledger.signed_position_quantity_at(
+                position_id="qty-tie-position", at="2026-12-01T01:00:00Z"
+            )
+        with self.assertRaisesRegex(LedgerValidationError, "ties position open"):
+            ledger.signed_position_quantity_at(
+                position_id="qty-tie-position", at="2026-12-01T00:00:00Z"
+            )
+
     def test_close_timestamp_cannot_precede_already_recorded_funding(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
