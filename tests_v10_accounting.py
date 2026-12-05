@@ -3081,6 +3081,41 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_correlation_policy_is_idempotent_immutable_and_replay_verified(self):
+        ledger = self.make_ledger("100")
+        groups = {"BTCUSDT": "MAJOR", "ETHUSDT": "MAJOR"}
+        self.assertTrue(ledger.record_correlation_policy_config(
+            event_id="correlation-policy-config:v1",
+            correlation_limit=2,
+            groups=groups,
+        ))
+        self.assertFalse(ledger.record_correlation_policy_config(
+            event_id="correlation-policy-config:v1",
+            correlation_limit=2,
+            groups=groups,
+        ))
+        with self.assertRaisesRegex(
+            LedgerValidationError, "correlation policy configuration conflicts"
+        ):
+            ledger.record_correlation_policy_config(
+                event_id="correlation-policy-config:v1",
+                correlation_limit=2,
+                groups={"BTCUSDT": "ALT", "ETHUSDT": "MAJOR"},
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def tamper_group(payload):
+            payload["groups"]["BTCUSDT"] = "ALT"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "correlation-policy-config:v1", tamper_group
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Correlation policy fingerprint mismatch"
+        ):
+            ledger.verify_integrity()
+
     def test_risk_state_schema_is_validated_before_append(self):
         ledger = self.make_ledger("100")
         missing_equity = RiskGovernor().state_dict()
