@@ -230,6 +230,32 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertFalse(reset.daily_loss_paused)
         self.assertEqual(reset.daily_start_equity, __import__("decimal").Decimal("90"))
 
+    def test_same_timestamp_equity_update_cannot_improve_risk_reference(self):
+        governor = RiskGovernor()
+        at = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        first = governor.update_equity("900", at=at)
+        improved_same_time = governor.update_equity("1000", at=at)
+        self.assertEqual(first.current_equity, Decimal("900"))
+        self.assertEqual(improved_same_time.current_equity, Decimal("900"))
+        self.assertEqual(improved_same_time.daily_loss_pct, Decimal("0.1"))
+        reduced_same_time = governor.update_equity("800", at=at)
+        self.assertEqual(reduced_same_time.current_equity, Decimal("800"))
+        later_improvement_same_time = governor.update_equity("950", at=at)
+        self.assertEqual(later_improvement_same_time.current_equity, Decimal("800"))
+
+    def test_restore_rejects_daily_start_equity_above_lifetime_peak(self):
+        governor = RiskGovernor()
+        state = governor.state_dict()
+        state.update({
+            "current_equity": "90",
+            "peak_equity": "100",
+            "daily_start_equity": "101",
+            "utc_day": "2026-12-05",
+            "last_update_at": "2026-12-05T12:00:00Z",
+        })
+        with self.assertRaisesRegex(ValueError, "equity references are invalid"):
+            governor.restore_state(state)
+
     def test_entry_sizing_uses_latest_equity_when_request_timestamp_is_stale(self):
         governor = RiskGovernor()
         newest = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
