@@ -104,9 +104,12 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Readable execution-context snapshot and replay fingerprint validation implementation commits: engine `797366ece68531a3481ffbd90436cda10a0d7e95`, ledger `3ca4380d8a281350f3172733f5fc93c72fde7ca0`.
 - Fingerprint validation fixture update commit: `547a8a563c97e92f40f633113066c9bfc8b732e3`.
 - Context snapshot/fingerprint mismatch replay regression-test commit: `c2287e82624ce5d4fabc47c152e60fd75644c366`.
+- Execution model-version constant and context inclusion commits: `d02b9a59f6d0655365b515c530f3cfa65f0cb405`, `0761f04c64e2b132f04179d4ccb76e75e761e53f`, `a4190444ad4284485ab13f5490cc57a55f178e0a`.
+- Model-version fixture/assertion commits: `93e776eb4f8f8e18f25abfbab96a4cbc473193d5`, `f09f30add744ea145932947397c46994f53700e3`, `79339227fd7800c4bd1eff1430b21d34c83ee157`.
+- README execution model-version/bump policy commit: `6f1717dfbc1c54e33b5b592e51bbfa2e934b0844`.
 - README readable-context audit trail documentation commit: `f79c692bea82206d7b75594834029a5dc4a667a6`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47543639614
-- Run ID: `47543639614`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47543832778
+- Run ID: `47543832778`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 200 unit tests passed on each Python version.
@@ -195,7 +198,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, and aggregate-vs-per-order depth reconciliation checks are complete. Entry/exit events now store a readable `execution_context` snapshot plus SHA-256 fingerprint; replay validates the snapshot structure and recomputes the digest. README documents the full policy/filter scope and excludes rule-refresh timestamps to preserve stability. Next add a stable paper-execution model version to the context fingerprint, with an explicit bump policy for changes to depth walking, chunk allocation, fee calculation, or other fill semantics. Do not include a market-data source version unless the engine can authoritatively identify the source for each supplied order book.
+1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, and aggregate-vs-per-order depth reconciliation checks are complete. Entry/exit events store a readable `execution_context` snapshot plus SHA-256 fingerprint; replay validates the snapshot and recomputes the digest. The snapshot now includes `PAPER_EXECUTION_MODEL_VERSION = "paper-depth-v1"`, defined in the execution module with a comment requiring a bump when depth walking, chunk allocation, fees, or other fill semantics change. README documents the version and bump policy. Latest CI: 200 tests on both Python versions and 25/25 concurrency repetitions. Next add a regression proving a model-version bump causes an idempotent retry conflict even when config, symbol filters, and simulated fills remain identical. Do not include a market-data source version unless the engine can authoritatively identify the source for each supplied order book.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
