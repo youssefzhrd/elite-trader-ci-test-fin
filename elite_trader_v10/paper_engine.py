@@ -496,12 +496,21 @@ class PaperTradingEngine:
                 continue
             stop = _decimal(stop_raw, "stop_price")
             mark = _decimal(mark_raw, "mark_price")
-            triggered = (
+            stop_latched = position.get("stop_reason") == "PROTECTIVE_STOP_TRIGGERED"
+            triggered = stop_latched or (
                 (position["side"] == "LONG" and mark <= stop)
                 or (position["side"] == "SHORT" and mark >= stop)
             )
             if not triggered:
                 continue
+            if not stop_latched:
+                self.ledger.record_position_stop_update(
+                    event_id=f"protective-stop-trigger:{uuid.uuid4().hex}",
+                    position_id=position["position_id"],
+                    new_stop_price=stop,
+                    reason="PROTECTIVE_STOP_TRIGGERED",
+                    occurred_at=at.isoformat() if at is not None else None,
+                )
             book = books.get(symbol)
             if book is None:
                 results.append(PaperEngineResult(
