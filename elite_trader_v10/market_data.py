@@ -712,6 +712,80 @@ class BinanceUsdMMarketData:
             self.health.record_failure("funding", exc, symbol)
             raise
 
+    def get_funding_history(
+        self,
+        symbol: str,
+        *,
+        start_time_ms: Optional[int] = None,
+        end_time_ms: Optional[int] = None,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        """Return validated, time-ordered settled funding events for staging/reconciliation.
+
+        This method only retrieves public exchange history. It does not book cash flow.
+        """
+        symbol = _normalize_symbol(symbol)
+        for field, value in (("start_time_ms", start_time_ms), ("end_time_ms", end_time_ms)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise ValueError(f"{field} must be a non-negative integer")
+        if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
+            raise ValueError("start_time_ms cannot exceed end_time_ms")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer from 1 to 1000")
+        try:
+            params: dict[str, Any] = {"symbol": symbol, "limit": limit}
+            if start_time_ms is not None:
+                params["startTime"] = start_time_ms
+            if end_time_ms is not None:
+                params["endTime"] = end_time_ms
+            response = self.client.futures_funding_rate(**params)
+            if not isinstance(response, list):
+                raise ValueError("funding-history response must be a list")
+            events: list[dict[str, Any]] = []
+            previous_time = None
+            for item in response:
+                if not isinstance(item, Mapping):
+                    raise ValueError("funding-history item must be an object")
+                response_symbol = _normalize_response_symbol(
+                    item.get("symbol"), "funding-history response symbol"
+                )
+                if response_symbol != symbol:
+                    raise ValueError("funding-history response symbol does not match request")
+                funding_time = _exchange_timestamp(item.get("fundingTime"), "funding time")
+                funding_time_ms = int(item["fundingTime"])
+                if previous_time is not None and funding_time_ms <= previous_time:
+                    raise ValueError("funding-history events must have unique ascending timestamps")
+                previous_time = funding_time_ms
+                rate = _decimal(item.get("fundingRate"), "fundingRate")
+                mark = _decimal(item.get("markPrice"), "funding markPrice")
+                if mark <= 0:
+                    raise ValueError("funding markPrice must be positive")
+                rate_type = item.get("rateType")
+                if rate_type not in ("Regular", "Special"):
+                    raise ValueError("funding rateType must be Regular or Special")
+                events.append({
+                    "event_id": f"{symbol}:{funding_time_ms}",
+                    "symbol": symbol,
+                    "funding_rate": rate,
+                    "funding_mark_price": mark,
+                    "rate_type": rate_type,
+                    "funding_time_ms": funding_time_ms,
+                    "funding_time": funding_time.isoformat(),
+                })
+            if events:
+                self.health.record_success(
+                    "funding", symbol,
+                    data_at=datetime.fromtimestamp(
+                        events[-1]["funding_time_ms"] / 1000, tz=timezone.utc
+                    ),
+                )
+            return events
+        except Exception as exc:
+            self.health.record_failure("funding", exc, symbol)
+            raise
+
     def get_open_interest(self, symbol: str) -> dict[str, Any]:
         symbol = _normalize_symbol(symbol)
         try:
