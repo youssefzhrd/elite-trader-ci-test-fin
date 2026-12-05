@@ -222,6 +222,14 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["realized_net_pnl"], "1.23")
         self.assertTrue(ledger.verify_integrity())
 
+        # Reopening the persistent ledger must replay and retain the late allocation.
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        recovered_snapshot = recovered.snapshot({})
+        self.assertEqual(recovered_snapshot["cash"], "101.23")
+        self.assertEqual(recovered_snapshot["realized_net_pnl"], "1.23")
+        self.assertTrue(recovered.verify_integrity())
+
         with self.assertRaises(LedgerValidationError):
             ledger.record_funding(
                 event_id="funding-after-close",
