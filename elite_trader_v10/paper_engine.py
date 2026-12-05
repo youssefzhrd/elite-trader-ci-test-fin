@@ -823,6 +823,64 @@ class PaperTradingEngine:
         )
 
     @_engine_serialized
+    def stage_funding_history(
+        self,
+        *,
+        market_data: Any,
+        symbol: str,
+        start_time_ms: Optional[int] = None,
+        end_time_ms: Optional[int] = None,
+        limit: int = 1000,
+    ) -> dict[str, Any]:
+        """Stage validated exchange funding observations without booking cash flow.
+
+        Overlapping polling windows are safe: deterministic source event IDs make
+        already-staged observations idempotent. If interrupted mid-batch, retrying
+        the same window completes the remaining observations without duplication.
+        """
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise LedgerValidationError("funding history symbol must be non-empty")
+        normalized_symbol = symbol.strip().upper()
+        events = market_data.get_funding_history(
+            normalized_symbol,
+            start_time_ms=start_time_ms,
+            end_time_ms=end_time_ms,
+            limit=limit,
+        )
+        if not isinstance(events, list):
+            raise LedgerValidationError("funding history adapter must return a list")
+        staged = 0
+        duplicates = 0
+        event_ids: list[str] = []
+        for event in events:
+            if not isinstance(event, Mapping):
+                raise LedgerValidationError("funding history event must be a mapping")
+            if event.get("symbol") != normalized_symbol:
+                raise LedgerValidationError("funding history event symbol does not match request")
+            event_id = event.get("event_id")
+            if not isinstance(event_id, str) or not event_id.strip():
+                raise LedgerValidationError("funding history event_id must be non-empty")
+            inserted = self.ledger.record_funding_observation(
+                event_id=event_id,
+                symbol=normalized_symbol,
+                funding_time_ms=event.get("funding_time_ms"),
+                funding_rate=event.get("funding_rate"),
+                mark_price=event.get("funding_mark_price"),
+                rate_type=event.get("rate_type"),
+            )
+            staged += int(inserted)
+            duplicates += int(not inserted)
+            event_ids.append(event_id)
+        return {
+            "symbol": normalized_symbol,
+            "observed_count": len(events),
+            "staged_count": staged,
+            "duplicate_count": duplicates,
+            "event_ids": event_ids,
+            "accounting_changed": False,
+        }
+
+    @_engine_serialized
     def apply_funding(
         self,
         *,
