@@ -2964,6 +2964,43 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertFalse(ledger.latest_risk_state()["daily_loss_paused"])
         self.assertTrue(ledger.verify_integrity())
 
+    def test_close_write_rejects_reusing_captured_book_context_across_positions(self):
+        ledger = self.make_ledger("1000")
+        for position_id in ("write-context-a", "write-context-b"):
+            ledger.record_position_open(
+                event_id=f"{position_id}-open",
+                position_id=position_id,
+                symbol="BTCUSDT", side="LONG", qty="1",
+                entry_price="100", entry_fee="0", stop_price="98",
+            )
+        context = self._symbol_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_close(
+            event_id="write-context-a-close",
+            position_id="write-context-a",
+            qty="1", exit_price="99.95", exit_fee="0",
+            execution_context=context,
+            execution_context_fingerprint=fingerprint,
+        )
+        with self.assertRaisesRegex(
+            LedgerValidationError,
+            "execution context was already used for a close on this symbol",
+        ):
+            ledger.record_position_close(
+                event_id="write-context-b-close",
+                position_id="write-context-b",
+                qty="1", exit_price="99.95", exit_fee="0",
+                execution_context=context,
+                execution_context_fingerprint=fingerprint,
+            )
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(
+            snapshot["open_positions"][0]["position_id"],
+            "write-context-b",
+        )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_replay_rejects_reuse_of_one_close_execution_context_across_positions(self):
         ledger = self.make_ledger("1000")
         for position_id in ("close-context-a", "close-context-b"):
