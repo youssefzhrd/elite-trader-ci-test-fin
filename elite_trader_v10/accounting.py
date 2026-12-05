@@ -454,6 +454,19 @@ class AccountingLedger:
                 ).fetchone()
                 if row is None or row["status"] != "OPEN":
                     raise LedgerValidationError("position is missing or not open")
+                if timestamp < str(row["opened_at"]):
+                    raise LedgerValidationError("close timestamp predates position open")
+                prior_funding = self._conn.execute(
+                    "SELECT occurred_at, payload_json FROM ledger_events "
+                    "WHERE event_type = 'FUNDING_APPLIED'"
+                ).fetchall()
+                for funding_event in prior_funding:
+                    funding_payload = json.loads(funding_event["payload_json"])
+                    if (funding_payload.get("position_id") == position_id
+                            and str(funding_event["occurred_at"]) > timestamp):
+                        raise LedgerValidationError(
+                            "close timestamp predates an already-recorded funding event"
+                        )
 
                 remaining = _decimal(row["remaining_qty"], "remaining_qty")
                 entry = _decimal(row["entry_price"], "entry_price")
@@ -1009,6 +1022,7 @@ class AccountingLedger:
                         "status": "OPEN",
                         "opened_at": str(row["occurred_at"]),
                         "closed_at": None,
+                        "last_funding_at": None,
                     }
                     cash -= fee
                     total_fees += fee
@@ -1019,6 +1033,12 @@ class AccountingLedger:
                     position = replayed_positions.get(position_id)
                     if position is None or position["status"] != "OPEN":
                         raise LedgerIntegrityError("Close event references a non-open position")
+                    close_at = str(row["occurred_at"])
+                    if close_at < position["opened_at"]:
+                        raise LedgerIntegrityError("Close event predates position open")
+                    last_funding_at = position["last_funding_at"]
+                    if last_funding_at is not None and close_at < last_funding_at:
+                        raise LedgerIntegrityError("Close event predates an applied funding event")
                     quantity = _decimal(payload["qty"], "close qty")
                     exit_price = _decimal(payload["exit_price"], "exit_price")
                     exit_fee = _decimal(payload["exit_fee"], "exit_fee")
@@ -1131,6 +1151,10 @@ class AccountingLedger:
                         if closed_at is not None and funding_at > closed_at:
                             raise LedgerIntegrityError("Funding event follows position close")
                         position["funding_total"] += amount
+                        previous_funding_at = position["last_funding_at"]
+                        if (previous_funding_at is None
+                                or funding_at > previous_funding_at):
+                            position["last_funding_at"] = funding_at
                     cash += amount
                     realized += amount
                     continue
