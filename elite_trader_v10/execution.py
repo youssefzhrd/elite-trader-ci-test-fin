@@ -126,6 +126,7 @@ class SymbolTradingRules:
     market_max_qty: Decimal
     market_step_size: Decimal
     min_notional: Decimal
+    fetched_at: Optional[datetime] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol.strip():
@@ -153,6 +154,8 @@ class SymbolTradingRules:
             raise ValueError("maximum market quantity cannot be below minimum quantity")
         if self.min_notional <= 0:
             raise ValueError("minimum notional must be positive")
+        if self.fetched_at is not None:
+            object.__setattr__(self, "fetched_at", _utc(self.fetched_at))
 
     def executable_market_quantity(
         self, requested: Any, mark_price: Any
@@ -190,6 +193,7 @@ class ExecutionConfig:
     assumed_latency_ms: int = 150
     depth_participation_rate: Decimal = Decimal("0.25")
     require_symbol_rules: bool = False
+    max_symbol_rules_age_seconds: float = 86400.0
 
     def __post_init__(self) -> None:
         for field in (
@@ -215,6 +219,10 @@ class ExecutionConfig:
             raise ValueError("depth_participation_rate must be in (0, 1]")
         if not isinstance(self.require_symbol_rules, bool):
             raise ValueError("require_symbol_rules must be a boolean")
+        rules_age = float(self.max_symbol_rules_age_seconds)
+        if not math.isfinite(rules_age) or rules_age <= 0:
+            raise ValueError("max_symbol_rules_age_seconds must be finite and positive")
+        object.__setattr__(self, "max_symbol_rules_age_seconds", rules_age)
 
 
 @dataclass(frozen=True)
@@ -262,8 +270,24 @@ class PaperExecutionSimulator:
                 raise ValueError("symbol_rules key must match the rules symbol")
             self.symbol_rules[normalized] = rules
 
-    def symbol_rules_available(self, symbol: str) -> bool:
-        return not self.config.require_symbol_rules or str(symbol).upper() in self.symbol_rules
+    def symbol_rules_error(
+        self, symbol: str, now: Optional[datetime] = None
+    ) -> Optional[str]:
+        rules = self.symbol_rules.get(str(symbol).upper())
+        if rules is None:
+            return "SYMBOL_RULES_UNAVAILABLE" if self.config.require_symbol_rules else None
+        if self.config.require_symbol_rules:
+            if rules.fetched_at is None:
+                return "SYMBOL_RULES_TIMESTAMP_MISSING"
+            age = (_utc(now) - rules.fetched_at).total_seconds()
+            if age < 0:
+                return "SYMBOL_RULES_TIMESTAMP_IN_FUTURE"
+            if age > self.config.max_symbol_rules_age_seconds:
+                return "SYMBOL_RULES_STALE"
+        return None
+
+    def symbol_rules_available(self, symbol: str, now: Optional[datetime] = None) -> bool:
+        return self.symbol_rules_error(symbol, now) is None
 
     def price_filter_reason(self, symbol: str, price: Any) -> Optional[str]:
         rules = self.symbol_rules.get(str(symbol).upper())
@@ -348,12 +372,12 @@ class PaperExecutionSimulator:
                 book, side, requested, "SPREAD_TOO_WIDE", mid, spread_bps, age_ms
             )
 
-        rules = self.symbol_rules.get(book.symbol)
-        if rules is None and self.config.require_symbol_rules:
+        rules_error = self.symbol_rules_error(book.symbol, current)
+        if rules_error:
             return self._rejected(
-                book, side, requested, "SYMBOL_RULES_UNAVAILABLE",
-                mid, spread_bps, age_ms,
+                book, side, requested, rules_error, mid, spread_bps, age_ms
             )
+        rules = self.symbol_rules.get(book.symbol)
         executable = requested
         if rules is not None:
             executable, rules_error = rules.executable_market_quantity(
