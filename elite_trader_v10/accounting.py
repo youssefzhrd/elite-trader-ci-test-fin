@@ -240,6 +240,68 @@ def _normalize_execution_order_fills(
     return normalized
 
 
+def _normalize_execution_market_snapshot(
+    value: Any,
+    error_type: type[Exception] = LedgerValidationError,
+    expected_symbol: Optional[str] = None,
+) -> dict[str, Any]:
+    fields = {"symbol", "captured_at", "mark_price", "bids", "asks"}
+    if not isinstance(value, Mapping) or set(value.keys()) != fields:
+        raise error_type("execution market snapshot has unknown or missing fields")
+    symbol = value.get("symbol")
+    if (
+        not isinstance(symbol, str) or not symbol.strip()
+        or symbol != symbol.strip().upper()
+        or (expected_symbol is not None and symbol != expected_symbol.strip().upper())
+    ):
+        raise error_type("execution market snapshot symbol is invalid or mismatched")
+    try:
+        captured_at = _utc_iso(value.get("captured_at"))
+        mark_price = _decimal(value.get("mark_price"), "execution market mark price")
+    except LedgerValidationError as exc:
+        raise error_type("execution market snapshot timestamp or mark is invalid") from exc
+    if mark_price <= 0:
+        raise error_type("execution market snapshot mark price must be positive")
+    normalized_levels: dict[str, list[dict[str, str]]] = {}
+    for side in ("bids", "asks"):
+        raw_levels = value.get(side)
+        if not isinstance(raw_levels, (list, tuple)) or not 1 <= len(raw_levels) <= 1000:
+            raise error_type(f"execution market snapshot {side} must contain 1 to 1000 levels")
+        levels: list[dict[str, str]] = []
+        previous_price: Optional[Decimal] = None
+        for item in raw_levels:
+            if not isinstance(item, Mapping) or set(item.keys()) != {"price", "quantity"}:
+                raise error_type("execution market snapshot level schema is invalid")
+            try:
+                price = _decimal(item.get("price"), "execution market level price")
+                quantity = _decimal(item.get("quantity"), "execution market level quantity")
+            except LedgerValidationError as exc:
+                raise error_type("execution market snapshot contains invalid levels") from exc
+            if price <= 0 or quantity <= 0:
+                raise error_type("execution market snapshot levels must be positive")
+            if previous_price is not None:
+                if (side == "bids" and price >= previous_price) or (
+                    side == "asks" and price <= previous_price
+                ):
+                    raise error_type(
+                        f"execution market snapshot {side} must be strictly price-sorted"
+                    )
+            previous_price = price
+            levels.append({"price": _fmt(price), "quantity": _fmt(quantity)})
+        normalized_levels[side] = levels
+    if Decimal(normalized_levels["bids"][0]["price"]) >= Decimal(
+        normalized_levels["asks"][0]["price"]
+    ):
+        raise error_type("execution market snapshot best bid must be below best ask")
+    return {
+        "symbol": symbol,
+        "captured_at": captured_at,
+        "mark_price": _fmt(mark_price),
+        "bids": normalized_levels["bids"],
+        "asks": normalized_levels["asks"],
+    }
+
+
 def _normalize_execution_context(
     value: Any,
     error_type: type[Exception] = LedgerValidationError,
@@ -251,6 +313,8 @@ def _normalize_execution_context(
     if context_fields not in (
         {"config", "symbol_rules"},
         {"model_version", "config", "symbol_rules"},
+        {"config", "symbol_rules", "market_snapshot"},
+        {"model_version", "config", "symbol_rules", "market_snapshot"},
     ):
         raise error_type(
             "execution_context must contain config and symbol_rules and optional model_version"
@@ -363,6 +427,12 @@ def _normalize_execution_context(
         "config": dict(config),
         "symbol_rules": dict(rules) if rules is not None else None,
     })
+    if "market_snapshot" in value:
+        normalized["market_snapshot"] = _normalize_execution_market_snapshot(
+            value["market_snapshot"],
+            error_type=error_type,
+            expected_symbol=expected_symbol,
+        )
     try:
         _canonical(normalized)
     except (TypeError, ValueError) as exc:
