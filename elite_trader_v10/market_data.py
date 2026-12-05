@@ -32,6 +32,19 @@ def _utc(value: Optional[datetime] = None) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _exchange_timestamp(value: Any, field: str) -> datetime:
+    try:
+        milliseconds = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a valid Unix-millisecond timestamp") from exc
+    if milliseconds <= 0:
+        raise ValueError(f"{field} must be positive")
+    try:
+        return datetime.fromtimestamp(milliseconds / 1000, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError) as exc:
+        raise ValueError(f"{field} is outside the supported timestamp range") from exc
+
+
 def _interval_seconds(interval: str) -> int:
     """Convert a Binance kline interval to seconds for candle-age validation."""
     if not isinstance(interval, str) or len(interval) < 2:
@@ -235,7 +248,11 @@ class BinanceUsdMMarketData:
             price = _decimal(response["markPrice"], "markPrice")
             if price <= 0:
                 raise ValueError("markPrice must be positive")
-            self.health.record_success("mark_price", symbol)
+            data_at = (
+                _exchange_timestamp(response["time"], "mark-price time")
+                if response.get("time") is not None else None
+            )
+            self.health.record_success("mark_price", symbol, data_at=data_at)
             return price
         except Exception as exc:
             self.health.record_failure("mark_price", exc, symbol)
@@ -253,7 +270,11 @@ class BinanceUsdMMarketData:
                 if price <= 0:
                     continue
                 result[symbol] = price
-                self.health.record_success("mark_price", symbol)
+                data_at = (
+                    _exchange_timestamp(item["time"], "mark-price time")
+                    if item.get("time") is not None else None
+                )
+                self.health.record_success("mark_price", symbol, data_at=data_at)
             if not result:
                 raise RuntimeError("Binance returned no usable mark prices")
             return result
@@ -383,7 +404,11 @@ class BinanceUsdMMarketData:
                 "open_interest": _decimal(response["openInterest"], "openInterest"),
                 "time_ms": int(response.get("time", 0)),
             }
-            self.health.record_success("open_interest", symbol)
+            data_at = (
+                _exchange_timestamp(response["time"], "open-interest time")
+                if response.get("time") not in (None, 0, "0") else None
+            )
+            self.health.record_success("open_interest", symbol, data_at=data_at)
             return result
         except Exception as exc:
             self.health.record_failure("open_interest", exc, symbol)
