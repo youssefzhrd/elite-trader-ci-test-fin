@@ -22,9 +22,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest tested code commit: `fb4d52135f12a12e68d4cca1c89566f0ae9e3871`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522447939
-- Run ID: `47522447939`
+- Latest tested code commit: `2b8533ecf2b80829f37fa1efe89e8f9bd11178bc`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522518035
+- Run ID: `47522518035`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 137 unit tests passed on each Python version.
@@ -66,7 +66,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - The static paper-only guard covers Binance REST order endpoints, Binance connector order methods, and common generic order-submission APIs; its own tests verify detection of attribute calls, direct function calls, dynamic `getattr`, and endpoint strings.
 - The paper simulator is synchronous and does not maintain resting/pending orders. Unfilled remainder is audited but is not an open position or persistent risk reservation.
 - Protective-stop trigger latches are durable: a stop can trigger while no executable exit book is available, remain latched in the ledger, survive engine reconstruction/restart, and continue closing after a fresh book arrives even if the mark price has rebounded. A regression test verifies the restart path and ledger integrity.
-- Fixed a fail-closed recovery deadlock: previously, `process_protective_stops` returned immediately whenever the global market-data freshness flag was false, which prevented an already-latched protective exit from continuing even when a fresh executable order book was available. It now skips *new trigger detection* without fresh mark data but continues already-latched exits against fresh books. Regression coverage now restarts the engine, removes the mark feed, supplies a fresh book, and verifies the position closes and ledger integrity holds.
+- Fixed a fail-closed recovery deadlock: previously, `process_protective_stops` returned immediately whenever the global market-data freshness flag was false, which prevented an already-latched protective exit from continuing even when a fresh executable order book was available. It now skips *new trigger detection* without fresh mark data but continues already-latched exits against fresh books. Regression coverage now restarts the engine, removes the mark feed, first supplies a stale book (which must not execute), then supplies a fresh book and verifies the position closes and ledger integrity holds.
 - Premium-index snapshots now reject an expired `nextFundingTime` instead of treating an invalid funding schedule as healthy; freshness is not updated on rejection.
 
 ### Public market-data integrity
