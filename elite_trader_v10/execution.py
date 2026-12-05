@@ -158,10 +158,10 @@ class SymbolTradingRules:
             object.__setattr__(self, "fetched_at", _utc(self.fetched_at))
 
     def executable_market_quantity(
-        self, requested: Any, mark_price: Any
+        self, requested: Any, mark_price: Optional[Any] = None
     ) -> tuple[Decimal, str]:
         requested_qty = _d(requested, "requested quantity")
-        mark = _d(mark_price, "mark price")
+        mark = None if mark_price is None else _d(mark_price, "mark price")
         executable = (
             requested_qty / self.market_step_size
         ).to_integral_value(rounding=ROUND_DOWN) * self.market_step_size
@@ -169,7 +169,7 @@ class SymbolTradingRules:
             return Decimal("0"), "BELOW_MINIMUM_QUANTITY"
         if self.market_max_qty > 0 and executable > self.market_max_qty:
             return Decimal("0"), "ABOVE_MAXIMUM_QUANTITY"
-        if executable * mark < self.min_notional:
+        if mark is not None and executable * mark < self.min_notional:
             return Decimal("0"), "BELOW_MINIMUM_NOTIONAL"
         return executable, ""
 
@@ -314,18 +314,52 @@ class PaperExecutionSimulator:
         rules = self.symbol_rules.get(str(symbol).upper())
         if rules is None:
             return "SYMBOL_RULES_UNAVAILABLE" if self.config.require_symbol_rules else None
-        if self.config.require_symbol_rules:
-            if rules.fetched_at is None:
-                return "SYMBOL_RULES_TIMESTAMP_MISSING"
-            age = (_utc(now) - rules.fetched_at).total_seconds()
-            if age < 0:
-                return "SYMBOL_RULES_TIMESTAMP_IN_FUTURE"
-            if age > self.config.max_symbol_rules_age_seconds:
-                return "SYMBOL_RULES_STALE"
+        if rules.fetched_at is None:
+            return "SYMBOL_RULES_TIMESTAMP_MISSING"
+        age = (_utc(now) - rules.fetched_at).total_seconds()
+        if age < 0:
+            return "SYMBOL_RULES_TIMESTAMP_IN_FUTURE"
+        if age > self.config.max_symbol_rules_age_seconds:
+            return "SYMBOL_RULES_STALE"
         return None
 
     def symbol_rules_available(self, symbol: str, now: Optional[datetime] = None) -> bool:
         return self.symbol_rules_error(symbol, now) is None
+
+    def symbol_rules_status(
+        self, symbol: str, now: Optional[datetime] = None
+    ) -> dict[str, Any]:
+        normalized = str(symbol).upper()
+        rules = self.symbol_rules.get(normalized)
+        if rules is None:
+            reason = "SYMBOL_RULES_UNAVAILABLE" if self.config.require_symbol_rules else "SYMBOL_RULES_NOT_CONFIGURED"
+            return {
+                "symbol": normalized,
+                "available": False,
+                "fresh": False,
+                "reason": reason,
+                "fetched_at": None,
+                "age_seconds": None,
+                "max_age_seconds": self.config.max_symbol_rules_age_seconds,
+            }
+        reason = self.symbol_rules_error(normalized, now)
+        age = None
+        if rules.fetched_at is not None:
+            age = (_utc(now) - rules.fetched_at).total_seconds()
+        return {
+            "symbol": normalized,
+            "available": True,
+            "fresh": reason is None,
+            "reason": reason,
+            "fetched_at": rules.fetched_at.isoformat() if rules.fetched_at else None,
+            "age_seconds": age,
+            "max_age_seconds": self.config.max_symbol_rules_age_seconds,
+            "price_tick_size": _fmt(rules.price_tick_size),
+            "market_min_qty": _fmt(rules.market_min_qty),
+            "market_max_qty": _fmt(rules.market_max_qty),
+            "market_step_size": _fmt(rules.market_step_size),
+            "min_notional": _fmt(rules.min_notional),
+        }
 
     def price_filter_reason(self, symbol: str, price: Any) -> Optional[str]:
         rules = self.symbol_rules.get(str(symbol).upper())
