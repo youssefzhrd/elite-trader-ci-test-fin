@@ -22,9 +22,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- Latest tested code commit: `5d9cb9388ca425a41b6bd12ae49d4339e5fe244c`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522315319
-- Run ID: `47522315319`
+- Latest tested code commit: `dec69bc1101fb0c2f24d3f7718a36d64212a81d0`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47522379807
+- Run ID: `47522379807`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 136 unit tests passed on each Python version.
@@ -66,6 +66,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - The static paper-only guard covers Binance REST order endpoints, Binance connector order methods, and common generic order-submission APIs; its own tests verify detection of attribute calls, direct function calls, dynamic `getattr`, and endpoint strings.
 - The paper simulator is synchronous and does not maintain resting/pending orders. Unfilled remainder is audited but is not an open position or persistent risk reservation.
 - Protective-stop trigger latches are durable: a stop can trigger while no executable exit book is available, remain latched in the ledger, survive engine reconstruction/restart, and continue closing after a fresh book arrives even if the mark price has rebounded. A regression test verifies the restart path and ledger integrity.
+- Fixed a fail-closed recovery deadlock: previously, `process_protective_stops` returned immediately whenever the global market-data freshness flag was false, which prevented an already-latched protective exit from continuing even when a fresh executable order book was available. It now skips *new trigger detection* without fresh mark data but continues already-latched exits against fresh books. Regression coverage now restarts the engine, removes the mark feed, supplies a fresh book, and verifies the position closes and ledger integrity holds.
 
 ### Public market-data integrity
 - Mark-price and open-interest responses must include valid exchange Unix-millisecond timestamps and the requested symbol.
@@ -88,7 +89,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Review bulk endpoint partial-response semantics and ensure one malformed symbol cannot be mistaken for a fully healthy market universe. Bulk mark-price and ticker validation now fail closed; continue examining symbol coverage and stale timestamps.
-5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including stop-latch recovery after missing exit books (now covered).
+5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
