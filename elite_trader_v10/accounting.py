@@ -46,6 +46,31 @@ def _fmt(value: Decimal) -> str:
     return format(value, "f")
 
 
+def _normalize_execution_chunks(
+    value: Any,
+    executable_qty: Decimal,
+    error_type: type[Exception] = LedgerValidationError,
+) -> tuple[Decimal, ...]:
+    if value is None:
+        raw_chunks = (executable_qty,)
+    else:
+        if isinstance(value, (str, bytes)):
+            raise error_type("execution_chunks must be a non-empty sequence of quantities")
+        try:
+            raw_chunks = tuple(value)
+        except TypeError as exc:
+            raise error_type("execution_chunks must be a non-empty sequence of quantities") from exc
+    if not raw_chunks:
+        raise error_type("execution_chunks must be non-empty")
+    try:
+        chunks = tuple(_decimal(item, "execution chunk quantity") for item in raw_chunks)
+    except LedgerValidationError as exc:
+        raise error_type("execution_chunks contains an invalid quantity") from exc
+    if any(chunk <= 0 for chunk in chunks) or sum(chunks, Decimal("0")) != executable_qty:
+        raise error_type("execution_chunks must be positive and sum to executable_qty")
+    return chunks
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -337,6 +362,7 @@ class AccountingLedger:
         occurred_at: Optional[str] = None,
         requested_qty: Any | None = None,
         executable_qty: Any | None = None,
+        execution_chunks: Any | None = None,
         requested_notional: Any | None = None,
     ) -> bool:
         """Record a new paper position. Returns False for a duplicate event_id."""
@@ -350,6 +376,7 @@ class AccountingLedger:
         quantity = _decimal(qty, "qty")
         requested = quantity if requested_qty is None else _decimal(requested_qty, "requested_qty")
         executable = requested if executable_qty is None else _decimal(executable_qty, "executable_qty")
+        chunks = _normalize_execution_chunks(execution_chunks, executable)
         notional = None if requested_notional is None else _decimal(requested_notional, "requested_notional")
         price = _decimal(entry_price, "entry_price")
         fee = _decimal(entry_fee, "entry_fee")
@@ -374,6 +401,7 @@ class AccountingLedger:
             "qty": _fmt(quantity),
             "requested_qty": _fmt(requested),
             "executable_qty": _fmt(executable),
+            "execution_chunks": [_fmt(chunk) for chunk in chunks],
             "unfilled_qty": _fmt(requested - quantity),
             "requested_notional": _fmt(notional) if notional is not None else None,
             "entry_price": _fmt(price),
@@ -390,6 +418,9 @@ class AccountingLedger:
                     normalized_existing = dict(existing_payload)
                     normalized_existing.setdefault("requested_qty", existing_payload.get("qty"))
                     normalized_existing.setdefault("executable_qty", normalized_existing.get("requested_qty"))
+                    normalized_existing.setdefault(
+                        "execution_chunks", [normalized_existing.get("executable_qty")]
+                    )
                     normalized_existing.setdefault("unfilled_qty", "0")
                     normalized_existing.setdefault("requested_notional", None)
                     if existing_type == "POSITION_OPENED" and normalized_existing == payload:
@@ -454,12 +485,14 @@ class AccountingLedger:
         occurred_at: Optional[str] = None,
         requested_qty: Any | None = None,
         executable_qty: Any | None = None,
+        execution_chunks: Any | None = None,
         close_all: bool = False,
     ) -> bool:
         """Record a partial or final close; entry fees are allocated pro-rata."""
         quantity = _decimal(qty, "qty")
         requested = quantity if requested_qty is None else _decimal(requested_qty, "requested_qty")
         executable = requested if executable_qty is None else _decimal(executable_qty, "executable_qty")
+        chunks = _normalize_execution_chunks(execution_chunks, executable)
         if not isinstance(close_all, bool):
             raise LedgerValidationError("close_all must be a boolean")
         price = _decimal(exit_price, "exit_price")
@@ -479,6 +512,7 @@ class AccountingLedger:
                         "qty": _fmt(quantity),
                         "requested_qty": _fmt(requested),
                         "executable_qty": _fmt(executable),
+                        "execution_chunks": [_fmt(chunk) for chunk in chunks],
                         "unfilled_qty": _fmt(requested - quantity),
                         "close_all": close_all,
                         "exit_price": _fmt(price),
@@ -488,6 +522,9 @@ class AccountingLedger:
                     normalized_existing.setdefault(
                         "executable_qty",
                         normalized_existing.get("requested_qty", normalized_existing.get("qty")),
+                    )
+                    normalized_existing.setdefault(
+                        "execution_chunks", [normalized_existing.get("executable_qty")]
                     )
                     if (existing_type in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
                             and all(normalized_existing.get(k) == v for k, v in duplicate_fields.items())):
@@ -565,6 +602,7 @@ class AccountingLedger:
                     "qty": _fmt(quantity),
                     "requested_qty": _fmt(requested),
                     "executable_qty": _fmt(executable),
+                    "execution_chunks": [_fmt(chunk) for chunk in chunks],
                     "unfilled_qty": _fmt(requested - quantity),
                     "close_all": close_all,
                     "exit_price": _fmt(price),
@@ -1186,6 +1224,9 @@ class AccountingLedger:
                         payload.get("unfilled_qty", requested_quantity - quantity),
                         "unfilled entry qty",
                     )
+                    _normalize_execution_chunks(
+                        payload.get("execution_chunks"), executable_quantity, LedgerIntegrityError
+                    )
                     if (
                         requested_quantity < quantity
                         or executable_quantity < quantity
@@ -1262,6 +1303,9 @@ class AccountingLedger:
                     close_all = payload.get("close_all", False)
                     if not isinstance(close_all, bool):
                         raise LedgerIntegrityError("Close-event close_all flag is invalid")
+                    _normalize_execution_chunks(
+                        payload.get("execution_chunks"), executable_quantity, LedgerIntegrityError
+                    )
                     if (
                         requested_quantity < quantity
                         or executable_quantity < quantity
