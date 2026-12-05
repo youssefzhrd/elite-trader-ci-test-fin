@@ -842,3 +842,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Confidence is classification confidence, not trade win probability. Regime assessments are advisory only and cannot alter hard risk policy, approve entries, or execute orders.
 - Added tests for immutable per-symbol contexts, symbol isolation, insufficient/invalid data, bull/bear/sideways classification, uncertain degraded contexts, deterministic output, confidence bounds, and transition identity/time checks.
 - Next: connect regime assessments to a six-family strategy registry/evaluator interface that produces proposals only; candidate ranking and independent paper-engine risk approval remain separate downstream gates.
+
+- Final verification for the context/regime implementation and expanded regression suite: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47566386031 completed successfully. Python 3.12 and Python 3.15 both passed all 337 tests; both 25/25 concurrency stress repetitions passed.
+- Regime test coverage includes bull/bear/sideways, breakout with volume expansion, exhaustion with wick/volume evidence, uncertain degraded context, stable and transitioning states, deterministic fingerprints, and confidence bounds.
+- Verified implementation commit: `0dcde19aa9fd23459cd52afa8dba238b25597f1e`; expanded tests and restored complete integration are on the current `main` head.
