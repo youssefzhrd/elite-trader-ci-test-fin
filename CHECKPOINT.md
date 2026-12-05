@@ -256,3 +256,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Both runs passed on Python 3.12 and Python 3.15: 218 tests per job and 25/25 concurrency stress repetitions per job.
 - Accounting audit: `AccountingLedger.record_funding` already applies signed cash flow to cash/realized PnL and a position's funding total, enforces the funding timestamp against open/close bounds, and rejects duplicate event-ID content changes. `PaperTradingEngine.apply_funding` currently accepts a caller-computed amount; it does not yet derive or independently reconcile that amount from exchange rate/mark/quantity metadata. For future automatic application, reconstruct the position quantity at the settlement timestamp (not merely current remaining quantity), calculate signed cash flow from the settlement mark/rate, preserve `rateType`, and make the event replay-verifiable. Delayed funding must remain supported only when its actual settlement timestamp falls within the position's open interval.
 - Next: add funding-info interval ingestion only when the strategy/portfolio forecast needs it; then implement/review position-specific funding-event application, duplicate-event protection, and restart/accounting reconciliation. Continue with cash/PnL/fee/funding mixed scenarios. Keep paper-only.
+
+
+## Latest continuation checkpoint — funding calculation primitive — 2026-12-05
+- Added exported pure helper `calculate_funding_cash_flow(signed_position_qty, mark_price, funding_rate)` in `paper_engine.py`. Positive signed quantity means long; negative means short; positive cash flow means received. Formula: `-(signed_position_qty * event_mark_price * settled_funding_rate)`.
+- Added regression tests for long/short positions under positive and negative funding rates, zero quantity, non-positive mark, and non-finite rate.
+- README explicitly states this helper is not automatically connected to `apply_funding`: automatic application must first reconstruct the position quantity actually held at the settlement timestamp, including preceding partial closes, and persist/replay the source event metadata.
+- Implementation commit: `2dfe761c5eb99791fc03f44ab60ac1a8539d1b6a`.
+- Test commit: `94d1abe5f84f50a11da32de2e46b0cbc284febda`.
+- Public package export commit: `7817f2ab914022586a7bafcc8df790ea623d19ec`.
+- README update commit: `dc3a5a83b52dddb019a534d0763537966bf8ac00`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47547798706 — Python 3.12 and Python 3.15 each passed 220 tests and 25/25 concurrency stress repetitions.
+- Next engineering task: implement a ledger-supported position-quantity-at-event-time reconstruction (correct across partial closes and delayed funding events), then add an auditable settled-funding application path that persists source rate, mark price, rate type, event timestamp, and calculated cash flow. Validate idempotent retries and restart replay before enabling any automatic booking. Keep the existing raw signed-cash-flow API backward compatible and paper-only.
