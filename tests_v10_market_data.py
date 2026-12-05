@@ -182,7 +182,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.client.futures_mark_price = lambda symbol=None: {
             "symbol": symbol, "markPrice": "100.25"
         }
-        with self.assertRaisesRegex(ValueError, "Unix-millisecond timestamp"):
+        with self.assertRaisesRegex(ValueError, "must be an integer"):
             self.adapter.get_mark_price("BTCUSDT")
 
         self.client.futures_mark_price = lambda symbol=None: {
@@ -210,7 +210,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             "symbol": symbol, "fundingRate": "0.0001",
             "fundingTime": self.client.now_ms + 0.5,
         }]
-        with self.assertRaisesRegex(ValueError, "integer Unix-millisecond timestamp"):
+        with self.assertRaisesRegex(ValueError, "must be an integer"):
             self.adapter.get_funding_rate("BTCUSDT")
 
     def test_order_book_and_ticker_responses_must_match_requested_symbol(self):
@@ -244,7 +244,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.client.futures_open_interest = lambda symbol: {
             "symbol": symbol, "openInterest": "1234.5"
         }
-        with self.assertRaisesRegex(ValueError, "Unix-millisecond timestamp"):
+        with self.assertRaisesRegex(ValueError, "must be an integer"):
             self.adapter.get_open_interest("BTCUSDT")
 
     def test_future_exchange_timestamps_are_not_fresh(self):
