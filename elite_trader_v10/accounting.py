@@ -202,6 +202,21 @@ def _normalize_execution_order_fills(
     return normalized
 
 
+def _normalize_execution_context_fingerprint(
+    value: Any,
+    error_type: type[Exception] = LedgerValidationError,
+) -> Optional[str]:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(character not in "0123456789abcdef" for character in value)
+    ):
+        raise error_type("execution_context_fingerprint must be a lowercase SHA-256 hex digest")
+    return value
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -495,6 +510,7 @@ class AccountingLedger:
         executable_qty: Any | None = None,
         execution_chunks: Any | None = None,
         execution_order_fills: Any | None = None,
+        execution_context_fingerprint: Any | None = None,
         requested_notional: Any | None = None,
     ) -> bool:
         """Record a new paper position. Returns False for a duplicate event_id."""
@@ -514,6 +530,9 @@ class AccountingLedger:
         fee = _decimal(entry_fee, "entry_fee")
         order_fills = _normalize_execution_order_fills(
             execution_order_fills, chunks, quantity, price, fee
+        )
+        execution_context = _normalize_execution_context_fingerprint(
+            execution_context_fingerprint
         )
         if requested < quantity or executable < quantity or executable > requested:
             raise LedgerValidationError("executable_qty must be between qty and requested_qty")
@@ -538,6 +557,7 @@ class AccountingLedger:
             "executable_qty": _fmt(executable),
             "execution_chunks": [_fmt(chunk) for chunk in chunks],
             "execution_order_fills": order_fills,
+            "execution_context_fingerprint": execution_context,
             "unfilled_qty": _fmt(requested - quantity),
             "requested_notional": _fmt(notional) if notional is not None else None,
             "entry_price": _fmt(price),
@@ -558,6 +578,7 @@ class AccountingLedger:
                         "execution_chunks", [normalized_existing.get("executable_qty")]
                     )
                     normalized_existing.setdefault("execution_order_fills", None)
+                    normalized_existing.setdefault("execution_context_fingerprint", None)
                     normalized_existing.setdefault("unfilled_qty", "0")
                     normalized_existing.setdefault("requested_notional", None)
                     if existing_type == "POSITION_OPENED" and normalized_existing == payload:
@@ -624,6 +645,7 @@ class AccountingLedger:
         executable_qty: Any | None = None,
         execution_chunks: Any | None = None,
         execution_order_fills: Any | None = None,
+        execution_context_fingerprint: Any | None = None,
         close_all: bool = False,
     ) -> bool:
         """Record a partial or final close; entry fees are allocated pro-rata."""
@@ -637,6 +659,9 @@ class AccountingLedger:
         fee = _decimal(exit_fee, "exit_fee")
         order_fills = _normalize_execution_order_fills(
             execution_order_fills, chunks, quantity, price, fee
+        )
+        execution_context = _normalize_execution_context_fingerprint(
+            execution_context_fingerprint
         )
         if quantity <= 0 or requested < quantity or executable < quantity or executable > requested or price <= 0 or fee < 0:
             raise LedgerValidationError("executable_qty must be between qty and requested_qty; qty and exit_price positive; exit_fee non-negative")
@@ -655,6 +680,7 @@ class AccountingLedger:
                         "executable_qty": _fmt(executable),
                         "execution_chunks": [_fmt(chunk) for chunk in chunks],
                         "execution_order_fills": order_fills,
+                        "execution_context_fingerprint": execution_context,
                         "unfilled_qty": _fmt(requested - quantity),
                         "close_all": close_all,
                         "exit_price": _fmt(price),
@@ -669,6 +695,7 @@ class AccountingLedger:
                         "execution_chunks", [normalized_existing.get("executable_qty")]
                     )
                     normalized_existing.setdefault("execution_order_fills", None)
+                    normalized_existing.setdefault("execution_context_fingerprint", None)
                     if (existing_type in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
                             and all(normalized_existing.get(k) == v for k, v in duplicate_fields.items())):
                         if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
@@ -747,6 +774,7 @@ class AccountingLedger:
                     "executable_qty": _fmt(executable),
                     "execution_chunks": [_fmt(chunk) for chunk in chunks],
                     "execution_order_fills": order_fills,
+                    "execution_context_fingerprint": execution_context,
                     "unfilled_qty": _fmt(requested - quantity),
                     "close_all": close_all,
                     "exit_price": _fmt(price),
@@ -1390,6 +1418,9 @@ class AccountingLedger:
                         fee,
                         LedgerIntegrityError,
                     )
+                    _normalize_execution_context_fingerprint(
+                        payload.get("execution_context_fingerprint"), LedgerIntegrityError
+                    )
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
@@ -1474,6 +1505,9 @@ class AccountingLedger:
                         exit_price,
                         exit_fee,
                         LedgerIntegrityError,
+                    )
+                    _normalize_execution_context_fingerprint(
+                        payload.get("execution_context_fingerprint"), LedgerIntegrityError
                     )
                     entry_fee_allocated = _decimal(
                         payload["entry_fee_allocated"], "entry_fee_allocated"
