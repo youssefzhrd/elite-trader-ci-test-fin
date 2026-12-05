@@ -91,6 +91,34 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.filled_qty, Decimal("1.00"))
         self.assertEqual(fill.unfilled_qty, Decimal("1.00"))
 
+    def test_depth_participation_is_applied_per_price_level(self):
+        config = ExecutionConfig(
+            taker_fee_rate="0.0005",
+            max_spread_bps="20",
+            max_slippage_bps="50",
+            max_book_age_ms=1000,
+            assumed_latency_ms=0,
+            depth_participation_rate="0.25",
+        )
+        book = self.make_book(
+            bids=[("99.95", "4"), ("99.90", "8")],
+            asks=[("100.05", "4"), ("100.10", "8")],
+        )
+        fill = PaperExecutionSimulator(config).simulate_market_order(
+            book=book, side="BUY", quantity="3.5", now=self.now
+        )
+        self.assertTrue(fill.accepted, fill.reason)
+        self.assertEqual(fill.status, "PARTIAL")
+        self.assertEqual(fill.filled_qty, Decimal("3"))
+        self.assertEqual(fill.unfilled_qty, Decimal("0.5"))
+        self.assertEqual(
+            [(part.price, part.quantity) for part in fill.fills],
+            [(Decimal("100.05"), Decimal("1.00")),
+             (Decimal("100.10"), Decimal("2.00"))],
+        )
+        self.assertEqual(fill.notional_usdt, Decimal("300.25"))
+        self.assertEqual(fill.fee_usdt, Decimal("0.150125"))
+
     def test_naive_timestamps_are_rejected(self):
         naive = datetime(2026, 12, 5, 12, 0)
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
