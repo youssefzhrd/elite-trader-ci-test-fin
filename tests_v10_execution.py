@@ -91,6 +91,31 @@ class PaperExecutionTests(unittest.TestCase):
         self.assertEqual(fill.filled_qty, Decimal("1.00"))
         self.assertEqual(fill.unfilled_qty, Decimal("1.00"))
 
+    def test_naive_timestamps_are_rejected(self):
+        naive = datetime(2026, 12, 5, 12, 0)
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            self.make_book(captured_at=naive)
+        book = self.make_book()
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            PaperExecutionSimulator().simulate_market_order(
+                book=book, side="BUY", quantity="1", now=naive
+            )
+
+    def test_fractional_millisecond_over_age_limit_is_rejected(self):
+        config = ExecutionConfig(
+            max_book_age_ms=1000,
+            assumed_latency_ms=0,
+        )
+        book = self.make_book(
+            captured_at=self.now - timedelta(milliseconds=1000, microseconds=100)
+        )
+        fill = PaperExecutionSimulator(config).simulate_market_order(
+            book=book, side="BUY", quantity="1", now=self.now
+        )
+        self.assertFalse(fill.accepted)
+        self.assertEqual(fill.reason, "STALE_ORDER_BOOK")
+        self.assertEqual(fill.effective_book_age_ms, 1001)
+
     def test_stale_book_is_rejected(self):
         config = ExecutionConfig(max_book_age_ms=1000, assumed_latency_ms=0)
         book = self.make_book(captured_at=self.now - timedelta(seconds=2))
