@@ -332,6 +332,53 @@ class PaperTradingEngineTests(unittest.TestCase):
             self.assertEqual(recovered_snapshot[field], snapshot[field])
         self.assertTrue(recovered.verify_integrity())
 
+        final_close_at = close_at + timedelta(seconds=1)
+        final_close = recovered_engine.close_position(
+            event_id="multi-chunk-final-residual-exit",
+            position_id="multi-chunk-partial-position",
+            book=self.make_book(
+                bids=[("99.95", "10")],
+                asks=[("100.05", "10")],
+                captured_at=final_close_at - timedelta(milliseconds=100),
+            ),
+            mark_prices={"BTCUSDT": "100"},
+            at=final_close_at,
+        )
+        self.assertTrue(final_close.accepted, final_close.reason)
+        self.assertEqual(final_close.fill.filled_qty, Decimal("1.4"))
+        self.assertEqual(
+            [order.status for order in final_close.fill.order_fills],
+            ["FILLED", "FILLED"],
+        )
+        final_payload = recovered.get_event(
+            "multi-chunk-final-residual-exit"
+        )["payload"]
+        self.assertEqual(
+            [order["status"] for order in final_payload["execution_order_fills"]],
+            ["FILLED", "FILLED"],
+        )
+        self.assertEqual(
+            sum(
+                Decimal(order["filled_qty"])
+                for order in final_payload["execution_order_fills"]
+            ),
+            Decimal("1.4"),
+        )
+        final_snapshot = recovered.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(final_snapshot["open_position_count"], 0)
+        self.assertEqual(final_snapshot["open_positions"], [])
+        self.assertEqual(
+            Decimal(final_snapshot["total_pnl"]),
+            Decimal(final_snapshot["realized_net_pnl"])
+            + Decimal(final_snapshot["unrealized_net_pnl"]),
+        )
+        self.assertEqual(
+            Decimal(final_snapshot["equity"]),
+            Decimal(final_snapshot["initial_balance"])
+            + Decimal(final_snapshot["total_pnl"]),
+        )
+        self.assertTrue(recovered.verify_integrity())
+
     def test_same_aggregate_fill_with_different_per_order_allocation_conflicts(self):
         rules = SymbolTradingRules(
             symbol="BTCUSDT", status="TRADING",
