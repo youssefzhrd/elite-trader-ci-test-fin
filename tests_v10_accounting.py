@@ -14,7 +14,7 @@ from elite_trader_v10.accounting import (
     LedgerIntegrityError,
     LedgerValidationError,
 )
-from elite_trader_v10.risk import RiskGovernor
+from elite_trader_v10.risk import RiskConfig, RiskGovernor
 from datetime import datetime, timedelta, timezone
 
 
