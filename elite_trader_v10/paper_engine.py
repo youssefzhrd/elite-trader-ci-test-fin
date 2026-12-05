@@ -540,9 +540,15 @@ class PaperTradingEngine:
         mark_prices: Optional[Mapping[str, Any]] = None,
         now: Optional[datetime] = None,
     ) -> dict[str, Any]:
-        """Summarize whether each persisted position remains executable under current rules."""
+        """Summarize closeability, chunk plans, and operator blockers for persisted positions."""
         snapshot = self.ledger.snapshot(mark_prices or {})
         positions: list[dict[str, Any]] = []
+        manual_blockers = {
+            "BELOW_MINIMUM_QUANTITY",
+            "BELOW_MINIMUM_NOTIONAL",
+            "ABOVE_MAXIMUM_QUANTITY",
+            "MARKET_FILTERS_INCOMPATIBLE",
+        }
         for position in snapshot["open_positions"]:
             symbol = position["symbol"]
             remaining = _decimal(position["remaining_qty"], "remaining quantity")
@@ -552,33 +558,52 @@ class PaperTradingEngine:
             rules = self.execution.symbol_rules.get(symbol)
             closeable: Optional[Decimal] = None
             residual: Optional[Decimal] = None
+            suggested_chunks: Optional[list[str]] = None
             block_reason = rule_status["reason"]
             operator_action = False
             notional_check_available = mark is not None
 
             if rules is not None and rule_status["fresh"]:
-                closeable, quantity_error = rules.executable_market_quantity(remaining, mark)
-                if quantity_error:
-                    closeable = Decimal("0")
-                    residual = remaining
-                    block_reason = quantity_error
-                    operator_action = quantity_error in {
-                        "BELOW_MINIMUM_QUANTITY",
-                        "BELOW_MINIMUM_NOTIONAL",
-                        "ABOVE_MAXIMUM_QUANTITY",
-                    }
-                else:
+                if self.execution.config.allow_order_chunking:
+                    closeable, chunks, plan_reason = rules.plan_market_orders(remaining, mark)
+                    suggested_chunks = [_fmt(chunk) for chunk in chunks]
                     residual = remaining - closeable
-                    block_reason = None
-                    if residual > 0:
-                        _, residual_error = rules.executable_market_quantity(residual, mark)
-                        if residual_error:
-                            block_reason = f"RESIDUAL_{residual_error}"
-                            operator_action = residual_error in {
-                                "BELOW_MINIMUM_QUANTITY",
-                                "BELOW_MINIMUM_NOTIONAL",
-                                "ABOVE_MAXIMUM_QUANTITY",
-                            }
+                    if closeable <= 0:
+                        block_reason = plan_reason or "NO_VALID_MARKET_ORDER_PLAN"
+                        operator_action = block_reason in manual_blockers
+                    elif residual > 0:
+                        _, _, residual_reason = rules.plan_market_orders(residual, mark)
+                        block_reason = f"RESIDUAL_{residual_reason}" if residual_reason else (
+                            plan_reason or "RESIDUAL_REMAINS"
+                        )
+                        operator_action = residual_reason in manual_blockers
+                    else:
+                        block_reason = (
+                            "NOTIONAL_ASSESSMENT_REQUIRES_MARK"
+                            if mark is None and rules.min_notional > 0
+                            else None
+                        )
+                else:
+                    closeable, quantity_error = rules.executable_market_quantity(
+                        remaining, mark
+                    )
+                    if quantity_error:
+                        closeable = Decimal("0")
+                        residual = remaining
+                        block_reason = quantity_error
+                        operator_action = quantity_error in manual_blockers
+                    else:
+                        residual = remaining - closeable
+                        block_reason = None
+                        if residual > 0:
+                            _, residual_error = rules.executable_market_quantity(residual, mark)
+                            if residual_error:
+                                block_reason = f"RESIDUAL_{residual_error}"
+                                operator_action = residual_error in manual_blockers
+                        suggested_chunks = [_fmt(closeable)] if closeable > 0 else []
+
+                if mark is None and rules.min_notional > 0 and block_reason is None:
+                    block_reason = "NOTIONAL_ASSESSMENT_REQUIRES_MARK"
             elif self.execution.config.require_symbol_rules:
                 operator_action = rule_status["reason"] in {
                     "SYMBOL_RULES_UNAVAILABLE",
@@ -593,6 +618,8 @@ class PaperTradingEngine:
                 "mark_price": None if mark is None else _fmt(mark),
                 "stop_reason": position.get("stop_reason"),
                 "symbol_rules": rule_status,
+                "chunking_enabled": self.execution.config.allow_order_chunking,
+                "suggested_close_chunks": suggested_chunks,
                 "executable_close_qty": None if closeable is None else _fmt(closeable),
                 "residual_qty": None if residual is None else _fmt(residual),
                 "notional_check_available": notional_check_available,
@@ -605,6 +632,7 @@ class PaperTradingEngine:
             "operator_action_count": sum(
                 1 for position in positions if position["operator_action_required"]
             ),
+            "allow_order_chunking": self.execution.config.allow_order_chunking,
             "positions": positions,
         }
 
