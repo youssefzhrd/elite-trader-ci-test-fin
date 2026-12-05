@@ -105,6 +105,18 @@ class MarketDataHealthTests(unittest.TestCase):
         health.record_success("mark_price", at=self.now)
         self.assertTrue(health.is_fresh("mark_price", "BTCUSDT", self.now))
 
+    def test_snapshot_merges_bulk_freshness_with_symbol_failure_state(self):
+        health = MarketDataHealth()
+        health.record_success("mark_price", at=self.now)
+        health.record_failure("mark_price", "symbol request failed", "BTCUSDT")
+        state = health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]
+        self.assertEqual(state["last_success"], self.now.isoformat())
+        self.assertTrue(state["fresh"])
+        self.assertEqual(state["failures"], 1)
+        self.assertEqual(state["consecutive_failures"], 1)
+        self.assertEqual(state["last_error"], "symbol request failed")
+        self.assertEqual(health.status("BTCUSDT", self.now), "DEGRADED")
+
     def test_health_rejects_naive_explicit_timestamps(self):
         health = MarketDataHealth()
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
