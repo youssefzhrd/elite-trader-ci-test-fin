@@ -687,7 +687,7 @@ class AccountingLedger:
                             "SELECT occurred_at FROM ledger_events WHERE event_id = ?",
                             (event_id,),
                         ).fetchone()["occurred_at"]
-                        if str(existing_timestamp) != timestamp:
+                        if occurred_at is not None and str(existing_timestamp) != timestamp:
                             raise LedgerValidationError(
                                 "event_id was reused with a different funding timestamp"
                             )
