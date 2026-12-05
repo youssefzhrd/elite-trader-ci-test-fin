@@ -125,3 +125,13 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Decimal values are serialized as exact strings. Binary floating-point payload values are rejected. Dataclasses, mappings, and nested sequences are normalized into canonical JSON.
 - The journal is an audit record, not the accounting ledger. It does not execute orders, approve risk, or mutate paper positions. Its availability must become a fail-closed dependency before candidate-to-risk orchestration is enabled.
 - Run tests with `python -m unittest -v tests_v10_journal`.
+
+
+## Scan-to-candidate decision pipeline
+- `DecisionPipeline` connects the scanner's immutable `ScanCycle` to per-symbol `MarketContext`, regime assessments, every registered strategy evaluation, and correlation-aware candidate ranking.
+- Historical evidence is supplied through a context/regime-scoped provider; no strategy may invent its own portfolio equity or risk state.
+- One append-only journal batch records the scan, every symbol context/regime, every strategy result (including no-signal and insufficient evidence), and the full candidate batch.
+- If context/regime/history/ranking processing fails, a `SYSTEM_ERROR` event is durably recorded and the pipeline returns no candidate batch. If journaling fails, candidate handoff is blocked.
+- Exact cycle retries are idempotent through deterministic event IDs and journal conflict detection.
+- This layer still does not call the independent risk governor or paper engine. Selected candidates are not orders and do not create positions.
+- Run tests with `python -m unittest -v tests_v10_pipeline`.

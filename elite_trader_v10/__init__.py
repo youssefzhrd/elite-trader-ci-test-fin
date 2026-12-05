@@ -29,3 +29,6 @@ __all__ += ["CandidateBatch", "CandidateRanker", "CandidateRecord"]
 
 from .journal import DecisionJournal, DecisionJournalError, JournalAppend, JournalEvent, JournalIntegrityError, JournalConflictError, JournalValidationError
 __all__ += ["DecisionJournal", "DecisionJournalError", "JournalAppend", "JournalEvent", "JournalIntegrityError", "JournalConflictError", "JournalValidationError"]
+
+from .pipeline import DecisionPipeline, DecisionPipelineError, DecisionPipelineJournalError, DecisionPipelineResult
+__all__ += ["DecisionPipeline", "DecisionPipelineError", "DecisionPipelineJournalError", "DecisionPipelineResult"]

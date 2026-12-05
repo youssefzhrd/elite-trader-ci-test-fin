@@ -897,3 +897,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Decision-journal verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567606071 completed successfully. Python 3.12 and Python 3.15 each passed all 380 unit tests; both 25/25 concurrency stress loops passed.
 - Journal tests cover append-only triggers, hash-chain tampering, exact retry/idempotency, conflicting event IDs, atomic batch rollback, restart/replay, canonical Decimal serialization, corrections, and concurrent append sequencing.
 - Journal implementation commit: `ed0f6c05984dc97d196415b3d9c811e1e38705c9`.
+
+
+## Continuation checkpoint — scan-to-candidate orchestration and audit integration — 2026-12-05
+- Added `DecisionPipeline` to connect ScanCycle -> per-symbol MarketContext -> RegimeAssessment -> all registered StrategyEvaluation outputs -> CandidateBatch.
+- History is injected per context/regime through a provider and is keyed by strategy ID. The pipeline does not permit strategy code to supply portfolio equity or risk state.
+- Scan, each context/regime, every strategy output (including no-signal/insufficient), and the complete candidate batch are appended atomically to the hash-chained DecisionJournal.
+- Processing failures are recorded as SYSTEM_ERROR events and return no candidate batch. Journal failure blocks handoff. Exact cycle retries are idempotent.
+- The pipeline deliberately stops before risk approval and paper execution; no position or order is created.
+- Added integration tests for full event coverage, degraded-context blocking, exact retry, scoped history, error journaling, previous-regime continuity, and journal-failure fail-closed behavior.
+- Next: add an explicit adapter to the existing independent RiskGovernor/PaperTradingEngine, preserving the hard boundary that strategy and candidate ranking cannot approve or size their own trades.
