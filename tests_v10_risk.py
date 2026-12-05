@@ -164,6 +164,13 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertTrue(decision.approved, decision.reason)
         self.assertEqual(decision.notional_usdt, __import__("decimal").Decimal("50"))
 
+    def test_risk_governor_rejects_wrong_config_type_instead_of_using_defaults(self):
+        with self.assertRaisesRegex(TypeError, "config must be a RiskConfig"):
+            RiskGovernor({})
+        with self.assertRaisesRegex(TypeError, "config must be a RiskConfig"):
+            RiskGovernor(False)
+        self.assertEqual(RiskGovernor(None).config, RiskConfig())
+
     def test_emergency_drawdown_latches_until_operator_reset(self):
         governor = RiskGovernor()
         now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
