@@ -151,6 +151,22 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertFalse(reset.daily_loss_paused)
         self.assertEqual(reset.daily_start_equity, __import__("decimal").Decimal("90"))
 
+    def test_older_equity_update_is_ignored_even_after_restart(self):
+        original = RiskGovernor()
+        newest = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        original.update_equity("95", at=newest)
+        state = original.state_dict()
+        self.assertEqual(state["last_update_at"], "2026-12-05T12:00:00.000000Z")
+
+        restored = RiskGovernor()
+        restored.restore_state(state)
+        stale = restored.update_equity(
+            "120", at=datetime(2026, 12, 5, 11, 59, tzinfo=timezone.utc)
+        )
+        self.assertEqual(stale.current_equity, __import__("decimal").Decimal("95"))
+        self.assertEqual(stale.peak_equity, __import__("decimal").Decimal("100"))
+        self.assertEqual(stale.daily_loss_pct, __import__("decimal").Decimal("0.05"))
+
     def test_out_of_order_timestamp_cannot_reset_daily_loss_pause(self):
         config = RiskConfig(
             initial_balance="100",
@@ -167,6 +183,7 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertTrue(stale.daily_loss_paused)
         self.assertEqual(stale.utc_day, "2026-12-06")
         self.assertEqual(stale.daily_start_equity, __import__("decimal").Decimal("100"))
+        self.assertEqual(stale.current_equity, __import__("decimal").Decimal("89"))
 
     def test_zero_count_caps_mean_unlimited_within_risk_budget(self):
         governor = RiskGovernor()
