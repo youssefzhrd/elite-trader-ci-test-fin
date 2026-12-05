@@ -22,19 +22,20 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `ebdf69829600825df7c39681a96529acd44499b2`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480451079
-- Run ID: `47480451079`
+- HEAD commit: `ca0a5565a2d68856e5502054e3a8bfee7c3d08b4`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480594467
+- Run ID: `47480594467`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 124 unit tests passed on each Python version.
+- 126 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
 ### Accounting, fills, and restart
 - Entry events persist requested quantity, actual filled quantity, unfilled remainder, and requested notional.
 - Close events persist requested quantity, actual filled quantity, unfilled remainder, and whether the intent was “close all”.
-- Replay validates requested/filled/unfilled consistency.
+- Close requests cannot exceed the position's remaining quantity; a `close_all` request must equal the entire remaining quantity.
+- Replay independently verifies those close-request invariants, not just the actual filled quantity.
 - Entry, exit, and funding retries remain idempotent after restart; conflicting payload reuse is rejected.
 - Delayed and out-of-order funding inside a position lifetime reconciles correctly across partial and full closes.
 - Mixed partial entry, partial exit, funding, final close, ledger reopen, and risk-state restore produce identical cash, PnL, fee, equity, and risk-state results.
