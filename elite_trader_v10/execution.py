@@ -298,6 +298,18 @@ class FillSlice:
 
 
 @dataclass(frozen=True)
+class PaperOrderFill:
+    requested_qty: Decimal
+    filled_qty: Decimal
+    unfilled_qty: Decimal
+    average_price: Optional[Decimal]
+    notional_usdt: Decimal
+    fee_usdt: Decimal
+    status: str
+    fills: tuple[FillSlice, ...]
+
+
+@dataclass(frozen=True)
 class PaperFill:
     accepted: bool
     status: str
@@ -317,6 +329,7 @@ class PaperFill:
     fills: tuple[FillSlice, ...]
     executable_qty: Optional[Decimal] = None
     order_quantities: tuple[Decimal, ...] = ()
+    order_fills: tuple[PaperOrderFill, ...] = ()
 
 
 class PaperExecutionSimulator:
@@ -483,6 +496,60 @@ class PaperExecutionSimulator:
             return False, "STALE_ORDER_BOOK", age_ms
         return True, "", age_ms
 
+    @staticmethod
+    def _allocate_order_fills(
+        order_quantities: tuple[Decimal, ...],
+        aggregate_fills: list[FillSlice],
+        fee_rate: Decimal,
+    ) -> tuple[PaperOrderFill, ...]:
+        """Allocate one shared depth walk to sequential planned order chunks."""
+        results: list[PaperOrderFill] = []
+        chunk_index = 0
+        chunk_fills: list[FillSlice] = []
+        chunk_filled = Decimal("0")
+
+        def finish_chunk(index: int, fills: list[FillSlice], filled: Decimal) -> PaperOrderFill:
+            requested = order_quantities[index]
+            notional = sum(
+                (item.price * item.quantity for item in fills), Decimal("0")
+            )
+            average = notional / filled if filled > 0 else None
+            fee = notional * fee_rate
+            unfilled = requested - filled
+            status = "FILLED" if unfilled == 0 else ("PARTIAL" if filled > 0 else "UNFILLED")
+            return PaperOrderFill(
+                requested_qty=requested,
+                filled_qty=filled,
+                unfilled_qty=unfilled,
+                average_price=average,
+                notional_usdt=notional,
+                fee_usdt=fee,
+                status=status,
+                fills=tuple(fills),
+            )
+
+        for aggregate in aggregate_fills:
+            slice_remaining = aggregate.quantity
+            while slice_remaining > 0 and chunk_index < len(order_quantities):
+                chunk_remaining = order_quantities[chunk_index] - chunk_filled
+                take = min(slice_remaining, chunk_remaining)
+                chunk_fills.append(FillSlice(price=aggregate.price, quantity=take))
+                chunk_filled += take
+                slice_remaining -= take
+                if chunk_filled == order_quantities[chunk_index]:
+                    results.append(finish_chunk(chunk_index, chunk_fills, chunk_filled))
+                    chunk_index += 1
+                    chunk_fills = []
+                    chunk_filled = Decimal("0")
+
+        if chunk_index < len(order_quantities) and chunk_filled > 0:
+            results.append(finish_chunk(chunk_index, chunk_fills, chunk_filled))
+            chunk_index += 1
+        while chunk_index < len(order_quantities):
+            results.append(finish_chunk(chunk_index, [], Decimal("0")))
+            chunk_index += 1
+        return tuple(results)
+
     def simulate_market_order(
         self,
         *,
@@ -626,4 +693,7 @@ class PaperExecutionSimulator:
             fills=tuple(slices),
             executable_qty=executable,
             order_quantities=order_quantities,
+            order_fills=self._allocate_order_fills(
+                order_quantities, slices, self.config.taker_fee_rate
+            ),
         )
