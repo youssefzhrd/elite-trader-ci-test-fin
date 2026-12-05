@@ -270,6 +270,44 @@ class PaperExecutionSimulator:
                 raise ValueError("symbol_rules key must match the rules symbol")
             self.symbol_rules[normalized] = rules
 
+    @classmethod
+    def from_market_data(
+        cls,
+        market_data: Any,
+        config: Optional[ExecutionConfig] = None,
+    ) -> "PaperExecutionSimulator":
+        effective_config = config or ExecutionConfig(require_symbol_rules=True)
+        if not effective_config.require_symbol_rules:
+            raise ValueError("from_market_data requires require_symbol_rules=True")
+        simulator = cls(effective_config)
+        simulator.refresh_symbol_rules(market_data)
+        return simulator
+
+    def refresh_symbol_rules(self, market_data: Any) -> dict[str, SymbolTradingRules]:
+        """Atomically replace rules from a fresh public exchange-info snapshot."""
+        getter = getattr(market_data, "get_all_symbol_rules", None)
+        if not callable(getter):
+            raise ValueError("market_data must provide get_all_symbol_rules()")
+        incoming = getter()
+        if not isinstance(incoming, Mapping) or not incoming:
+            raise ValueError("exchange-info rules snapshot must be a non-empty mapping")
+        now = datetime.now(timezone.utc)
+        validated: dict[str, SymbolTradingRules] = {}
+        for symbol, rules in incoming.items():
+            normalized = str(symbol).upper()
+            if not isinstance(rules, SymbolTradingRules) or normalized != rules.symbol:
+                raise ValueError("exchange-info rules mapping contains an invalid symbol entry")
+            if self.config.require_symbol_rules:
+                if rules.fetched_at is None:
+                    raise ValueError(f"symbol rules timestamp missing for {normalized}")
+                age = (now - rules.fetched_at).total_seconds()
+                if age < 0 or age > self.config.max_symbol_rules_age_seconds:
+                    raise ValueError(f"symbol rules are not fresh for {normalized}")
+            validated[normalized] = rules
+        # Replace only after the complete new snapshot has passed validation.
+        self.symbol_rules = validated
+        return dict(validated)
+
     def symbol_rules_error(
         self, symbol: str, now: Optional[datetime] = None
     ) -> Optional[str]:
