@@ -785,6 +785,16 @@ class AccountingLedger:
                 net_pnl = gross_pnl - remaining_entry_fee
                 gross_unrealized += gross_pnl
                 net_unrealized += net_pnl
+            position_realized_net = (
+                _decimal(row["realized_gross_pnl"], "realized_gross_pnl")
+                - _decimal(row["entry_fee_total"], "entry_fee_total")
+                - _decimal(row["exit_fees"], "exit_fees")
+                + _decimal(row["funding_total"], "funding_total")
+            )
+            position_lifetime_net = (
+                position_realized_net + gross_pnl
+                if gross_pnl is not None else None
+            )
             open_positions.append(
                 {
                     "position_id": str(row["position_id"]),
@@ -798,6 +808,8 @@ class AccountingLedger:
                     "mark_price": _fmt(mark) if mark is not None else None,
                     "gross_unrealized_pnl": _fmt(gross_pnl) if gross_pnl is not None else None,
                     "unrealized_net_pnl": _fmt(net_pnl) if net_pnl is not None else None,
+                    "realized_net_pnl": _fmt(position_realized_net),
+                    "lifetime_net_pnl": _fmt(position_lifetime_net) if position_lifetime_net is not None else None,
                     "remaining_entry_fee": _fmt(remaining_entry_fee),
                     "funding_total": str(row["funding_total"]),
                 }
