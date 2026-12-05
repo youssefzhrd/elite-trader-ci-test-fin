@@ -229,7 +229,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(str(funding["funding_rate"]), "0.0001")
         self.assertEqual(str(oi["open_interest"]), "1234.5")
         self.assertTrue(self.health.is_fresh("funding", "BTCUSDT"))
-        self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT"))
+        self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
 
     def test_bulk_ticker_updates_each_symbol_health(self):
         self.adapter.get_24h_ticker()
