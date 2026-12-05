@@ -245,6 +245,10 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["cash"], "99.4")
         self.assertEqual(snapshot["realized_net_pnl"], "-0.5")
         self.assertEqual(snapshot["unrealized_net_pnl"], "-0.1")
+        position = snapshot["open_positions"][0]
+        self.assertEqual(position["realized_net_pnl"], "-0.6")
+        self.assertEqual(position["lifetime_net_pnl"], "-0.6")
+        self.assertEqual(position["funding_total"], "-0.5")
         self.assertEqual(snapshot["equity"], "99.4")
         self.assertEqual(snapshot["total_pnl"], "-0.6")
         self.assertTrue(ledger.verify_integrity())
