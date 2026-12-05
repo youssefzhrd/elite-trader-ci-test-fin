@@ -58,6 +58,74 @@ class PaperTradingEngineTests(unittest.TestCase):
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
 
+    def test_funding_history_staging_handles_overlapping_windows_without_booking(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        base_ms = int(self.now.timestamp() * 1000)
+        observations = [
+            {
+                "event_id": f"BTCUSDT:{base_ms - 1000}",
+                "symbol": "BTCUSDT",
+                "funding_time_ms": base_ms - 1000,
+                "funding_rate": Decimal("0.0001"),
+                "funding_mark_price": Decimal("100"),
+                "rate_type": "Regular",
+            },
+            {
+                "event_id": f"BTCUSDT:{base_ms}",
+                "symbol": "BTCUSDT",
+                "funding_time_ms": base_ms,
+                "funding_rate": Decimal("-0.0002"),
+                "funding_mark_price": Decimal("101"),
+                "rate_type": "Special",
+            },
+        ]
+
+        class FundingHistorySource:
+            def get_funding_history(self, symbol, **kwargs):
+                self.last_request = (symbol, kwargs)
+                return list(observations)
+
+        source = FundingHistorySource()
+        before = ledger.snapshot()
+        first = engine.stage_funding_history(
+            market_data=source, symbol="btcusdt",
+            start_time_ms=base_ms - 1000, end_time_ms=base_ms, limit=10,
+        )
+        second = engine.stage_funding_history(
+            market_data=source, symbol="BTCUSDT",
+            start_time_ms=base_ms - 1000, end_time_ms=base_ms, limit=10,
+        )
+        self.assertEqual(first["staged_count"], 2)
+        self.assertEqual(first["duplicate_count"], 0)
+        self.assertEqual(second["staged_count"], 0)
+        self.assertEqual(second["duplicate_count"], 2)
+        self.assertFalse(first["accounting_changed"])
+        after = ledger.snapshot()
+        for field in ("cash", "realized_net_pnl", "total_pnl", "equity", "total_fees"):
+            self.assertEqual(after[field], before[field])
+        self.assertFalse(any(
+            event["event_type"] == "FUNDING_APPLIED" for event in ledger.events()
+        ))
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_funding_history_staging_empty_window_is_noop(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+
+        class EmptyFundingSource:
+            def get_funding_history(self, symbol, **kwargs):
+                return []
+
+        result = engine.stage_funding_history(
+            market_data=EmptyFundingSource(), symbol="BTCUSDT"
+        )
+        self.assertEqual(result["observed_count"], 0)
+        self.assertEqual(result["staged_count"], 0)
+        self.assertEqual(result["duplicate_count"], 0)
+        self.assertFalse(result["accounting_changed"])
+        self.assertTrue(ledger.verify_integrity())
+
     def test_funding_cash_flow_uses_signed_quantity_and_event_mark(self):
         self.assertEqual(
             calculate_funding_cash_flow(
