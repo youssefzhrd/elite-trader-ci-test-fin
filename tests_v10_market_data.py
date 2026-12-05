@@ -232,6 +232,47 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             self.health.is_fresh("symbol_rules", "BTCUSDT", datetime.now(timezone.utc))
         )
 
+    def test_exchange_info_expected_symbol_coverage_is_atomic_and_retains_extras(self):
+        self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms,
+            "symbols": [
+                self._exchange_info_symbol("BTCUSDT"),
+                self._exchange_info_symbol("ETHUSDT", step="0.01"),
+            ],
+        }
+        rules = self.adapter.get_all_symbol_rules(expected_symbols={"BTCUSDT"})
+        self.assertEqual(set(rules), {"BTCUSDT", "ETHUSDT"})
+
+        self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms,
+            "symbols": [self._exchange_info_symbol("BTCUSDT")],
+        }
+        self.health = MarketDataHealth()
+        self.adapter.health = self.health
+        with self.assertRaisesRegex(ValueError, "missing expected active symbols: ETHUSDT"):
+            self.adapter.get_all_symbol_rules(expected_symbols={"BTCUSDT", "ETHUSDT"})
+        self.assertFalse(self.health.is_fresh("symbol_rules", "BTCUSDT", self.now))
+
+    def test_exchange_info_uses_server_time_and_rejects_out_of_order_or_future_metadata(self):
+        self.health.record_success(
+            "symbol_rules", "BTCUSDT", at=self.now, data_at=self.now
+        )
+        self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms - 1000,
+            "symbols": [self._exchange_info_symbol("BTCUSDT")],
+        }
+        with self.assertRaisesRegex(ValueError, "out-of-order exchange-info server timestamp"):
+            self.adapter.get_all_symbol_rules()
+        state = self.health.snapshot("BTCUSDT", self.now)["channels"]["symbol_rules"]
+        self.assertEqual(state["last_data_at"], self.now.isoformat())
+
+        self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms + 10000,
+            "symbols": [self._exchange_info_symbol("BTCUSDT")],
+        }
+        with self.assertRaisesRegex(ValueError, "server time cannot be in the future"):
+            self.adapter.get_all_symbol_rules()
+
     def test_exchange_info_rejects_duplicate_symbols_and_filters_atomically(self):
         valid = self._exchange_info_symbol("BTCUSDT")
         self.client.futures_exchange_info = lambda: {
