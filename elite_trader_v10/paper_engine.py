@@ -386,6 +386,7 @@ class PaperTradingEngine:
         return marks
 
     @_engine_serialized
+    @_ledger_atomic_operation
     def mark_to_market(
         self,
         mark_prices: Mapping[str, Any],
@@ -1017,6 +1018,7 @@ class PaperTradingEngine:
         }
 
     @_engine_serialized
+    @_ledger_atomic_operation
     def update_stop(
         self,
         *,
@@ -1108,6 +1110,7 @@ class PaperTradingEngine:
         }
 
     @_engine_serialized
+    @_ledger_atomic_operation
     def apply_funding_observation(
         self,
         *,
@@ -1128,6 +1131,7 @@ class PaperTradingEngine:
         return applied
 
     @_engine_serialized
+    @_ledger_atomic_operation
     def apply_funding(
         self,
         *,

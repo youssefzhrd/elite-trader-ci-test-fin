@@ -6,7 +6,7 @@ from pathlib import Path
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.handoff import PaperCandidateExecutor
-from elite_trader_v10.journal import DecisionJournal
+from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.pipeline import DecisionPipeline
@@ -159,6 +159,30 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.assertFalse(snapshot.health.journal_integrity)
         self.assertFalse(snapshot.health.paper_execution_enabled)
         self.assertFalse(any(x.can_submit_paper for x in snapshot.candidates))
+
+    def test_dashboard_detects_pending_request_without_executor_instance(self):
+        self.journal.append(JournalAppend(
+            event_id="paper-request:dashboard-orphan",
+            event_type="PAPER_EXECUTION_REQUEST",
+            payload={
+                "engine_event_id": "dashboard-orphan",
+                "candidate_id": "old-candidate",
+                "position_id": "old-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+                "stop_price": "100",
+                "requested_notional": "20",
+            },
+            occurred_at_ms=int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        snapshot = OperatorDashboardBuilder(self.ledger, self.journal).build(
+            pipeline_result=self.pipeline_result,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000008,
+        )
+        self.assertTrue(snapshot.health.reconciliation_required)
+        self.assertFalse(snapshot.health.paper_execution_enabled)
+        self.assertFalse(any(item.can_submit_paper for item in snapshot.candidates))
 
     def test_snapshot_is_deterministic_for_same_sources_and_timestamp(self):
         builder = OperatorDashboardBuilder(self.ledger, self.journal)

@@ -2125,7 +2125,7 @@ class AccountingLedger:
                 "source_event_id requires a position_id and settlement_details"
             )
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested_transaction = self._begin_write_locked("record_funding")
             try:
                 normalized_settlement = None
                 if settlement_details is not None:
@@ -2183,7 +2183,7 @@ class AccountingLedger:
                             raise LedgerValidationError(
                                 "event_id was reused with a different funding timestamp"
                             )
-                        self._conn.execute("ROLLBACK")
+                        self._rollback_write_locked(nested_transaction, "record_funding")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
                 if source_event_id is not None:
@@ -2246,10 +2246,10 @@ class AccountingLedger:
                     """,
                     (_fmt(cash), _fmt(realized), self.account_id),
                 )
-                self._conn.execute("COMMIT")
+                self._commit_write_locked(nested_transaction, "record_funding")
                 return True
             except Exception:
-                self._conn.execute("ROLLBACK")
+                self._rollback_write_locked(nested_transaction, "record_funding")
                 raise
 
     def apply_funding_observation(
