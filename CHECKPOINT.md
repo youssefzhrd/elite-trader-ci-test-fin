@@ -121,11 +121,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest kline fixture-boundary correction commit: `5fce4fcdbc5539e433e4dbb59adb777f899cb906`.
 - Latest single-symbol input validation implementation commit: `6d3071c1da5f041c5bf32701e29f09aaa67ed5a1`.
 - Latest blank-symbol request regression-test commit: `dd74d0f1785dc0157e2496169995fe5211594d82`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545710887
-- Run ID: `47545710887`
+- Latest strict exchange-response symbol validation implementation commit: `47307a37f2581ba4d14a30e55c8690a58c203a31`.
+- Latest malformed exchange-response symbol regression-test commit: `602355a98c4ebd36cea10be699990b328985e3e5`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545852791
+- Run ID: `47545852791`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 210 unit tests passed on each Python version.
+- 211 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -191,6 +193,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Bulk mark-price and 24-hour ticker timestamps are checked against one captured receive-time before any per-symbol freshness update; future-dated later items cannot partially mark earlier symbols fresh.
 - Bulk mark-price and 24-hour ticker methods accept an optional caller-owned `expected_symbols` universe. Missing expected symbols reject the entire batch before any symbol freshness is updated; additional returned symbols are preserved. Regression tests cover incomplete mark-price and ticker responses atomically.
 - All single-symbol market-data methods reject blank, whitespace-only, and non-string symbols before making a Binance request. In particular, `get_24h_ticker("")` can no longer accidentally fall through to the bulk ticker endpoint.
+- Exchange-info, bulk mark-price, bulk ticker, and symbol-specific market-data responses now reject missing, blank, whitespace-only, or non-string symbol identifiers instead of coercing values such as `None` into fake symbols. Bulk failures remain atomic and do not publish per-symbol freshness.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
 - Kline responses must be lists of exact 12-field rows; open/close times and trade counts must be integral; open/close times and close-time ordering must be valid.
@@ -216,7 +219,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
 1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, aggregate-vs-per-order depth reconciliation, execution-policy/filter fingerprinting, model-version bump checks, execution-context semantic validation, context/event symbol consistency, and close-path fingerprint retry tests are complete. Changing `paper-depth-v1` to `paper-depth-v2` conflicts even with unchanged config, filters, and fills. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Execution-context validation checks decimal strings/ranges, exact integer and boolean types, uppercase symbol/status, tick/step positivity, price and quantity bound consistency, minimum notional, required rules, and that recorded symbol filters match the actual position symbol during writes and replay. README semantic-validation documentation is complete at `ad1f966`. Latest CI: 207 tests on both Python versions and 25/25 concurrency repetitions.
-2. Caller-owned expected-symbol coverage for bulk mark prices and 24-hour tickers is implemented and regression-tested; missing expected symbols reject the entire batch atomically. Kline responses require exact requested-interval duration, with monthly validation/freshness following calendar months. Single-symbol methods reject blank/invalid symbols before network calls. Continue auditing order-book depth, slippage, malformed market-data payloads, and remaining response-completeness edge cases.
+2. Caller-owned expected-symbol coverage for bulk mark prices and 24-hour tickers is implemented and regression-tested; missing expected symbols reject the entire batch atomically. Kline responses require exact requested-interval duration, with monthly validation/freshness following calendar months. Single-symbol methods reject blank/invalid symbols before network calls, and response symbol fields are validated without coercing malformed values. Continue auditing order-book depth, slippage, malformed market-data payloads, and remaining response-completeness edge cases.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
