@@ -692,9 +692,18 @@ class BinanceUsdMMarketData:
             if response_symbol != symbol:
                 raise ValueError("funding-rate response symbol does not match request")
             funding_time = _exchange_timestamp(item.get("fundingTime"), "funding time")
+            funding_rate = _decimal(item["fundingRate"], "fundingRate")
+            funding_mark_price = _decimal(item["markPrice"], "funding markPrice")
+            if funding_mark_price <= 0:
+                raise ValueError("funding markPrice must be positive")
+            rate_type = item.get("rateType")
+            if rate_type not in ("Regular", "Special"):
+                raise ValueError("funding rateType must be Regular or Special")
             result = {
                 "symbol": symbol,
-                "funding_rate": _decimal(item["fundingRate"], "fundingRate"),
+                "funding_rate": funding_rate,
+                "funding_mark_price": funding_mark_price,
+                "rate_type": rate_type,
                 "funding_time_ms": int(item["fundingTime"]),
             }
             self.health.record_success("funding", symbol, data_at=funding_time)
