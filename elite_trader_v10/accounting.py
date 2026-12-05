@@ -569,6 +569,8 @@ class AccountingLedger:
                 ).fetchone()
                 if row is None or row["status"] != "OPEN":
                     raise LedgerValidationError("stop update position is missing or not open")
+                if row["stop_reason"] == "PROTECTIVE_STOP_TRIGGERED":
+                    raise LedgerValidationError("protective stop is triggered; position must be closed")
                 entry = _decimal(row["entry_price"], "entry_price")
                 old_stop = (
                     _decimal(row["stop_price"], "old_stop_price")
@@ -579,6 +581,9 @@ class AccountingLedger:
                     if ((side == "LONG" and new_stop >= entry)
                             or (side == "SHORT" and new_stop <= entry)):
                         raise LedgerValidationError("initial protective stop is on the wrong side")
+                elif reason.strip() == "PROTECTIVE_STOP_TRIGGERED":
+                    if new_stop != old_stop:
+                        raise LedgerValidationError("trigger latch must preserve the existing stop price")
                 elif ((side == "LONG" and new_stop <= old_stop)
                         or (side == "SHORT" and new_stop >= old_stop)):
                     raise LedgerValidationError("protective stop may tighten but cannot loosen")
@@ -1047,6 +1052,9 @@ class AccountingLedger:
                         if ((position["side"] == "LONG" and new_stop >= position["entry_price"])
                                 or (position["side"] == "SHORT" and new_stop <= position["entry_price"])):
                             raise LedgerIntegrityError("Initial protective stop is on the wrong side")
+                    elif reason == "PROTECTIVE_STOP_TRIGGERED":
+                        if new_stop != old_stop:
+                            raise LedgerIntegrityError("Protective stop trigger latch changed stop price")
                     elif ((position["side"] == "LONG" and new_stop <= old_stop)
                             or (position["side"] == "SHORT" and new_stop >= old_stop)):
                         raise LedgerIntegrityError("Protective stop update loosens risk")
