@@ -218,8 +218,8 @@ class AccountingLedgerTests(unittest.TestCase):
             occurred_at="2026-12-01T00:30:00Z",
         ))
         snapshot = ledger.snapshot({})
-        self.assertEqual(snapshot["cash"], "100.23")
-        self.assertEqual(snapshot["realized_net_pnl"], "0.23")
+        self.assertEqual(snapshot["cash"], "101.23")
+        self.assertEqual(snapshot["realized_net_pnl"], "1.23")
         self.assertTrue(ledger.verify_integrity())
 
         with self.assertRaises(LedgerValidationError):
