@@ -106,6 +106,15 @@ class PaperTradingEngineTests(unittest.TestCase):
         )
         self.assertEqual(entry_payload["requested_notional"], "150")
         self.assertEqual(entry_payload["stop_price"], "98.00")
+        recorded_entry = ledger.get_event("chunked-entry-event")
+        self.assertEqual(recorded_entry["event_type"], "POSITION_OPENED")
+        self.assertEqual(entry_payload["position_id"], "chunked-entry-position")
+        self.assertEqual(entry_payload["symbol"], "BTCUSDT")
+        self.assertEqual(entry_payload["side"], "LONG")
+        self.assertEqual(
+            recorded_entry["occurred_at"],
+            entry_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
+        )
         replay_fill = execution.simulate_market_order(
             book=entry_book,
             side="BUY",
