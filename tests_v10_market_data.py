@@ -423,7 +423,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         for response in ([event, event], [dict(event, fundingTime=self.client.now_ms),
                                          event]):
             self.client.futures_funding_rate = (
-                lambda **kwargs, response=response: response
+                lambda response=response, **kwargs: response
             )
             with self.assertRaisesRegex(ValueError, "unique ascending timestamps"):
                 self.adapter.get_funding_history("BTCUSDT")
