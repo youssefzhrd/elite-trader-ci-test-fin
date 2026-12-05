@@ -3081,6 +3081,48 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_risk_policy_is_idempotent_immutable_and_replay_verified(self):
+        ledger = self.make_ledger("100")
+        config = {
+            "initial_balance": "100",
+            "risk_per_trade_pct": "0.0035",
+            "max_portfolio_stop_risk_pct": "0.05",
+            "max_daily_loss_pct": "0.50",
+            "emergency_drawdown_pct": "0.15",
+            "max_leverage": "3",
+            "min_notional": "5",
+            "max_daily_trades": 10,
+            "max_same_symbol": 2,
+            "correlation_limit": 3,
+        }
+        self.assertTrue(ledger.record_risk_policy_config(
+            event_id="risk-policy-config:v1", config=config,
+        ))
+        self.assertFalse(ledger.record_risk_policy_config(
+            event_id="risk-policy-config:v1", config=config,
+        ))
+        changed = dict(config)
+        changed["max_leverage"] = "2"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "risk policy configuration conflicts"
+        ):
+            ledger.record_risk_policy_config(
+                event_id="risk-policy-config:v1", config=changed,
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def tamper_policy(payload):
+            payload["config"]["max_daily_loss_pct"] = "0.9"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-policy-config:v1", tamper_policy
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Risk policy fingerprint mismatch"
+        ):
+            ledger.verify_integrity()
+
     def test_correlation_policy_is_idempotent_immutable_and_replay_verified(self):
         ledger = self.make_ledger("100")
         groups = {"BTCUSDT": "MAJOR", "ETHUSDT": "MAJOR"}
