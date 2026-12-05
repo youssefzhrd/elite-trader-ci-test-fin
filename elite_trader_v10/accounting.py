@@ -1074,6 +1074,7 @@ class AccountingLedger:
             realized = Decimal("0")
             total_fees = Decimal("0")
             init_count = 0
+            previous_risk_state_update_at: Optional[datetime] = None
 
             for row in rows:
                 if row["account_id"] != self.account_id:
@@ -1301,10 +1302,26 @@ class AccountingLedger:
                             )
                             if parsed_last_update.tzinfo is None or parsed_last_update.utcoffset() is None:
                                 raise ValueError("timezone is required")
+                            parsed_last_update = parsed_last_update.astimezone(timezone.utc)
                             if raw_day is None or parsed_last_update.date().isoformat() != str(raw_day):
                                 raise ValueError("UTC day does not match timestamp")
                         except ValueError as exc:
                             raise LedgerIntegrityError("Risk-state last_update_at is invalid") from exc
+                    if (previous_risk_state_update_at is not None
+                            and parsed_last_update is None):
+                        raise LedgerIntegrityError(
+                            "Risk-state update timestamp became unknown during replay"
+                        )
+                    if (parsed_last_update is not None
+                            and previous_risk_state_update_at is not None
+                            and parsed_last_update < previous_risk_state_update_at):
+                        raise LedgerIntegrityError(
+                            "Risk-state timestamps moved backwards during replay"
+                        )
+                    if (parsed_last_update is not None
+                            and (previous_risk_state_update_at is None
+                                 or parsed_last_update > previous_risk_state_update_at)):
+                        previous_risk_state_update_at = parsed_last_update
                     continue
 
                 if event_type == "FUNDING_APPLIED":
