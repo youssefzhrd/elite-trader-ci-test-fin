@@ -583,3 +583,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47558030788 — Python 3.12 and 3.15 each passed 280 tests and 25/25 concurrency stress repetitions.
 - Commits: stale-stop gate test `16caacf398041e9890cc42790f482a7b6130c8f0`; README gate contract `d7fc279859c3f700291221e8eebfed96ed5748c2`.
 - Next: audit accounting reconciliation and restart invariants across market-data outages, partial exits, and funding observations; verify that no stale snapshot can mutate realized PnL or position quantities.
+
+
+## Latest continuation checkpoint — accounting, stale-mark, partial-exit, and funding replay audit — 2026-12-05
+- Reviewed accounting snapshot and replay coverage for partial/final exits, event-level realized PnL, fees, open-position quantities, funding observations, settled funding applications, and restart reconstruction. Existing tests reconcile partial and final close cash/PnL exactly, reconstruct historical signed exposure across partial closes, verify staged funding observations do not mutate cash/PnL, and audit linked/unlinked funding applications after restart.
+- Reviewed market-data outage boundaries: stale/incomplete mark snapshots do not advance durable risk state; risk updates occur only when the caller marks data fresh and accounting is complete. Manual/protective exits remain separately gated by fresh executable book data, while already-latched protective exits can continue during mark-feed outages. No accounting replay or realized-PnL defect was identified in this pass.
+- Added an explicit engine regression test: stale mark-to-market returns a non-risk snapshot and does not persist risk state or alter realized accounting; a subsequent fresh mark can persist risk state without changing realized PnL.
+- CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47558163716 — Python 3.12 and 3.15 each passed 281 tests and 25/25 concurrency stress repetitions.
+- Commit: stale mark-to-market accounting/risk regression test `1e9dc8e33c471e565fa3c9ade01c1bff883af7da`.
+- Next: audit durable risk-state replay and emergency-stop/daily-loss latches against concurrent closes, restart, UTC-day rollover, and stale/incomplete equity snapshots.
