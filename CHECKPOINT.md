@@ -22,9 +22,9 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
 ## Latest verified code state
-- HEAD commit: `950e7f8c4fae8e3995d64cf59f2ec9973bdd532f`
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480836226
-- Run ID: `47480836226`
+- HEAD commit: `b7c4395b2fbc89d6b5143c0a81b9f796b90b067d`
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47480931340
+- Run ID: `47480931340`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 127 unit tests passed on each Python version.
@@ -40,6 +40,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Delayed and out-of-order funding inside a position lifetime reconciles correctly across partial and full closes.
 - Mixed partial entry, partial exit, funding, and an open residual position survive ledger restart with cash, realized/unrealized PnL, fees, equity, total PnL, open-position projection, and risk state unchanged.
 - The recovered engine can then close the remaining position and pass integrity replay.
+- Accounting identities are asserted: total PnL = realized net PnL + unrealized net PnL; equity = cash + gross unrealized PnL; equity = initial balance + total PnL.
 - Risk-state writes validate the complete schema, reject backwards/unknown timestamps, and require UTC-day consistency.
 - Ledger replay independently rejects older or timestamp-less risk-state snapshots; timestamps are normalized to UTC before day/order checks.
 - Append-only hash-chain and projection replay integrity checks pass.
