@@ -92,19 +92,43 @@ def _expected_symbol_set(values: Optional[Iterable[str]]) -> Optional[set[str]]:
         normalized.add(symbol)
     return normalized
 
+_SUPPORTED_KLINE_INTERVALS = {
+    "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800,
+    "1h": 3600, "2h": 7200, "4h": 14400, "6h": 21600,
+    "8h": 28800, "12h": 43200, "1d": 86400, "3d": 259200,
+    "1w": 604800, "1M": 2592000,
+}
+
+
 def _interval_seconds(interval: str) -> int:
-    """Convert a Binance kline interval to seconds for candle-age validation."""
-    if not isinstance(interval, str) or len(interval) < 2:
-        raise ValueError("unsupported kline interval")
-    unit = interval[-1]
+    """Return the duration for a supported USD-M kline interval."""
+    if not isinstance(interval, str) or interval not in _SUPPORTED_KLINE_INTERVALS:
+        raise ValueError("unsupported USD-M kline interval")
+    return _SUPPORTED_KLINE_INTERVALS[interval]
+
+
+def _valid_kline_open_time(interval: str, open_time_ms: int) -> bool:
+    """Check that a candle opens on the exchange's UTC interval boundary."""
+    _interval_seconds(interval)
+    if interval.endswith(("m", "h", "d")):
+        return open_time_ms % (_SUPPORTED_KLINE_INTERVALS[interval] * 1000) == 0
     try:
-        amount = int(interval[:-1])
-    except (TypeError, ValueError) as exc:
-        raise ValueError("unsupported kline interval") from exc
-    factors = {"m": 60, "h": 3600, "d": 86400, "w": 604800, "M": 2592000}
-    if amount <= 0 or unit not in factors:
-        raise ValueError("unsupported kline interval")
-    return amount * factors[unit]
+        opened_at = datetime.fromtimestamp(open_time_ms / 1000, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return False
+    if interval == "1w":
+        return (
+            opened_at.weekday() == 0
+            and opened_at.hour == opened_at.minute == opened_at.second == 0
+            and opened_at.microsecond == 0
+        )
+    if interval == "1M":
+        return (
+            opened_at.day == 1
+            and opened_at.hour == opened_at.minute == opened_at.second == 0
+            and opened_at.microsecond == 0
+        )
+    return False
 
 def _expected_kline_close_time_ms(interval: str, open_time_ms: int) -> int:
     """Return the inclusive close timestamp for the requested Binance interval."""
@@ -562,7 +586,10 @@ class BinanceUsdMMarketData:
             )
             if not isinstance(raw, (list, tuple)):
                 raise ValueError("kline response must be a list of rows")
-            current_ms = int(_utc(now).timestamp() * 1000)
+            if len(raw) > limit:
+                raise ValueError("kline response exceeds requested limit")
+            current_at = _utc(now)
+            current_ms = int(current_at.timestamp() * 1000)
             rows: list[dict[str, Any]] = []
             for row in raw:
                 if not isinstance(row, (list, tuple)) or len(row) != 12:
@@ -571,6 +598,10 @@ class BinanceUsdMMarketData:
                 close_time = _integer_value(row[6], "kline close time")
                 if open_time <= 0 or close_time <= open_time:
                     raise ValueError("kline timestamps are invalid")
+                if open_time > current_ms:
+                    raise ValueError("kline open time cannot be in the future")
+                if not _valid_kline_open_time(interval, open_time):
+                    raise ValueError("kline open time is not aligned to the requested interval")
                 expected_close_time = _expected_kline_close_time_ms(
                     interval, open_time
                 )
@@ -592,6 +623,7 @@ class BinanceUsdMMarketData:
                     "trades": _integer_value(row[8], "kline trade count"),
                     "taker_buy_base": _decimal(row[9], "taker buy base"),
                     "taker_buy_quote": _decimal(row[10], "taker buy quote"),
+                    "is_closed": close_time < current_ms,
                 }
                 if any(candle[field] <= 0 for field in ("open", "high", "low", "close")):
                     raise ValueError("kline OHLC prices must be positive")
@@ -619,12 +651,17 @@ class BinanceUsdMMarketData:
             interval_seconds = (
                 latest_row["close_time_ms"] - latest_row["open_time_ms"] + 1
             ) / 1000.0
-            latest_close_ms = latest_row["close_time_ms"]
-            latest_data_at = datetime.fromtimestamp(latest_close_ms / 1000, tz=timezone.utc)
+            if latest_row["is_closed"]:
+                latest_data_at = datetime.fromtimestamp(
+                    latest_row["close_time_ms"] / 1000, tz=timezone.utc
+                )
+            else:
+                # An in-progress candle is a live snapshot, not future-dated data.
+                latest_data_at = current_at
             self.health.record_success(
                 "klines",
                 symbol,
-                at=_utc(now),
+                at=current_at,
                 data_at=latest_data_at,
                 max_age_seconds=interval_seconds + 60.0,
             )
