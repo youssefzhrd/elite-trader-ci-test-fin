@@ -24,6 +24,76 @@ class AccountingLedgerTests(unittest.TestCase):
         self.addCleanup(ledger.close)
         return ledger
 
+    def test_executable_quantities_are_persisted_and_replayed(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="executable-open",
+            position_id="executable-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.7",
+            entry_price="100",
+            entry_fee="0.07",
+            stop_price="98",
+            requested_qty="1.29",
+            executable_qty="1.2",
+            requested_notional="129",
+        )
+        opened = ledger.get_event("executable-open")["payload"]
+        self.assertEqual(opened["requested_qty"], "1.29")
+        self.assertEqual(opened["executable_qty"], "1.2")
+        self.assertEqual(opened["unfilled_qty"], "0.59")
+
+        ledger.record_position_close(
+            event_id="executable-close",
+            position_id="executable-position",
+            qty="0.3",
+            exit_price="101",
+            exit_fee="0.015",
+            requested_qty="0.7",
+            executable_qty="0.7",
+            close_all=True,
+        )
+        closed = ledger.get_event("executable-close")["payload"]
+        self.assertEqual(closed["requested_qty"], "0.7")
+        self.assertEqual(closed["executable_qty"], "0.7")
+        self.assertEqual(closed["unfilled_qty"], "0.4")
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_executable_quantity_must_bound_actual_fill_and_requested_quantity(self):
+        ledger = self.make_ledger("100")
+        with self.assertRaisesRegex(LedgerValidationError, "executable_qty must be between"):
+            ledger.record_position_open(
+                event_id="bad-executable-open",
+                position_id="bad-executable-position",
+                symbol="BTCUSDT",
+                side="LONG",
+                qty="1",
+                entry_price="100",
+                requested_qty="1.2",
+                executable_qty="0.9",
+            )
+        ledger.record_position_open(
+            event_id="valid-executable-open",
+            position_id="valid-executable-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            requested_qty="1.2",
+            executable_qty="1.1",
+        )
+        with self.assertRaisesRegex(LedgerValidationError, "executable_qty must be between"):
+            ledger.record_position_close(
+                event_id="bad-executable-close",
+                position_id="valid-executable-position",
+                qty="0.5",
+                exit_price="101",
+                requested_qty="0.7",
+                executable_qty="0.8",
+            )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_partial_and_final_closes_reconcile_exactly(self):
         ledger = self.make_ledger("1000")
         ledger.record_position_open(
