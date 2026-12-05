@@ -52,10 +52,11 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Latest rules-aware simulator factory implementation commit: `0a586e0701cfb1e7cbb3b61677f29f00a8f36e17`.
 - Latest factory/atomic-refresh regression-test commit: `2d84e77fe3d0d372ed809c4d6da862ce762d0dad`.
 - Previous stale-rule protective-stop integration regression-test commit: `d8e03e82554e5b384ed248c71f1f99da1aff433f`.
-- Latest changed-market-filter dust regression-test commit: `71c269bb78102bf6e4c8e3cc2af8afa2f7eb4f28`.
-- Latest README residual-dust and close-position documentation commit: `4b753964d50f88be8214bad419cbaa903e321dc9`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47535275889
-- Run ID: `47535275889`
+- Latest close operator-action flag implementation commit: `95c78e2b05a6ebe7aa2b633c1fa2f0b919058dae`.
+- Latest operator-action regression-test commit: `aabe33dc30de9a9d12477170bde0b35a72d0f24f`.
+- Latest README operator-action documentation commit: `0f883e1f857e4728d7a4a2ac88aa23dbb41fc0bc`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47535415854
+- Run ID: `47535415854`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
 - 169 unit tests passed on each Python version.
@@ -137,6 +138,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - A rules-aware construction path now exists: `PaperExecutionSimulator.from_market_data(adapter, config)` requires `require_symbol_rules=True`, fetches one complete exchange-info snapshot, validates timestamps, and builds the simulator. `refresh_symbol_rules(adapter)` fetches and validates a replacement snapshot before atomically swapping the mapping; failed refreshes leave the prior mapping intact, which is still rejected once it exceeds its configured age. The README documents this wiring.
 - End-to-end adapter-to-engine regression now proves that stale symbol rules block a protective-stop close while the stop latch persists; after a successful exchange-info refresh, the latched exit completes even after the mark price rebounds. This validates the refresh recovery path without weakening the stop latch.
 - A second integration regression changes `MARKET_LOT_SIZE` while a position is open: the close is rounded down to the new step, the remaining 0.03 is below the new 0.1 minimum and is rejected, and the protective-stop latch remains set. No round-up or over-close occurs.
+- `PaperEngineResult.operator_action_required` is now set for close rejections caused by below-minimum quantity or notional, allowing a UI to distinguish residual-dust cases from refreshable market-data failures.
 - Binance USD-M's current public trade docs describe `closePosition=true` only for conditional `STOP_MARKET`/`TAKE_PROFIT_MARKET` close-all orders and prohibit combining it with `quantity` or `reduceOnly`. The docs do not explicitly state that this bypasses all market filters, so no such bypass is implemented.
 - Keep paper-only safeguards and all risk/accounting invariants intact as work proceeds.
 
@@ -145,7 +147,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. The full adapter-to-engine path is tested; stale rules block a latched protective-stop exit and a successful refresh restores execution. Changed market-lot rules are also tested: the simulator closes only the valid step-rounded portion, leaves a below-minimum residual open, and preserves the stop latch rather than rounding up or over-closing. The README documents the 12-hour refresh cadence and Binance's documented close-position constraints. Next assess how the full application should surface residual-dust/operator-action states and design any emergency close path only from verified exchange behavior; do not bypass filters speculatively.
+4. Residual dust is now surfaced through `operator_action_required` on blocked close results. Next complete the operator-action classification for unavailable/delisted symbol rules and review whether all close-block reasons are accurately categorized; do not bypass filters speculatively.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
