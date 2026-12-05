@@ -208,6 +208,13 @@ class PaperTradingEngineTests(unittest.TestCase):
         # The exchange changes its market lot step while the position is open.
         client.step = "0.1"
         execution.refresh_symbol_rules(adapter)
+        diagnostic = engine.execution_health(
+            {"BTCUSDT": "100"}, now=datetime.now(timezone.utc)
+        )
+        self.assertEqual(diagnostic["operator_action_count"], 1)
+        self.assertEqual(diagnostic["positions"][0]["executable_close_qty"], "0.1")
+        self.assertEqual(diagnostic["positions"][0]["residual_qty"], "0.03")
+        self.assertTrue(diagnostic["positions"][0]["operator_action_required"])
         trigger_at = datetime.now(timezone.utc)
         first = engine.process_protective_stops(
             mark_prices={"BTCUSDT": "97.5"},
@@ -228,9 +235,23 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(Decimal(residual["remaining_qty"]), Decimal("0.03"))
         self.assertEqual(residual["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
 
+        # Reopen the ledger; the dust and stop latch remain diagnosable across restart.
+        reopened_ledger = AccountingLedger(self.path, "paper-engine-account", "100")
+        self.addCleanup(reopened_ledger.close)
+        reopened_engine = PaperTradingEngine(reopened_ledger, RiskGovernor(), execution)
+        restarted_diagnostic = reopened_engine.execution_health(
+            {"BTCUSDT": "99.5"}, now=datetime.now(timezone.utc)
+        )
+        self.assertEqual(restarted_diagnostic["operator_action_count"], 1)
+        self.assertEqual(restarted_diagnostic["positions"][0]["residual_qty"], "0.03")
+        self.assertEqual(
+            restarted_diagnostic["positions"][0]["stop_reason"],
+            "PROTECTIVE_STOP_TRIGGERED",
+        )
+
         # The remaining dust is below the new market minimum; never round it up or over-close.
         rebound_at = datetime.now(timezone.utc)
-        second = engine.process_protective_stops(
+        second = reopened_engine.process_protective_stops(
             mark_prices={"BTCUSDT": "99.5"},
             books_by_symbol={
                 "BTCUSDT": self.make_book(
@@ -246,10 +267,10 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertFalse(second[0].accepted)
         self.assertEqual(second[0].reason, "BELOW_MINIMUM_QUANTITY")
         self.assertTrue(second[0].operator_action_required)
-        residual = ledger.snapshot({"BTCUSDT": "99.5"})["open_positions"][0]
+        residual = reopened_ledger.snapshot({"BTCUSDT": "99.5"})["open_positions"][0]
         self.assertEqual(Decimal(residual["remaining_qty"]), Decimal("0.03"))
         self.assertEqual(residual["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
-        self.assertTrue(ledger.verify_integrity())
+        self.assertTrue(reopened_ledger.verify_integrity())
 
     def test_adapter_factory_stale_rules_latch_protective_stop_until_refresh(self):
         class PublicExchangeInfoClient:
