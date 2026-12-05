@@ -184,6 +184,60 @@ class AccountingLedgerTests(unittest.TestCase):
             )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_late_funding_after_full_close_is_allocated_and_replayable(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="open-late-funding",
+            position_id="position-late-funding",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="10",
+            entry_fee="0.01",
+            occurred_at="2026-12-01T00:00:00Z",
+        )
+        ledger.record_position_close(
+            event_id="close-late-funding",
+            position_id="position-late-funding",
+            qty="1",
+            exit_price="11",
+            exit_fee="0.01",
+            occurred_at="2026-12-01T01:00:00Z",
+        )
+
+        self.assertTrue(ledger.record_funding(
+            event_id="delayed-funding",
+            position_id="position-late-funding",
+            amount="0.25",
+            occurred_at="2026-12-01T00:30:00Z",
+        ))
+        self.assertFalse(ledger.record_funding(
+            event_id="delayed-funding",
+            position_id="position-late-funding",
+            amount="0.25",
+            occurred_at="2026-12-01T00:30:00Z",
+        ))
+        snapshot = ledger.snapshot({})
+        self.assertEqual(snapshot["cash"], "100.23")
+        self.assertEqual(snapshot["realized_net_pnl"], "0.23")
+        self.assertTrue(ledger.verify_integrity())
+
+        with self.assertRaises(LedgerValidationError):
+            ledger.record_funding(
+                event_id="funding-after-close",
+                position_id="position-late-funding",
+                amount="0.10",
+                occurred_at="2026-12-01T01:00:00.000001Z",
+            )
+        with self.assertRaises(LedgerValidationError):
+            ledger.record_funding(
+                event_id="funding-before-open",
+                position_id="position-late-funding",
+                amount="0.10",
+                occurred_at="2026-11-30T23:59:59Z",
+            )
+        self.assertTrue(ledger.verify_integrity())
+
     def test_entry_fee_cannot_overdraw_account_cash(self):
         ledger = self.make_ledger("0.05")
         with self.assertRaises(LedgerValidationError):
