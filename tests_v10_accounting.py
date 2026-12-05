@@ -253,6 +253,71 @@ class AccountingLedgerTests(unittest.TestCase):
             )
         self.assertTrue(ledger.verify_integrity())
 
+    def test_delayed_funding_reconciles_across_partial_and_full_closes(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="open-partial-funding",
+            position_id="position-partial-funding",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="2",
+            entry_price="10",
+            entry_fee="0.02",
+            occurred_at="2026-12-01T00:00:00Z",
+        )
+        ledger.record_position_close(
+            event_id="partial-close-before-late-funding",
+            position_id="position-partial-funding",
+            qty="1",
+            exit_price="11",
+            exit_fee="0.01",
+            occurred_at="2026-12-01T01:00:00Z",
+        )
+
+        # The later funding timestamp arrives first; the older event is delayed.
+        ledger.record_funding(
+            event_id="funding-after-partial-close",
+            position_id="position-partial-funding",
+            amount="0.10",
+            occurred_at="2026-12-01T01:30:00Z",
+        )
+        ledger.record_funding(
+            event_id="funding-delayed-before-partial-close",
+            position_id="position-partial-funding",
+            amount="0.20",
+            occurred_at="2026-12-01T00:30:00Z",
+        )
+        ledger.record_position_close(
+            event_id="final-close-partial-funding",
+            position_id="position-partial-funding",
+            qty="1",
+            exit_price="12",
+            exit_fee="0.01",
+            occurred_at="2026-12-01T02:00:00Z",
+        )
+        # A funding event for an in-lifetime timestamp may arrive after final close.
+        ledger.record_funding(
+            event_id="funding-delayed-after-final-close",
+            position_id="position-partial-funding",
+            amount="0.05",
+            occurred_at="2026-12-01T01:45:00Z",
+        )
+
+        snapshot = ledger.snapshot({})
+        self.assertEqual(snapshot["cash"], "103.31")
+        self.assertEqual(snapshot["realized_net_pnl"], "3.31")
+        self.assertEqual(snapshot["total_fees"], "0.04")
+        self.assertEqual(snapshot["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        recovered_snapshot = recovered.snapshot({})
+        self.assertEqual(recovered_snapshot["cash"], "103.31")
+        self.assertEqual(recovered_snapshot["realized_net_pnl"], "3.31")
+        self.assertEqual(recovered_snapshot["total_fees"], "0.04")
+        self.assertTrue(recovered.verify_integrity())
+
     def test_close_timestamp_cannot_precede_already_recorded_funding(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
