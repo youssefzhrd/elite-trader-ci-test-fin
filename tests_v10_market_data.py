@@ -983,7 +983,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertEqual(state["consecutive_failures"], 2)
 
     def test_funding_freshness_uses_exchange_funding_event_time(self):
-        stale_ms = self.client.now_ms - 3600000
+        stale_ms = self.client.now_ms - 9 * 3600000
         self.client.futures_funding_rate = lambda symbol, limit: [{
             "symbol": symbol,
             "fundingRate": "0.0001",
@@ -997,7 +997,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             state["last_data_at"],
             datetime.fromtimestamp(stale_ms / 1000, tz=timezone.utc).isoformat(),
         )
-        self.assertGreater(state["age_seconds"], 900)
+        self.assertGreater(state["age_seconds"], 8 * 3600)
         self.assertFalse(state["fresh"])
 
     def test_bulk_ticker_updates_each_symbol_health(self):
