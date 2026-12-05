@@ -168,9 +168,30 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
             page_limit=100,
             max_candles_per_symbol=100,
             now=now,
+            funding_events_by_symbol={
+                "BTCUSDT": [{
+                    "funding_time_ms": START + 51 * INTERVAL,
+                    "funding_rate": Decimal("0.001"),
+                    "mark_price": Decimal("100"),
+                }],
+                "ETHUSDT": [{
+                    "funding_time_ms": START + 51 * INTERVAL,
+                    "funding_rate": Decimal("0.001"),
+                    "mark_price": Decimal("100"),
+                }],
+            },
         )
         self.assertEqual(len(report.datasets), 2)
         self.assertEqual(report.replay_report.combined_trade_count, 2)
+        self.assertEqual(
+            [result.funding_event_count for result in report.replay_report.replay_results],
+            [1, 1],
+        )
+        self.assertTrue(all(
+            trade.funding == Decimal("-0.1")
+            for result in report.replay_report.replay_results
+            for trade in result.trades
+        ))
         self.assertFalse(report.replay_report.portfolio_simulated)
         self.assertEqual(len(report.replay_report.validation_report.results), 2)
         self.assertEqual(
@@ -184,6 +205,10 @@ class HistoricalKlineFetcherTests(unittest.TestCase):
         self.assertIn("actual_start_ms", artifact["datasets"][0])
         self.assertIn("actual_end_ms", artifact["datasets"][0])
         self.assertEqual(artifact["replay"]["combined_trade_count"], 2)
+        self.assertEqual(
+            artifact["replay"]["symbols"][0]["funding_event_count"], 1
+        )
+        self.assertIn("funding", artifact["replay"]["symbols"][0]["trades"][0])
         self.assertTrue(client.calls)
         self.assertFalse(hasattr(client, "futures_create_order"))
 

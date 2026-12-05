@@ -1074,3 +1074,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Actual-coverage metadata verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47571626920 completed successfully. Python 3.12 and Python 3.15 each passed all 463 tests; both 25/25 concurrency stress loops passed.
 - The end-to-end JSON artifact now records requested and actual historical coverage boundaries separately. No regressions were found.
 - Coverage metadata commit: `7337483cab8597a6d4ec7f578d3fcc5659cc7ce3`.
+
+
+## Continuation checkpoint — historical funding settlement support in replay — 2026-12-05
+- Extended `OHLCVReplayRunner` to accept validated historical funding events (funding timestamp, rate, and mark price). Events must align to a candle open, be unique and chronological, and have bounded finite rates and positive marks.
+- Funding is applied only to positions carried into the settlement timestamp. Positive rates debit long positions and credit shorts; negative rates reverse the cash flow. Same-open entries are excluded.
+- Funding cash flow is included in net PnL and `StrategyTradeEvidence.funding`; it is separately exposed in `ReplayTrade` and the research JSON artifact. The replay report records the event count and assumptions.
+- `ReplayResearchRunner.run_many` and `HistoricalResearchJob.run` now accept per-symbol funding event maps so a caller can feed historical settlement data into the combined walk-forward report.
+- Added tests for long debits, short credits, same-open exclusion, alignment/order validation, and end-to-end JSON output carrying funding.
+- Next: verify both interpreter suites, then add public historical funding-rate ingestion so the end-to-end job can retrieve settlement events instead of requiring caller-supplied events.

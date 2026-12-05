@@ -229,3 +229,10 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - The report explicitly identifies the simulation as independent symbol replay, not a shared-capital portfolio backtest. Insufficient samples remain insufficient; the job cannot promote strategies or submit orders.
 
 - Dataset provenance also reports actual first-open and last-closed timestamps separately from the requested window, so consumers can distinguish requested coverage from the candles actually returned.
+
+
+### Historical funding settlements in replay
+- `OHLCVReplayRunner.run` accepts optional historical funding events with timestamp, funding rate, and mark price. Funding is applied only when the settlement timestamp aligns exactly with a candle open and the position was already open before that timestamp.
+- Positive funding rates debit longs and credit shorts; negative rates reverse the cash flow. Funding is included in trade net PnL and the `StrategyTradeEvidence.funding` field, separately from trading fees and gross trading PnL.
+- Misaligned, duplicate, out-of-order, non-finite, or unreasonable funding events are rejected. Same-open entries do not receive a funding charge/credit.
+- Historical ingestion can supply funding events to `HistoricalResearchJob.run(funding_events_by_symbol=...)`; funding is not silently assumed to be zero when callers have settlement data available.

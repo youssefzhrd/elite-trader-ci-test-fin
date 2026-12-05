@@ -45,6 +45,7 @@ class ReplayTrade:
     exit_reason: str
     gross_pnl: Decimal
     fees: Decimal
+    funding: Decimal
     slippage_cost: Decimal
 
 
@@ -55,6 +56,7 @@ class ReplayResult:
     symbol: str
     timeframe: str
     candle_count: int
+    funding_event_count: int
     evaluated_bar_count: int
     strategy_ids: tuple[str, ...]
     trades: tuple[ReplayTrade, ...]
@@ -79,6 +81,7 @@ class _OpenTrade:
     risk_amount: Decimal
     entry_fee: Decimal
     entry_slippage_cost: Decimal
+    funding_cash_flow: Decimal = Decimal("0")
 
 
 def _d(value: Any, field: str) -> Decimal:
@@ -231,11 +234,14 @@ class OHLCVReplayRunner:
         symbol: str,
         timeframe: str,
         initial_regime: Optional[RegimeAssessment] = None,
+        funding_events: Optional[Any] = None,
     ) -> ReplayResult:
         if not isinstance(symbol, str) or not symbol.strip():
             raise ReplayInputError("symbol must be non-empty")
         symbol = symbol.strip().upper()
         normalized = self._normalize_candles(candles, timeframe)
+        funding = self._normalize_funding_events(funding_events, normalized)
+        funding_index = 0
         self._active_symbol = symbol
         self._active_timeframe = timeframe
         open_trades: dict[str, _OpenTrade] = {}
@@ -246,6 +252,18 @@ class OHLCVReplayRunner:
 
         for index in range(self.min_warmup_candles - 1, len(normalized)):
             candle = normalized[index]
+
+            # Funding settles at candle open. Only positions carried into that
+            # timestamp are charged/credited; same-open entries are excluded.
+            while funding_index < len(funding) and funding[funding_index]["funding_time_ms"] <= candle["open_time_ms"]:
+                event = funding[funding_index]
+                for position in open_trades.values():
+                    if position.entry_time_ms < event["funding_time_ms"]:
+                        signed_qty = position.quantity if position.direction == "LONG" else -position.quantity
+                        position.funding_cash_flow += -(
+                            signed_qty * event["mark_price"] * event["funding_rate"]
+                        )
+                funding_index += 1
 
             # Positions are evaluated against the current completed bar before new signals.
             for strategy_id, position in tuple(open_trades.items()):
@@ -345,7 +363,7 @@ class OHLCVReplayRunner:
             "fees": format(self.taker_fee_rate, "f"),
             "slippage_bps_per_side": format(self.slippage_bps, "f"),
             "notional_usdt": format(self.notional_usdt, "f"),
-            "funding": "not modeled; must be added from historical settlement data",
+            "funding": "historical settlement events applied at candle opens when aligned; omitted when no events supplied",
             "liquidation": "not modeled; leverage/liquidation is outside this replay",
             "portfolio": "each strategy has at most one concurrent position; no shared portfolio sizing",
         })
@@ -355,7 +373,12 @@ class OHLCVReplayRunner:
         ], separators=(",", ":")).encode()).hexdigest()
         report_payload = {
             "model": REPLAY_MODEL_VERSION, "symbol": symbol, "timeframe": timeframe,
-            "data": data_fingerprint, "strategies": tuple(self.registry.definitions),
+            "data": data_fingerprint,
+            "funding": [
+                (item["funding_time_ms"], format(item["funding_rate"], "f"), format(item["mark_price"], "f"))
+                for item in funding
+            ],
+            "strategies": tuple(self.registry.definitions),
             "assumptions": dict(assumptions),
             "trades": [(x.evidence.position_id, format(x.evidence.net_pnl, "f")) for x in completed],
         }
@@ -365,11 +388,41 @@ class OHLCVReplayRunner:
         return ReplayResult(
             report_id=report_id, model_version=REPLAY_MODEL_VERSION,
             symbol=symbol, timeframe=timeframe, candle_count=len(normalized),
+            funding_event_count=len(funding),
             evaluated_bar_count=evaluated, strategy_ids=tuple(self.registry.definitions),
             trades=tuple(completed), skipped_signals=skipped,
             open_at_end_count=0, assumptions=assumptions,
             data_fingerprint=data_fingerprint,
         )
+
+    @staticmethod
+    def _normalize_funding_events(events: Any, candles: tuple[dict, ...]) -> tuple[dict[str, Any], ...]:
+        if events is None:
+            return ()
+        if not isinstance(events, (list, tuple)):
+            raise ReplayInputError("funding_events must be a list or tuple")
+        candle_opens = {item["open_time_ms"] for item in candles}
+        parsed = []
+        previous = None
+        for index, event in enumerate(events):
+            if not isinstance(event, Mapping) or set(event) != {"funding_time_ms", "funding_rate", "mark_price"}:
+                raise ReplayInputError(f"funding event {index} must contain funding_time_ms, funding_rate, and mark_price")
+            timestamp = event["funding_time_ms"]
+            if isinstance(timestamp, bool) or not isinstance(timestamp, int) or timestamp not in candle_opens:
+                raise ReplayInputError("funding timestamps must align exactly to a candle open in the replay window")
+            if previous is not None and timestamp <= previous:
+                raise ReplayInputError("funding events must be strictly chronological and unique")
+            rate = _d(event["funding_rate"], "funding rate")
+            mark = _d(event["mark_price"], "funding mark price")
+            if abs(rate) > Decimal("0.05") or mark <= 0:
+                raise ReplayInputError("funding rate or mark price is outside accepted bounds")
+            parsed.append({
+                "funding_time_ms": timestamp,
+                "funding_rate": rate,
+                "mark_price": mark,
+            })
+            previous = timestamp
+        return tuple(parsed)
 
     def _close(self, position: _OpenTrade, raw_exit: Decimal, exit_time_ms: int,
                reason: str, output: list[ReplayTrade]) -> None:
@@ -386,7 +439,7 @@ class OHLCVReplayRunner:
         exit_fee = exit_price * position.quantity * self.taker_fee_rate
         fees = position.entry_fee + exit_fee
         slippage = position.entry_slippage_cost + abs(exit_price - raw_exit) * position.quantity
-        net = gross - fees
+        net = gross - fees + position.funding_cash_flow
         position_id = hashlib.sha256(
             f"{self._active_symbol}|{self._active_timeframe}|{position.strategy_id}|{position.entry_time_ms}|{exit_time_ms}|{position.entry}".encode()
         ).hexdigest()[:32]
@@ -394,7 +447,7 @@ class OHLCVReplayRunner:
             position_id=position_id, strategy_id=position.strategy_id,
             strategy_family=position.family, symbol="", timeframe="", regime="",
             closed_at=_iso(exit_time_ms), net_pnl=net, gross_pnl=gross,
-            fees=fees, funding=Decimal("0"), risk_amount=position.risk_amount,
+            fees=fees, funding=position.funding_cash_flow, risk_amount=position.risk_amount,
             net_r=net / position.risk_amount,
         )
         # Replace the blank grouping keys with the replay's exact market identity.
@@ -405,7 +458,8 @@ class OHLCVReplayRunner:
             evidence=evidence, entry_time_ms=position.entry_time_ms,
             exit_time_ms=exit_time_ms, entry_price=position.entry,
             exit_price=exit_price, quantity=position.quantity,
-            exit_reason=reason, gross_pnl=gross, fees=fees, slippage_cost=slippage,
+            exit_reason=reason, gross_pnl=gross, fees=fees,
+            funding=position.funding_cash_flow, slippage_cost=slippage,
         ))
 
 
@@ -442,15 +496,29 @@ class ReplayResearchRunner:
         datasets: Mapping[str, Any],
         *,
         timeframe: str,
+        funding_by_symbol: Optional[Mapping[str, Any]] = None,
     ) -> ReplayResearchReport:
         if not isinstance(datasets, Mapping) or not datasets:
             raise ReplayInputError("datasets must be a non-empty symbol-to-candles mapping")
         normalized_symbols = [str(symbol).strip().upper() for symbol in datasets]
         if any(not symbol for symbol in normalized_symbols) or len(set(normalized_symbols)) != len(normalized_symbols):
             raise ReplayInputError("dataset symbols must be non-empty and unique after normalization")
+        funding_map: dict[str, Any] = {}
+        if funding_by_symbol is not None:
+            if not isinstance(funding_by_symbol, Mapping):
+                raise ReplayInputError("funding_by_symbol must be a symbol-to-events mapping")
+            for raw_symbol, events in funding_by_symbol.items():
+                normalized_symbol = str(raw_symbol).strip().upper()
+                if normalized_symbol not in normalized_symbols or normalized_symbol in funding_map:
+                    raise ReplayInputError("funding_by_symbol contains an unknown or duplicate symbol")
+                funding_map[normalized_symbol] = events
         results = tuple(
-            self.replay_runner.run(datasets[raw_symbol], symbol=str(raw_symbol).strip().upper(),
-                                   timeframe=timeframe)
+            self.replay_runner.run(
+                datasets[raw_symbol],
+                symbol=str(raw_symbol).strip().upper(),
+                timeframe=timeframe,
+                funding_events=funding_map.get(str(raw_symbol).strip().upper()),
+            )
             for raw_symbol in sorted(datasets, key=lambda item: str(item).strip().upper())
         )
         evidence = tuple(

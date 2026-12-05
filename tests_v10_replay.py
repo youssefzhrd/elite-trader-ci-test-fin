@@ -137,6 +137,71 @@ class OHLCVReplayRunnerTests(unittest.TestCase):
         ]
         self.assertEqual(len(ids), len(set(ids)))
 
+    def test_positive_funding_is_charged_to_long_positions(self):
+        rows = candles()
+        funding = [{
+            "funding_time_ms": rows[51]["open_time_ms"],
+            "funding_rate": Decimal("0.001"),
+            "mark_price": Decimal("100"),
+        }]
+        no_funding = runner(taker_fee_rate="0", slippage_bps="0").run(
+            rows, symbol="BTCUSDT", timeframe="5m"
+        )
+        with_funding = runner(taker_fee_rate="0", slippage_bps="0").run(
+            rows, symbol="BTCUSDT", timeframe="5m", funding_events=funding
+        )
+        self.assertEqual(with_funding.trades[0].funding, Decimal("-0.1"))
+        self.assertEqual(
+            with_funding.trades[0].evidence.net_pnl,
+            no_funding.trades[0].evidence.net_pnl - Decimal("0.1"),
+        )
+
+    def test_positive_funding_is_credited_to_short_positions(self):
+        def always_short(context, regime):
+            return "SHORT", Decimal("0.8"), ("TEST_SHORT",)
+        registry = StrategyRegistry([
+            StrategyDefinition("test_always_short", "1", always_short, family="test")
+        ])
+        rows = candles()
+        funding = [{
+            "funding_time_ms": rows[51]["open_time_ms"],
+            "funding_rate": Decimal("0.001"),
+            "mark_price": Decimal("100"),
+        }]
+        result = OHLCVReplayRunner(
+            registry=registry, taker_fee_rate="0", slippage_bps="0"
+        ).run(rows, symbol="BTCUSDT", timeframe="5m", funding_events=funding)
+        self.assertEqual(result.trades[0].funding, Decimal("0.1"))
+        self.assertEqual(result.trades[0].evidence.funding, Decimal("0.1"))
+
+    def test_funding_at_entry_open_is_not_applied_to_a_new_position(self):
+        rows = candles()
+        funding = [{
+            "funding_time_ms": rows[50]["open_time_ms"],
+            "funding_rate": Decimal("0.001"),
+            "mark_price": Decimal("100"),
+        }]
+        result = runner(taker_fee_rate="0", slippage_bps="0").run(
+            rows, symbol="BTCUSDT", timeframe="5m", funding_events=funding
+        )
+        self.assertEqual(result.trades[0].funding, Decimal("0"))
+
+    def test_funding_events_must_align_to_candle_open_and_be_ordered(self):
+        rows = candles()
+        bad = [{
+            "funding_time_ms": rows[51]["open_time_ms"] + 1,
+            "funding_rate": Decimal("0.001"),
+            "mark_price": Decimal("100"),
+        }]
+        with self.assertRaises(ReplayInputError):
+            runner().run(rows, symbol="BTCUSDT", timeframe="5m", funding_events=bad)
+        duplicate = [
+            {"funding_time_ms": rows[51]["open_time_ms"], "funding_rate": Decimal("0"), "mark_price": Decimal("100")},
+            {"funding_time_ms": rows[51]["open_time_ms"], "funding_rate": Decimal("0"), "mark_price": Decimal("100")},
+        ]
+        with self.assertRaises(ReplayInputError):
+            runner().run(rows, symbol="BTCUSDT", timeframe="5m", funding_events=duplicate)
+
     def test_candle_gap_is_rejected(self):
         rows = candles()
         rows[55]["open_time_ms"] += INTERVAL_MS

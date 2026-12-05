@@ -241,6 +241,7 @@ class HistoricalResearchReport:
                         "report_id": result.report_id,
                         "data_fingerprint": result.data_fingerprint,
                         "trade_count": len(result.trades),
+                        "funding_event_count": result.funding_event_count,
                         "assumptions": dict(result.assumptions),
                         "trades": [
                             {
@@ -255,6 +256,7 @@ class HistoricalResearchReport:
                                 "exit_reason": trade.exit_reason,
                                 "gross_pnl": format(trade.gross_pnl, "f"),
                                 "fees": format(trade.fees, "f"),
+                                "funding": format(trade.funding, "f"),
                                 "slippage_cost": format(trade.slippage_cost, "f"),
                                 "net_pnl": format(trade.evidence.net_pnl, "f"),
                                 "risk_amount": format(trade.evidence.risk_amount, "f"),
@@ -324,6 +326,7 @@ class HistoricalResearchJob:
         page_limit: int = 1500,
         max_candles_per_symbol: int = 100_000,
         now: Optional[datetime] = None,
+        funding_events_by_symbol: Optional[Mapping[str, Any]] = None,
     ) -> HistoricalResearchReport:
         if not isinstance(symbols, (list, tuple)) or not symbols:
             raise HistoricalDataError("symbols must be a non-empty list or tuple")
@@ -345,6 +348,7 @@ class HistoricalResearchJob:
         replay = self.replay_research.run_many(
             {item.symbol: item.candles for item in datasets},
             timeframe=timeframe,
+            funding_by_symbol=funding_events_by_symbol,
         )
         payload = {
             "model_version": self.MODEL_VERSION,
