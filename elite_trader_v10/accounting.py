@@ -273,6 +273,13 @@ class AccountingLedger:
             return None
         return str(row["event_type"]), json.loads(row["payload_json"])
 
+    def _existing_event_timestamp(self, event_id: str) -> Optional[str]:
+        row = self._conn.execute(
+            "SELECT occurred_at FROM ledger_events WHERE event_id = ?",
+            (event_id,),
+        ).fetchone()
+        return str(row["occurred_at"]) if row is not None else None
+
     def _insert_event_locked(
         self,
         event_id: str,
@@ -367,6 +374,10 @@ class AccountingLedger:
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
                     if existing_type == "POSITION_OPENED" and existing_payload == payload:
+                        if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
+                            raise LedgerValidationError(
+                                "event_id was reused with a different entry timestamp"
+                            )
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
@@ -445,6 +456,10 @@ class AccountingLedger:
                     }
                     if (existing_type in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
                             and all(existing_payload.get(k) == v for k, v in duplicate_fields.items())):
+                        if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
+                            raise LedgerValidationError(
+                                "event_id was reused with a different close timestamp"
+                            )
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
