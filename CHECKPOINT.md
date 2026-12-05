@@ -374,3 +374,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550427203 — Python 3.12 and 3.15 each passed 241 tests and 25/25 concurrency stress repetitions.
 - Commits: audit query `0ba89ada343c7e03560f4461fd91d3ef887072bd`; tests `9cea807ace35ca825af805b6cb35872a27fb1f0d`; README `3616d90dde95332aaede663b620532d8f52fb201`.
 - Next: add tamper/replay tests for source-linked applications (wrong source symbol, altered source rate/mark/type, duplicate application under another ID) and validate that integrity replay rejects all such mutations. Then review accounting identities in a multi-position mixed funding scenario. Keep application explicit; do not enable automatic booking.
+
+
+## Latest continuation checkpoint — source-linked funding tamper/replay validation — 2026-12-05
+- Added replay regression tests that mutate a staged observation's funding rate, event mark price, and rate type after a source-linked position application, then rebuild the event hash chain. Replay rejects the mismatch between the immutable source record and the applied settlement metadata.
+- Added a wrong-source-symbol tampering test with a rebuilt hash chain; replay rejects the deterministic source ID/symbol mismatch.
+- Added a duplicate-application replay test that appends a second `FUNDING_APPLIED` event under a different event ID for the same source event and position. Replay rejects the duplicate source/position application even though the extra event has a valid hash-chain entry.
+- Latest verified code CI: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47550609463 — Python 3.12 and 3.15 each passed 244 tests and 25/25 concurrency stress repetitions.
+- Test commit: `b88436f665ade9c7d360780bd0619bfa12ebd139`.
+- Next: validate the full accounting identities in a multi-position scenario with mixed long/short positions, partial closes, multiple staged events, selected explicit applications, restart, and the read-only audit. Verify that realized PnL, cash, funding totals, equity, and total PnL all reconcile. Keep automatic funding booking disabled.
