@@ -88,10 +88,26 @@ class OrderBookSnapshot:
         mark_price: Any,
         captured_at: Optional[datetime] = None,
     ) -> "OrderBookSnapshot":
+        if not isinstance(payload, Mapping):
+            raise ValueError("order-book payload must be an object")
+
+        def parse_levels(name: str) -> tuple[BookLevel, ...]:
+            raw_levels = payload.get(name)
+            if not isinstance(raw_levels, (list, tuple)) or not raw_levels:
+                raise ValueError(f"order-book {name} must be a non-empty list")
+            parsed: list[BookLevel] = []
+            for index, level in enumerate(raw_levels):
+                if not isinstance(level, (list, tuple)) or len(level) != 2:
+                    raise ValueError(
+                        f"order-book {name} level {index} must contain price and quantity"
+                    )
+                parsed.append(BookLevel(level[0], level[1]))
+            return tuple(parsed)
+
         return cls(
             symbol=symbol,
-            bids=tuple(BookLevel(level[0], level[1]) for level in payload.get("bids", [])),
-            asks=tuple(BookLevel(level[0], level[1]) for level in payload.get("asks", [])),
+            bids=parse_levels("bids"),
+            asks=parse_levels("asks"),
             mark_price=_d(mark_price, "mark_price"),
             captured_at=_utc(captured_at),
         )
