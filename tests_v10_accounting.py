@@ -2798,6 +2798,78 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertTrue(ledger.latest_risk_state()["emergency_stop_latched"])
         self.assertTrue(ledger.verify_integrity())
 
+    def test_emergency_latch_cannot_clear_on_a_later_snapshot_without_approval(self):
+        ledger = self.make_ledger("100")
+        timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        latched = RiskGovernor(RiskConfig(
+            initial_balance="100", emergency_drawdown_pct="0.10",
+            max_daily_loss_pct="0.50",
+        ))
+        latched.update_equity("85", at=timestamp)
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-cross-time-latched", state=latched.state_dict()
+        ))
+
+        stale_instance = RiskGovernor(RiskConfig(
+            initial_balance="100", emergency_drawdown_pct="0.10",
+            max_daily_loss_pct="0.50",
+        ))
+        stale_instance.update_equity("95", at=timestamp + timedelta(seconds=1))
+        with self.assertRaisesRegex(
+            LedgerValidationError, "cannot be cleared without operator approval"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-cross-time-clear",
+                state=stale_instance.state_dict(),
+            )
+        self.assertTrue(ledger.latest_risk_state()["emergency_stop_latched"])
+
+    def test_lifetime_risk_peak_cannot_decrease_across_instances(self):
+        ledger = self.make_ledger("100")
+        timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        first = RiskGovernor()
+        first.update_equity("100", at=timestamp)
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-peak-first", state=first.state_dict()
+        ))
+
+        stale_instance = RiskGovernor(RiskConfig(initial_balance="90"))
+        stale_instance.update_equity("90", at=timestamp + timedelta(seconds=1))
+        with self.assertRaisesRegex(
+            LedgerValidationError, "lifetime peak equity cannot decrease"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-peak-regression",
+                state=stale_instance.state_dict(),
+            )
+
+    def test_daily_loss_pause_can_clear_only_on_positive_new_utc_day_baseline(self):
+        ledger = self.make_ledger("100")
+        config = RiskConfig(
+            initial_balance="100", emergency_drawdown_pct="0.50",
+            max_daily_loss_pct="0.10",
+        )
+        first = RiskGovernor(config)
+        first.update_equity(
+            "85", at=datetime(2026, 12, 5, 23, 59, tzinfo=timezone.utc)
+        )
+        self.assertTrue(first.daily_loss_paused)
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-daily-pause-first", state=first.state_dict()
+        ))
+
+        next_day = RiskGovernor(config)
+        next_day.update_equity(
+            "95", at=datetime(2026, 12, 6, 0, 1, tzinfo=timezone.utc)
+        )
+        self.assertFalse(next_day.daily_loss_paused)
+        self.assertEqual(next_day.daily_start_equity, Decimal("95"))
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-daily-pause-reset", state=next_day.state_dict()
+        ))
+        self.assertFalse(ledger.latest_risk_state()["daily_loss_paused"])
+        self.assertTrue(ledger.verify_integrity())
+
     def test_risk_state_schema_is_validated_before_append(self):
         ledger = self.make_ledger("100")
         missing_equity = RiskGovernor().state_dict()
