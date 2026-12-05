@@ -1109,3 +1109,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - This is still isolated historical simulation, not a live runtime, and does not touch the accounting ledger or paper engine. Depth/queue/market-impact/partial-fill limitations remain explicit.
 - Added tests for global slot limits, shared equity reconciliation, correlation rejection, risk budget rejection, funding cash flow, synchronized histories, and required correlation metadata.
 - Next: validate portfolio replay in CI and harden edge cases before wiring it into the research job and operator dashboard.
+
+- Shared-risk portfolio replay verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47573028245 completed successfully. Python 3.12 and Python 3.15 each passed all 478 tests; both 25/25 concurrency stress loops passed.
+- During validation, portfolio tests exposed a Decimal precision edge where maximum risk-sized notional could exceed the exact risk budget by a repeating-division fraction. PortfolioReplayRunner now requests a tiny downward sizing cushion while RiskGovernor remains the final approval authority. The equity reconciliation assertion uses a strict Decimal tolerance for unavoidable finite-context arithmetic.
+- Portfolio tests now verify shared slots, correlation caps, minimum-notional rejection, funding cashflow, synchronized candles, and ending-equity reconciliation.
+- Portfolio replay implementation commit: `170fa98234f2101b60ab6679ea6bc58896275e79`; risk-sizing precision correction: `616a737571d72f8802e87ebcad2c63d8bf0f1332`; verified test commit: `d88489749165f9827c97fae13d52d3393acc0737`.
