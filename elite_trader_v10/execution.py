@@ -402,7 +402,9 @@ class PaperExecutionSimulator:
         now = datetime.now(timezone.utc)
         validated: dict[str, SymbolTradingRules] = {}
         for symbol, rules in incoming.items():
-            normalized = str(symbol).upper()
+            if not isinstance(symbol, str) or not symbol.strip():
+                raise ValueError("exchange-info rules mapping contains an invalid symbol entry")
+            normalized = symbol.strip().upper()
             if not isinstance(rules, SymbolTradingRules) or normalized != rules.symbol:
                 raise ValueError("exchange-info rules mapping contains an invalid symbol entry")
             if normalized in validated:
