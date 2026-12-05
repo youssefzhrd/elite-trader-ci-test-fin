@@ -2230,7 +2230,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertFalse(ledger.latest_risk_state()["emergency_stop_latched"])
 
         ledger.close()
-        recovered = AccountingLedger(self.path, "paper-account")
+        recovered = AccountingLedger(self.path, "paper-engine-account")
         self.addCleanup(recovered.close)
         restored_engine = PaperTradingEngine(
             recovered, RiskGovernor(config), self.execution
