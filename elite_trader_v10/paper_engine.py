@@ -682,6 +682,7 @@ class PaperTradingEngine:
                     "BELOW_MINIMUM_QUANTITY",
                     "BELOW_MINIMUM_NOTIONAL",
                     "ABOVE_MAXIMUM_QUANTITY",
+                    "MARKET_FILTERS_INCOMPATIBLE",
                     "SYMBOL_RULES_UNAVAILABLE",
                     "SYMBOL_RULES_TIMESTAMP_MISSING",
                     "SYMBOL_RULES_TIMESTAMP_IN_FUTURE",
