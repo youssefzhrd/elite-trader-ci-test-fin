@@ -125,6 +125,41 @@ class RegimeEngineTests(unittest.TestCase):
         assessment = RegimeEngine().assess(MarketContextBuilder().build(cycle, item))
         self.assertEqual(assessment.primary_regime, "SIDEWAYS")
 
+    def test_breakout_requires_price_escape_and_volume_expansion(self):
+        candles = make_candles("bull")
+        candles[-1]["volume"] = Decimal("200")
+        cycle, item = make_cycle(candles=candles)
+        assessment = RegimeEngine().assess(MarketContextBuilder().build(cycle, item))
+        self.assertEqual(assessment.primary_regime, "BREAKOUT")
+        self.assertIn("BREAKOUT_UP", assessment.evidence)
+        self.assertIn("VOLUME_EXPANSION", assessment.evidence)
+
+    def test_exhaustion_requires_volume_and_rejection_evidence(self):
+        candles = make_candles("bull")
+        candles[-1].update({
+            "open": Decimal("114.5"),
+            "high": Decimal("116"),
+            "low": Decimal("112.8"),
+            "close": Decimal("113"),
+            "volume": Decimal("300"),
+        })
+        cycle, item = make_cycle(candles=candles)
+        assessment = RegimeEngine().assess(MarketContextBuilder().build(cycle, item))
+        self.assertEqual(assessment.primary_regime, "EXHAUSTION")
+        self.assertIn("LONG_WICK_REJECTION", assessment.evidence)
+
+    def test_confident_regime_change_is_marked_transitioning(self):
+        builder, engine = MarketContextBuilder(), RegimeEngine()
+        first_cycle, first_item = make_cycle(kind="bull")
+        first = engine.assess(builder.build(first_cycle, first_item))
+        next_cycle, next_item = make_cycle(
+            kind="bear", as_of=datetime(2026, 12, 5, 0, 5, tzinfo=timezone.utc)
+        )
+        changed = engine.assess(builder.build(next_cycle, next_item), previous=first)
+        self.assertEqual(changed.primary_regime, "BEAR_TREND")
+        self.assertEqual(changed.transition_state, "TRANSITIONING")
+        self.assertEqual(changed.previous_regime, "BULL_TREND")
+
     def test_unhealthy_context_is_uncertain(self):
         cycle, item = make_cycle(ready=False)
         assessment = RegimeEngine().assess(MarketContextBuilder().build(cycle, item))
