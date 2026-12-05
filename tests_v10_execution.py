@@ -42,6 +42,32 @@ class PaperExecutionTests(unittest.TestCase):
             fetched_at=self.now - timedelta(milliseconds=100),
         )
 
+    def assert_order_fill_allocation_reconciles(self, fill):
+        aggregate_by_price = {}
+        for item in fill.fills:
+            aggregate_by_price[item.price] = (
+                aggregate_by_price.get(item.price, Decimal("0")) + item.quantity
+            )
+        allocated_by_price = {}
+        for order in fill.order_fills:
+            for item in order.fills:
+                allocated_by_price[item.price] = (
+                    allocated_by_price.get(item.price, Decimal("0")) + item.quantity
+                )
+        self.assertEqual(allocated_by_price, aggregate_by_price)
+        self.assertEqual(
+            sum((order.filled_qty for order in fill.order_fills), Decimal("0")),
+            fill.filled_qty,
+        )
+        self.assertEqual(
+            sum((order.notional_usdt for order in fill.order_fills), Decimal("0")),
+            fill.notional_usdt,
+        )
+        self.assertEqual(
+            sum((order.fee_usdt for order in fill.order_fills), Decimal("0")),
+            fill.fee_usdt,
+        )
+
     def test_buy_walks_ask_depth_and_calculates_fee_and_slippage(self):
         config = ExecutionConfig(
             taker_fee_rate="0.001",
@@ -267,6 +293,7 @@ class PaperExecutionTests(unittest.TestCase):
             sum((order.fee_usdt for order in fill.order_fills), Decimal("0")),
             fill.fee_usdt,
         )
+        self.assert_order_fill_allocation_reconciles(fill)
 
     def test_chunking_partial_depth_consumes_one_shared_depth_budget(self):
         config = ExecutionConfig(
@@ -305,6 +332,7 @@ class PaperExecutionTests(unittest.TestCase):
             sum((order.fee_usdt for order in fill.order_fills), Decimal("0")),
             fill.fee_usdt,
         )
+        self.assert_order_fill_allocation_reconciles(fill)
 
     def test_chunking_leaves_unorderable_minimum_residual_explicit(self):
         config = ExecutionConfig(
