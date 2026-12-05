@@ -1121,7 +1121,11 @@ class AccountingLedger:
                     }
                     if (existing_type == "POSITION_STOP_UPDATED"
                             and all(existing_payload.get(k) == v for k, v in duplicate_payload.items())):
-                        if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
+                        if (
+                            occurred_at is not None
+                            and reason.strip() != "PROTECTIVE_STOP_TRIGGERED"
+                            and self._existing_event_timestamp(event_id) != timestamp
+                        ):
                             raise LedgerValidationError(
                                 "event_id was reused with a different stop-update timestamp"
                             )
