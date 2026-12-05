@@ -719,6 +719,9 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             "bids": [["100.20", "5"]],
             "asks": [["100.30", "6"]],
         }
+        self.client.futures_mark_price = lambda symbol: {
+            "symbol": symbol, "markPrice": "100.25", "time": stale_ms,
+        }
         book = self.adapter.get_order_book("BTCUSDT")
         self.assertEqual(
             book.captured_at,
