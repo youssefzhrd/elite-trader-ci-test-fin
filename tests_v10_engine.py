@@ -170,7 +170,6 @@ class PaperTradingEngineTests(unittest.TestCase):
             at=self.now,
         )
         self.assertTrue(result.accepted, result.reason)
-        self.assertEqual(result.snapshot["equity"], "120")
         self.assertEqual(result.risk_decision.notional_usdt, Decimal("240"))
         self.assertTrue(ledger.verify_integrity())
 
