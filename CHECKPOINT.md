@@ -1020,3 +1020,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Known model limits are explicit: no funding settlements, liquidation, queue priority, book depth, partial fills, market impact, shared portfolio risk/correlation, or partial take-profit. Historical replay is not proof of profitability.
 - Added tests for next-bar fills, costs, stop/target collisions, data-end close, malformed/gapped candles, deterministic fingerprints, and no look-ahead in the feature window.
 - Next: harden replay semantics and connect replay outputs to chronological validation/reporting, then add historical market-data ingestion and multi-symbol portfolio replay. Keep all of this isolated from live execution.
+
+- Initial replay CI verification: run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47570902972 completed successfully. Python 3.12 and Python 3.15 each passed all 450 tests; both 25/25 concurrency stress loops passed.
+- Replay regression coverage includes next-open entry, adverse slippage and fee deductions, stop-first same-bar collision, explicit data-end closure, malformed OHLC and candle-gap rejection, deterministic report/data fingerprints, and confirmation that strategy evaluators receive only the candle prefix available at signal time.
+- Implementation commit: `e8e7171139484179d700899c942223e89efb3b6b`.
+- Replay outputs are now directly shaped as `StrategyTradeEvidence` for the existing validator, but the replay engine does not yet run a portfolio-wide simulation or import historical funding settlements. Before relying on results, next work should stress-test edge cases (especially gap fills, short-side geometry, and final-candle exits), then add a validation-report wrapper and data ingestion provenance.
