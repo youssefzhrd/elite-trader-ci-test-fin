@@ -593,6 +593,10 @@ class AccountingLedger:
                     }
                     if (existing_type == "POSITION_STOP_UPDATED"
                             and all(existing_payload.get(k) == v for k, v in duplicate_payload.items())):
+                        if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
+                            raise LedgerValidationError(
+                                "event_id was reused with a different stop-update timestamp"
+                            )
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
@@ -660,6 +664,10 @@ class AccountingLedger:
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
                     if existing_type == "RISK_STATE_SNAPSHOT" and existing_payload == payload:
+                        if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
+                            raise LedgerValidationError(
+                                "event_id was reused with a different risk-state timestamp"
+                            )
                         self._conn.execute("ROLLBACK")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
