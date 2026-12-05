@@ -1,6 +1,6 @@
 # Elite Trader v10 — Session Checkpoint
 
-Checkpoint created: 2026-12-05
+Checkpoint refreshed: 2026-12-05
 
 ## Non-negotiable collaboration instruction
 **Do not ask the user to say “next” or “continue.”** Work continuously through the agreed roadmap within the active session:
@@ -21,31 +21,38 @@ This is a standing instruction, not a one-time request. It applies across future
 - Paper execution only. Public market data only. No API keys and no real orders.
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
 
-## Verified repository state at checkpoint
-- HEAD commit: `051e3d05351114b08b46dd7aa6ab4145ccc7ff72`
-- Commit message: `Evaluate exchange-timestamp freshness against matching test clock`
-- Latest workflow run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47476345028
-- Run ID: `47476345028`
+## Latest verified repository state
+- HEAD commit: `8fafd25fcb51884ce86754c2f72b74ebb236c57f`
+- Latest workflow run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47477569184
+- Run ID: `47477569184`
 - Result: completed successfully.
-- Python 3.12 and Python 3.15 matrix jobs passed.
-- 91 tests passed on each Python version.
-- 25-repeat concurrency stress test passed on both versions.
-- The prior test-clock mismatch was corrected by using the injected deterministic clock in the freshness test.
+- Python 3.12 and Python 3.15 jobs both passed.
+- 93 unit tests passed on each Python version.
+- 25/25 concurrency stress repetitions passed on each Python version.
 
-## Work already covered in the paper-core
+## Latest completed engineering fix
+Partial-close retries previously compared the caller's original requested quantity with the quantity actually filled. If a request for 2 units only filled 1, retrying the same request could incorrectly return `EVENT_ID_CONFLICT`.
+- Close ledger events now preserve requested quantity, actual filled quantity, unfilled remainder, and whether the original intent was “close all”.
+- Retry validation compares the original request intent while re-simulating the recorded filled quantity and checking execution price/fee.
+- Replay validates requested/filled/unfilled quantity consistency and the close-all flag.
+- Regression coverage verifies same-intent partial-close retry is idempotent and changed close-all intent conflicts without mutating the position.
+- Legacy close events remain replay-compatible through defaults for the newly optional payload fields.
+
+## Existing paper-core safeguards
 - Exchange-provided mark-price/open-interest timestamps are used for freshness checks; stale exchange data blocks entries.
 - Market-health snapshots combine bulk freshness and symbol-specific failures.
 - Risk governor rejects stale equity updates and persists/restores the accepted update timestamp.
 - Kline validation covers OHLC consistency, nonnegative volume/trades, taker-buy volume bounds, and chronological unique candle times.
 - Timestamp validation requires timezone-aware datetimes in relevant execution/market/risk paths.
-- Prior accounting/recovery/funding/idempotency and concurrency safeguards have been developed and tested; continue auditing edge cases rather than assuming completeness.
+- Accounting uses append-only events, hash-chain integrity checks, and projection replay validation.
+- Continue auditing funding, partial/full closure ordering, restart/replay, and execution-risk reconciliation rather than assuming completeness.
 
 ## Next engineering sequence
-Continue from the current public `main` state. Audit the accounting/execution boundary in small, evidence-led steps:
-1. Partial fills: book only actual filled quantity; maintain or safely release reservation for unfilled remainder; calculate fees only on actual fills; preserve weighted-average entry price.
-2. Partial/full close behavior: reconcile closed quantity, realized PnL, fees, funding, residual position, and risk reservation.
-3. Restart/replay: ensure the ledger reconstructs partial fills, positions, fees, funding, and reservations deterministically; duplicate fill IDs are idempotent and conflicting reuse is rejected.
-4. Funding events after partial/full closure and recovery allocation: verify event ordering and allocation against the position quantity actually eligible at the funding timestamp.
-5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus concurrency stress, fix failures, and verify the final run before claiming success.
+Continue from the current public `main` state. Keep changes small and evidence-led:
+1. Audit funding events around partial closes and full closes, including delayed/out-of-order delivery and event-time allocation.
+2. Verify restart/replay reconstructs funding totals, realized PnL, remaining quantities, and position lifetime consistently.
+3. Audit entry partial fills and how actual fill quantity, unfilled remainder, fee, and risk budget are persisted and reconciled.
+4. Check that simulated execution, risk reservations, fees, and ledger balances cannot drift after rejection, partial fill, retry, or restart.
+5. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
 
 Avoid unrelated refactors. Fetch current file contents and blob SHAs before editing. Commit sequentially and verify the resulting workflow run.
