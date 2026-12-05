@@ -702,12 +702,14 @@ class PaperTradingEngineTests(unittest.TestCase):
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
         recovered = restarted.process_protective_stops(
-            mark_prices={"BTCUSDT": "100.5"},
+            mark_prices={},
             books_by_symbol={"BTCUSDT": self.make_book(
                 bids=[("100.45", "10")], asks=[("100.55", "10")],
                 mark="100.5", captured_at=self.now + timedelta(milliseconds=100),
             )},
-            market_data_fresh=True,
+            # The mark feed is unavailable, but the already-latched exit can
+            # safely continue against this fresh executable order book.
+            market_data_fresh=False,
             at=self.now + timedelta(milliseconds=100),
         )
         self.assertEqual(len(recovered), 1)
