@@ -520,14 +520,13 @@ class PaperTradingEngine:
     ) -> list[PaperEngineResult]:
         if not isinstance(market_data_fresh, bool):
             raise ValueError("market_data_fresh must be a boolean")
-        if not market_data_fresh:
-            return [PaperEngineResult(False, "MARKET_DATA_STALE")]
         selected_symbols = (
             {str(symbol).upper() for symbol in symbols} if symbols is not None else None
         )
         marks = self._marks_with_book(mark_prices)
         books = {str(symbol).upper(): book for symbol, book in books_by_symbol.items()}
-        self.mark_to_market(marks, market_data_fresh=True, at=at)
+        if market_data_fresh:
+            self.mark_to_market(marks, market_data_fresh=True, at=at)
         snapshot = self.ledger.snapshot(marks)
         results: list[PaperEngineResult] = []
         for position in snapshot["open_positions"]:
@@ -537,6 +536,10 @@ class PaperTradingEngine:
             stop_raw = position.get("stop_price")
             mark_raw = marks.get(symbol)
             stop_latched = position.get("stop_reason") == "PROTECTIVE_STOP_TRIGGERED"
+            # A previously triggered exit no longer depends on the mark feed:
+            # a fresh executable book is sufficient to continue closing it.
+            if not market_data_fresh and not stop_latched:
+                continue
             if stop_raw is None:
                 results.append(PaperEngineResult(
                     False, "MISSING_PROTECTIVE_STOP", position_id=position["position_id"]
