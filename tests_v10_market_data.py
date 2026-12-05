@@ -191,6 +191,15 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symbol does not match"):
             self.adapter.get_mark_price("BTCUSDT")
 
+    def test_bulk_mark_price_rejects_nonpositive_symbol_instead_of_skipping_it(self):
+        self.client.futures_mark_price = lambda symbol=None: [
+            {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.client.now_ms},
+            {"symbol": "ETHUSDT", "markPrice": "0", "time": self.client.now_ms},
+        ]
+        with self.assertRaisesRegex(ValueError, "must be positive for ETHUSDT"):
+            self.adapter.get_mark_prices()
+        self.assertFalse(self.health.is_fresh("mark_price", "ETHUSDT", self.now))
+
     def test_bulk_mark_price_rejects_duplicate_symbols(self):
         self.client.futures_mark_price = lambda symbol=None: [
             {"symbol": "BTCUSDT", "markPrice": "100.25", "time": self.client.now_ms},
