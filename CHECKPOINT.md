@@ -1172,3 +1172,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 
 - Current follow-on branch: `fix/dashboard-consistent-snapshots`; prior paper handoff PR: https://github.com/youssefzhrd/elite-trader-ci-test-fin/pull/2; earlier engine atomicity PR: https://github.com/youssefzhrd/elite-trader-ci-test-fin/pull/1. All remain draft and unmerged pending final review/consolidation.
 - Next: consolidate the verified changes into one reviewable PR, then continue with operator API consistency, handoff concurrency across independent processes, and the actual Windows/iPhone application boundary. Keep paper-only safeguards unchanged.
+
+
+## Continuation checkpoint — journal request identity hardening — 2026-12-06
+- Tightened paper-handoff journal semantics: every request/result record must carry a non-empty engine event ID and use its exact deterministic event-ID prefix; malformed records fail closed.
+- The journal now rejects multiple durable request records claiming the same engine event ID, both during unresolved-state reads and inside the atomic reservation transaction.
+- Atomic reservation verifies the existing journal hash chain while holding its write reservation before deciding whether a new request may be inserted.
+- Added tests for duplicate engine-event request identities and malformed request records.
+- Verified commit `1e23f9d295aa49e5c88e1557f03a50d6bca13746` in CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47576278506: Python 3.12 and 3.15 compile/unit-test steps passed, and each passed 25/25 concurrency stress repetitions.
+- Next product boundary: design and implement a separate operator host without weakening the network-free trading-core guard; keep the host read-only by default, bind to loopback initially, require authenticated operator sessions, and expose no live-order route. Then build the shared Windows/iPhone operator UI and complete packaging, pairing, security, and device validation.
