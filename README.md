@@ -14,7 +14,7 @@ This is a **public, isolated CI test mirror**, not a release or runnable trading
 - A valid partial fill records its filled quantity, unfilled remainder, average price, notional, and fee. The unfilled remainder is not treated as an open position or a persistent order reservation.
 - Effective book age includes the configured assumed latency. Exchange transaction time is used for REST depth snapshots.
 - This is a deterministic paper model, not an exchange matching engine. It does not model queue priority, hidden liquidity, RPI liquidity, market impact beyond displayed depth, or actual network execution latency.
-- Exchange symbol filters are not yet integrated: price tick size, market quantity step/min/max, and minimum notional are not enforced. Simulated quantities/prices therefore are not guaranteed to satisfy current Binance symbol rules; this must be implemented and wired before treating fills as exchange-valid paper execution.
+- The public adapter parses active-symbol `PRICE_FILTER`, `MARKET_LOT_SIZE`, and `MIN_NOTIONAL` data into `SymbolTradingRules`. The simulator enforces price ticks, market quantity step/min/max, and minimum notional when the rules mapping is supplied. Set `ExecutionConfig(require_symbol_rules=True)` to fail closed when rules are missing. The mirror does not yet wire adapter results automatically into the engine or persist executable quantity separately in ledger events; do not treat a default simulator instance as exchange-filter compliant.
 
 ## Run tests
 ```bash
