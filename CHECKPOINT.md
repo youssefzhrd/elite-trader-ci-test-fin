@@ -869,3 +869,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Safety boundary: strategy research ideas are data, not executable code. No automatic strategy promotion, order submission, risk approval, or portfolio mutation is added.
 - Remaining major work: candidate aggregation/ranking; audited per-strategy evidence store; feature expansion; reproducible backtest and walk-forward validation; multiple-testing/overfitting controls; promotion/retirement governance; autonomous research agents; full product orchestration and apps.
 - Next engineering task: candidate aggregation across the extensible registry, with deduplication, correlation-aware ranking, explicit rejection records, and no risk approval bypass.
+
+- Extensible-registry verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47567117841 completed successfully. Python 3.12 and Python 3.15 each passed all 355 unit tests; both 25/25 concurrency stress repetitions passed.
+- The six initial strategy entries are explicitly documented as examples, while registry acceptance of new IDs/families, per-family lookup, catalog fingerprinting, hypothesis-only discovery, and non-execution behavior are regression tested.
+- Implementation commit: `fbf4b92243d648b67bba5f5146d1ec341c4eba5b`.
