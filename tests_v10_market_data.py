@@ -389,6 +389,56 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
             ):
                 self.adapter.get_funding_rate("BTCUSDT")
 
+    def test_funding_history_returns_stable_ordered_events_without_booking(self):
+        first = self.client.now_ms - 10000
+        second = self.client.now_ms
+        captured = {}
+        self.client.futures_funding_rate = lambda **kwargs: (
+            captured.update(kwargs) or [
+                {"symbol": kwargs["symbol"], "fundingRate": "0.0001",
+                 "markPrice": "100.25", "rateType": "Regular", "fundingTime": first},
+                {"symbol": kwargs["symbol"], "fundingRate": "-0.0002",
+                 "markPrice": "101.5", "rateType": "Special", "fundingTime": second},
+            ]
+        )
+        events = self.adapter.get_funding_history(
+            "btcusdt", start_time_ms=first, end_time_ms=second, limit=20
+        )
+        self.assertEqual(captured, {
+            "symbol": "BTCUSDT", "limit": 20,
+            "startTime": first, "endTime": second,
+        })
+        self.assertEqual([event["funding_time_ms"] for event in events], [first, second])
+        self.assertEqual(events[0]["event_id"], f"BTCUSDT:{first}")
+        self.assertEqual(events[1]["rate_type"], "Special")
+        self.assertEqual(events[1]["funding_mark_price"], Decimal("101.5"))
+        self.assertTrue(self.health.is_fresh("funding", "BTCUSDT", self.now))
+
+    def test_funding_history_rejects_duplicate_or_out_of_order_timestamps(self):
+        event = {
+            "symbol": "BTCUSDT", "fundingRate": "0.0001",
+            "markPrice": "100.25", "rateType": "Regular",
+            "fundingTime": self.client.now_ms - 10000,
+        }
+        for response in ([event, event], [dict(event, fundingTime=self.client.now_ms),
+                                         event]):
+            self.client.futures_funding_rate = (
+                lambda **kwargs, response=response: response
+            )
+            with self.assertRaisesRegex(ValueError, "unique ascending timestamps"):
+                self.adapter.get_funding_history("BTCUSDT")
+        self.assertFalse(self.health.is_fresh("funding", "BTCUSDT", self.now))
+
+    def test_funding_history_rejects_invalid_window_and_limit(self):
+        with self.assertRaisesRegex(ValueError, "cannot exceed"):
+            self.adapter.get_funding_history(
+                "BTCUSDT", start_time_ms=200, end_time_ms=100
+            )
+        with self.assertRaisesRegex(ValueError, "limit"):
+            self.adapter.get_funding_history("BTCUSDT", limit=1001)
+        with self.assertRaisesRegex(ValueError, "non-negative integer"):
+            self.adapter.get_funding_history("BTCUSDT", start_time_ms=True)
+
     def test_funding_rate_requires_positive_mark_price_and_documented_rate_type(self):
         valid = {
             "symbol": "BTCUSDT",
