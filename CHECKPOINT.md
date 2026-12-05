@@ -828,3 +828,7 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Added scanner regression tests for deterministic ranking, volume filters, incomplete universe coverage, per-symbol book/kline failures, unfinished candles, stale rules, and invalid inputs.
 - CI is now extended to compile and run `tests_v10_scanner.py` on Python 3.12 and 3.15 while retaining the 25-repeat concurrent-entry stress test.
 - Next: implement and test immutable per-symbol market-context records and versioned regime assessments on top of this scanner. Regime classification must remain advisory and cannot bypass the independent risk gate.
+
+- Verification after this scanner commit: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47565888770 completed successfully on Python 3.12 and Python 3.15. The suite now contains 323 tests per interpreter (314 existing plus 9 scanner tests); both 25/25 concurrency stress loops passed.
+- Scanner implementation commit: `12dd73bfef13a3d74cec157652ca17c6870efe6b`.
+- The scanner is only the first orchestration layer. It does not make strategy decisions or open paper positions. No live order path was introduced.

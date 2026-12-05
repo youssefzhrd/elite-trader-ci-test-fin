@@ -73,7 +73,7 @@ This is a **public, isolated CI test mirror**, not a release or runnable trading
 
 ## Run tests
 ```bash
-python -m unittest -v tests_v10_accounting tests_v10_risk tests_v10_execution tests_v10_engine tests_v10_market_data tests_v10_no_live_orders
+python -m unittest -v tests_v10_accounting tests_v10_risk tests_v10_execution tests_v10_engine tests_v10_market_data tests_v10_scanner tests_v10_no_live_orders
 ```
 
 Passing CI validates only these isolated unit tests. It does not establish profitability, production readiness, full v9.1 integration, or end-to-end operation.
