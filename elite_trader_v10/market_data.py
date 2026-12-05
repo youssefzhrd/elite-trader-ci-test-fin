@@ -291,6 +291,7 @@ class BinanceUsdMMarketData:
                 response = [response]
             result: dict[str, Decimal] = {}
             seen_symbols: set[str] = set()
+            parsed_timestamps: dict[str, datetime] = {}
             for item in response:
                 if not isinstance(item, Mapping):
                     raise ValueError("bulk mark-price item must be an object")
@@ -305,9 +306,13 @@ class BinanceUsdMMarketData:
                     raise ValueError(f"bulk mark-price value must be positive for {symbol}")
                 data_at = _exchange_timestamp(item.get("time"), "mark-price time")
                 result[symbol] = price
-                self.health.record_success("mark_price", symbol, data_at=data_at)
+                parsed_timestamps[symbol] = data_at
             if not result:
                 raise RuntimeError("Binance returned no usable mark prices")
+            # Treat a bulk snapshot atomically: no symbol is marked fresh until
+            # every returned item has passed validation.
+            for symbol, data_at in parsed_timestamps.items():
+                self.health.record_success("mark_price", symbol, data_at=data_at)
             return result
         except Exception as exc:
             self.health.record_failure("mark_price", exc)
