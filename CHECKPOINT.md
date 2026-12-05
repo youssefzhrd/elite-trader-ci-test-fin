@@ -111,11 +111,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Execution-context semantic value validation implementation commit: `89080e81642d3feb5c3fe9e183eb244742565871`.
 - Execution-context invalid config/filter regression-test commit: `0e94ba9dd952c1fadd5bea8530dbb1ddf8ac6557`.
 - README readable-context audit trail documentation commit: `f79c692bea82206d7b75594834029a5dc4a667a6`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47544211409
-- Run ID: `47544211409`
+- Latest bulk expected-symbol coverage implementation commit: `5e232a11ede95a7a4c50aa81a97aba4fb6682251`.
+- Latest bulk expected-symbol coverage regression-test commit: `a83bf9c82138515725953ed4449a955933435eb7`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47545030789
+- Run ID: `47545030789`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 200 unit tests passed on each Python version.
+- 203 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -178,6 +180,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - 24-hour ticker freshness uses the exchange-provided close time instead of local receive time.
 - Bulk mark-price and ticker responses reject duplicate symbols; bulk ticker validation is all-or-nothing before health freshness updates.
 - Bulk mark-price and 24-hour ticker timestamps are checked against one captured receive-time before any per-symbol freshness update; future-dated later items cannot partially mark earlier symbols fresh.
+- Bulk mark-price and 24-hour ticker methods accept an optional caller-owned `expected_symbols` universe. Missing expected symbols reject the entire batch before any symbol freshness is updated; additional returned symbols are preserved. Regression tests cover incomplete mark-price and ticker responses atomically.
 - Market-data health ignores out-of-order success responses and does not allow a receive-time-only success to erase a known exchange timestamp.
 - Future-dated timestamps, malformed raw order-book payloads, missing required exchange timestamps, mismatched symbols, duplicate data, fractional timestamps, and malformed bulk responses are rejected/fail closed.
 - Kline responses must be lists of exact 12-field rows; open/close times and trade counts must be integral; open/close times and close-time ordering must be valid.
@@ -201,8 +204,8 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Next engineering sequence
 Continue from the current public `main` state. Keep changes small and evidence-led:
-1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, aggregate-vs-per-order depth reconciliation, execution-policy/filter fingerprinting, and model-version bump checks are complete. The model-version bump regression confirms changing `paper-depth-v1` to `paper-depth-v2` conflicts even with unchanged config, filters, and fills. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Execution-context validation now checks decimal strings/ranges, exact integer and boolean types, uppercase symbol/status, tick/step positivity, price and quantity bound consistency, minimum notional, and that rules exist whenever the context requires them. Tests cover invalid booleans-as-integers, zero market step, and missing required rules. Latest CI: 201 tests on both Python versions and 25/25 concurrency repetitions. Next update README to document semantic validation of the human-readable execution context, then audit context/event symbol consistency and the close-path fingerprint tests.
-2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
+1. Multi-chunk partial-fill/restart, legacy retry, strict schema, fill-slice tampering, fee allocation, aggregate-vs-per-order depth reconciliation, execution-policy/filter fingerprinting, and model-version bump checks are complete. The model-version bump regression confirms changing `paper-depth-v1` to `paper-depth-v2` conflicts even with unchanged config, filters, and fills. The order-book input has no authoritative source/provenance field, so a market-data source version is intentionally not fingerprinted. Execution-context validation checks decimal strings/ranges, exact integer and boolean types, uppercase symbol/status, tick/step positivity, price and quantity bound consistency, minimum notional, and required rules. README semantic-validation documentation is complete at `ad1f966`. Context/event symbol consistency and close-path fingerprint tests remain part of the audit. Latest CI before the bulk-coverage change: 201 tests on both Python versions and 25/25 concurrency repetitions.
+2. Caller-owned expected-symbol coverage for bulk mark prices and 24-hour tickers is now implemented and regression-tested: missing expected symbols reject the entire batch atomically. Continue auditing order-book depth, slippage, malformed market-data payloads, and remaining response-completeness edge cases.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
 4. Per-order fill allocations are persisted as `execution_order_fills` in entry/exit events. Replay validates each order's requested/filled/unfilled quantities, price-level slices, VWAP, notional, and fee against aggregate accounting. Idempotent retries compare both chunk plans and per-order allocations; tampered fee replay is rejected. An engine integration test now covers a three-chunk entry and a partial-depth exit across those chunks, including per-order FILLED/PARTIAL/UNFILLED statuses, residual quantity, fee reconciliation, PnL identities, and ledger integrity. The initial test failure exposed outdated snapshot field names; corrected to canonical `realized_net_pnl` / `unrealized_net_pnl`, and accounting identities compare Decimals.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
