@@ -316,13 +316,33 @@ class PaperTradingEngine:
                 existing_event["event_type"] in ("POSITION_PARTIALLY_CLOSED", "POSITION_CLOSED")
                 and payload.get("position_id") == position_id
             )
-            # An explicit retry quantity must agree with the recorded executed quantity.
-            # The ledger remains the authority for the full event-content comparison.
-            same_quantity = (
-                quantity is None
-                or _fmt(_decimal(quantity, "close quantity")) == payload.get("qty")
+            recorded_qty = _decimal(payload.get("qty"), "recorded close quantity") if same_close else None
+            same_quantity = quantity is None or _decimal(quantity, "close quantity") == recorded_qty
+            opening = next(
+                (
+                    event["payload"] for event in self.ledger.events()
+                    if event["event_type"] == "POSITION_OPENED"
+                    and event["payload"].get("position_id") == position_id
+                ),
+                None,
+            ) if same_close else None
+            retry_side = (
+                "SELL" if opening and opening.get("side") == "LONG" else "BUY"
             )
-            if same_close and same_quantity:
+            retry_fill = (
+                self.execution.simulate_market_order(
+                    book=book, side=retry_side, quantity=recorded_qty, now=at
+                )
+                if same_close and opening and opening.get("symbol") == book.symbol
+                else None
+            )
+            same_execution = bool(
+                retry_fill and retry_fill.accepted
+                and retry_fill.filled_qty == recorded_qty
+                and retry_fill.average_price == _decimal(payload.get("exit_price"), "recorded exit price")
+                and retry_fill.fee_usdt == _decimal(payload.get("exit_fee"), "recorded exit fee")
+            )
+            if same_close and same_quantity and same_execution:
                 return PaperEngineResult(
                     True, "ALREADY_RECORDED", position_id=position_id,
                     snapshot=self.ledger.snapshot(marks),
