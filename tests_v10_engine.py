@@ -287,6 +287,22 @@ class PaperTradingEngineTests(unittest.TestCase):
         remaining = ledger.snapshot({"BTCUSDT": "100.5"})["open_positions"][0]
         self.assertEqual(Decimal(remaining["remaining_qty"]), Decimal("2"))
         self.assertEqual(remaining["stop_reason"], "PROTECTIVE_STOP_TRIGGERED")
+
+        # Once triggered, a fresh executable book is enough to continue closing;
+        # a missing mark feed must not cancel the already-latched exit.
+        third = engine.process_protective_stops(
+            mark_prices={},
+            books_by_symbol={"BTCUSDT": self.make_book(
+                bids=[("100.40", "4")], asks=[("100.60", "4")], mark="100.5",
+                captured_at=self.now + timedelta(milliseconds=200),
+            )},
+            market_data_fresh=True,
+            at=self.now + timedelta(milliseconds=200),
+        )
+        self.assertEqual(len(third), 1)
+        self.assertTrue(third[0].accepted, third[0].reason)
+        remaining = ledger.snapshot({"BTCUSDT": "100.5"})["open_positions"][0]
+        self.assertEqual(Decimal(remaining["remaining_qty"]), Decimal("1"))
         with self.assertRaisesRegex(Exception, "protective stop is triggered"):
             engine.update_stop(
                 event_id="forbidden-stop-change",
