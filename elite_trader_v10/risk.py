@@ -388,6 +388,9 @@ class RiskGovernor:
         current_equity = status.current_equity
         per_trade_budget = current_equity * self.config.risk_per_trade_pct
         portfolio_budget = current_equity * self.config.max_portfolio_stop_risk_pct
+        # The same positions feed both risk and leverage calculations; materialize
+        # generators once so the second pass cannot silently see an empty portfolio.
+        open_positions = tuple(open_positions)
         open_risk = self._open_risk_total(open_positions)
         open_notional = self._open_notional_total(open_positions)
         remaining_risk = portfolio_budget - open_risk
