@@ -194,13 +194,23 @@ def _ledger_atomic_entry(method):
     """Hold SQLite's cross-process write reservation through approval and entry commit."""
     @wraps(method)
     def wrapped(self, *args, **kwargs):
+        previous_state = None
         try:
             with self.ledger.atomic_write():
+                self._refresh_risk_state_from_ledger()
+                previous_state = self.risk.state_dict()
                 return method(self, *args, **kwargs)
         except Exception:
             # The outer transaction may have rolled back a risk snapshot written
-            # during pre-trade checks. Restore this engine to durable state.
-            self._refresh_risk_state_from_ledger()
+            # during pre-trade checks. Restore from the durable ledger, or from
+            # the exact pre-operation state when no snapshot existed yet.
+            persisted = self.ledger.latest_risk_state()
+            if persisted is not None:
+                self.risk.restore_state(persisted)
+                self._last_persisted_risk = self._durable_risk_fields(persisted)
+            elif previous_state is not None:
+                self.risk.restore_state(previous_state)
+                self._last_persisted_risk = None
             raise
     return wrapped
 
