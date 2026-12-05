@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import os
 import json
 from functools import wraps
 from decimal import Decimal, InvalidOperation
@@ -170,12 +171,32 @@ def _serialize_order_fills(order_fills: Any) -> Optional[list[dict[str, Any]]]:
     ]
 
 
+_SHARED_LEDGER_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+_SHARED_LEDGER_LOCKS_LOCK = threading.Lock()
+
+
+def _shared_ledger_lock(ledger: AccountingLedger) -> threading.RLock:
+    path = ledger.db_path
+    if path == ":memory:":
+        identity = f":memory:{id(ledger)}"
+    else:
+        identity = os.path.realpath(os.path.expanduser(path))
+    key = (identity, ledger.account_id)
+    with _SHARED_LEDGER_LOCKS_LOCK:
+        lock = _SHARED_LEDGER_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _SHARED_LEDGER_LOCKS[key] = lock
+        return lock
+
+
 def _engine_serialized(method):
-    """Serialize state-changing engine operations around shared ledger/risk snapshots."""
+    """Serialize portfolio checks and mutations across engines sharing one ledger."""
     @wraps(method)
     def wrapped(self, *args, **kwargs):
         with self._operation_lock:
-            return method(self, *args, **kwargs)
+            with _shared_ledger_lock(self.ledger):
+                return method(self, *args, **kwargs)
     return wrapped
 
 
