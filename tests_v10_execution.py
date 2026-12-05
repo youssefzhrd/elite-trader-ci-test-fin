@@ -177,6 +177,18 @@ class PaperExecutionTests(unittest.TestCase):
                 asks=[("99.9", "1")],
             )
 
+    def test_duplicate_price_levels_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "bid price levels must be unique"):
+            self.make_book(
+                bids=[("99.95", "1"), ("99.95", "2")],
+                asks=[("100.05", "10")],
+            )
+        with self.assertRaisesRegex(ValueError, "ask price levels must be unique"):
+            self.make_book(
+                bids=[("99.95", "10")],
+                asks=[("100.05", "1"), ("100.05", "2")],
+            )
+
     def test_raw_exchange_book_can_be_normalized(self):
         book = OrderBookSnapshot.from_raw(
             "BTCUSDT",
