@@ -51,12 +51,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - Previous mixed restart regression-test commit: `411ef2eb068306e5aac522304711fade4539eb9f`.
 - Latest rules-aware simulator factory implementation commit: `0a586e0701cfb1e7cbb3b61677f29f00a8f36e17`.
 - Latest factory/atomic-refresh regression-test commit: `2d84e77fe3d0d372ed809c4d6da862ce762d0dad`.
-- Latest README wiring documentation commit: `1d70b9d5d4500897b518649fb745ad9054511ca4`.
-- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47534835900
-- Run ID: `47534835900`
+- Latest stale-rule protective-stop integration regression-test commit: `d8e03e82554e5b384ed248c71f1f99da1aff433f`.
+- Latest README refresh-cadence documentation commit: `f676d66f01bb710ff6a375d9cd2e2eae7d7535c9`.
+- Latest CI run: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47535002704
+- Run ID: `47535002704`
 - Result: completed successfully.
 - Python 3.12 and Python 3.15 jobs both passed.
-- 167 unit tests passed on each Python version.
+- 168 unit tests passed on each Python version.
 - 25/25 concurrency stress repetitions passed on each Python version.
 
 ## Completed engineering work
@@ -133,6 +134,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 - The ledger now persists `executable_qty` separately for entry and exit events, validates `filled_qty <= executable_qty <= requested_qty`, and replay applies the same invariants while defaulting legacy events to their requested quantity. The engine passes the simulator's executable quantity into the ledger and idempotent retries re-simulate the recorded executable quantity.
 - Mixed integration regression covers a step-rounded entry, a partial close-all fill, process/ledger restart, and final close with integrity verification.
 - A rules-aware construction path now exists: `PaperExecutionSimulator.from_market_data(adapter, config)` requires `require_symbol_rules=True`, fetches one complete exchange-info snapshot, validates timestamps, and builds the simulator. `refresh_symbol_rules(adapter)` fetches and validates a replacement snapshot before atomically swapping the mapping; failed refreshes leave the prior mapping intact, which is still rejected once it exceeds its configured age. The README documents this wiring.
+- End-to-end adapter-to-engine regression now proves that stale symbol rules block a protective-stop close while the stop latch persists; after a successful exchange-info refresh, the latched exit completes even after the mark price rebounds. This validates the refresh recovery path without weakening the stop latch.
 - Keep paper-only safeguards and all risk/accounting invariants intact as work proceeds.
 
 ## Next engineering sequence
@@ -140,7 +142,7 @@ Continue from the current public `main` state. Keep changes small and evidence-l
 1. Continue mixed partial-fill/restart accounting checks and event-time/idempotency checks.
 2. Continue auditing order-book depth, slippage, and malformed market-data edge cases, including symbol coverage and response completeness.
 3. Verify premium-index and funding-history values are consumed with correct meaning when strategy/portfolio funding logic is added.
-4. Exchange-info parsing, freshness, simulator filter enforcement, engine preflight, executable-quantity ledger/replay, and a rules-aware simulator factory/atomic refresh are implemented and tested. Next validate the full adapter-to-engine path with realistic exchange-info fixtures, test stale-rule blocking and successful refresh recovery for entry/exit/protective-stop flows, and document the operational refresh cadence.
+4. The full adapter-to-engine path is tested with exchange-info fixtures; stale rules block a latched protective-stop exit, and a successful refresh restores execution without clearing the latch. The README documents startup loading and a 12-hour refresh cadence under a 24-hour maximum age. Next review symbol-rule edge cases and integration behavior for partial closes, changed filters while positions are open, and whether emergency exits need a separately safe reduce-only path.
 5. Continue verifying paper-only fail-closed behavior through restart and concurrency, including latched-stop recovery with missing mark data (now covered).
 6. Reconcile cash, realized/unrealized PnL, fees, funding, and marked exposure through additional mixed partial-fill scenarios.
 7. Add focused regression tests for confirmed gaps, run CI on Python 3.12 and 3.15 plus 25 concurrency stress repetitions, fix failures, and verify the final run before claiming success.
