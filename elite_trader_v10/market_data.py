@@ -198,36 +198,72 @@ class MarketDataHealth:
         at: Optional[datetime] = None,
         data_at: Optional[datetime] = None,
         max_age_seconds: Optional[float] = None,
-    ) -> None:
-        key = self._key(channel, symbol)
+    ) -> bool:
+        return self.record_success_batch(
+            channel,
+            {symbol: data_at},
+            at=at,
+            max_age_seconds=max_age_seconds,
+        )
+
+    def record_success_batch(
+        self,
+        channel: str,
+        data_timestamps: Mapping[Optional[str], Optional[datetime]],
+        at: Optional[datetime] = None,
+        max_age_seconds: Optional[float] = None,
+    ) -> bool:
+        """Atomically accept a batch only if none of its timestamps regress."""
+        if not isinstance(data_timestamps, Mapping) or not data_timestamps:
+            raise ValueError("data_timestamps must be a non-empty mapping")
         now = _utc(at)
-        data_timestamp = _utc(data_at) if data_at is not None else None
-        if data_timestamp is not None and data_timestamp > now:
-            raise ValueError("exchange data timestamp cannot be in the future")
-        freshness_limit = self._max_age[channel] if max_age_seconds is None else float(max_age_seconds)
+        freshness_limit = (
+            self._max_age[channel]
+            if max_age_seconds is None else float(max_age_seconds)
+        )
         if not math.isfinite(freshness_limit) or freshness_limit <= 0:
             raise ValueError("max_age_seconds must be finite and positive")
+        normalized: dict[tuple[str, str], Optional[datetime]] = {}
+        for symbol, raw_data_at in data_timestamps.items():
+            key = self._key(channel, symbol)
+            if key in normalized:
+                raise ValueError("duplicate health symbol in success batch")
+            data_timestamp = _utc(raw_data_at) if raw_data_at is not None else None
+            if data_timestamp is not None and data_timestamp > now:
+                raise ValueError("exchange data timestamp cannot be in the future")
+            normalized[key] = data_timestamp
         with self._lock:
-            state = self._states.setdefault(
-                key,
-                {"last_success": None, "last_data_at": None, "freshness_limit": None,
-                 "failures": 0, "consecutive_failures": 0, "last_error": None},
-            )
-            previous_success = state.get("last_success")
-            previous_data = state.get("last_data_at")
-            if previous_success is not None and now < previous_success:
-                return
-            if (data_timestamp is not None and previous_data is not None
-                    and data_timestamp < previous_data):
-                return
-            # A receive-time-only update must never erase an exchange timestamp.
-            if data_timestamp is None and previous_data is not None:
-                data_timestamp = previous_data
-            state["last_success"] = now
-            state["last_data_at"] = data_timestamp
-            state["freshness_limit"] = freshness_limit
-            state["consecutive_failures"] = 0
-            state["last_error"] = None
+            for key, data_timestamp in normalized.items():
+                state = self._states.get(key)
+                if state is None:
+                    continue
+                previous_success = state.get("last_success")
+                previous_data = state.get("last_data_at")
+                if previous_success is not None and now < previous_success:
+                    return False
+                if (
+                    data_timestamp is not None and previous_data is not None
+                    and data_timestamp < previous_data
+                ):
+                    return False
+            for key, data_timestamp in normalized.items():
+                state = self._states.setdefault(
+                    key,
+                    {
+                        "last_success": None, "last_data_at": None,
+                        "freshness_limit": None, "failures": 0,
+                        "consecutive_failures": 0, "last_error": None,
+                    },
+                )
+                previous_data = state.get("last_data_at")
+                if data_timestamp is None and previous_data is not None:
+                    data_timestamp = previous_data
+                state["last_success"] = now
+                state["last_data_at"] = data_timestamp
+                state["freshness_limit"] = freshness_limit
+                state["consecutive_failures"] = 0
+                state["last_error"] = None
+        return True
 
     def record_failure(
         self,
