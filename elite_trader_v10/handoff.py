@@ -132,7 +132,12 @@ class PaperCandidateExecutor:
                 candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED", None,
                 "PENDING_RECONCILIATION", (), True,
             )
-        existing_result = self._existing_result(event_id, candidate_id)
+        try:
+            existing_result = self._existing_result(event_id, candidate_id)
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "decision journal is unavailable; paper engine was not called"
+            ) from exc
         if existing_result is not None:
             return existing_result
 
