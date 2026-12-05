@@ -179,7 +179,19 @@ class MarketDataHealth:
             for channel in self.DEFAULT_MAX_AGE_SECONDS:
                 exact = self._states.get((channel, str(symbol).upper()))
                 fallback = self._states.get((channel, "*"))
-                selected = exact if exact is not None else fallback
+                if exact is not None and exact.get("last_success") is not None:
+                    selected = exact
+                elif exact is not None and fallback is not None:
+                    # Freshness falls back to bulk state when the symbol has only failures;
+                    # retain that success timestamp while still exposing symbol failures.
+                    selected = dict(fallback)
+                    selected["failures"] = (
+                        fallback.get("failures", 0) + exact.get("failures", 0)
+                    )
+                    selected["consecutive_failures"] = exact.get("consecutive_failures", 0)
+                    selected["last_error"] = exact.get("last_error") or fallback.get("last_error")
+                else:
+                    selected = exact if exact is not None else fallback
                 states[channel] = dict(selected or {})
         for channel, state in states.items():
             last = state.get("last_success")
