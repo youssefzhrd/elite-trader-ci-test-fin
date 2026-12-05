@@ -971,3 +971,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Walk-forward validation verification: CI run https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47569164779 completed successfully. Python 3.12 and Python 3.15 each passed all 411 unit tests; both 25/25 concurrency stress loops passed.
 - Validation tests confirm expanding chronological folds, strictly out-of-sample windows, net-of-fee returns, rejection of negative OOS expectancy, minimum-sample enforcement, deterministic Benjamini-Hochberg q-values, and operator-review-only passing status.
 - Validation implementation commit: `401bb07e37a59396c7df1508b571f7142f69fe3d`.
+
+
+## Continuation checkpoint — bounded strategy research and lifecycle governance — 2026-12-05
+- Added deterministic bounded grid-search planning from StrategyHypothesis records. It validates stable parameter names/types, rejects floats and duplicate values, computes Cartesian grid size before creating trials, enforces per-plan/global trial budgets, and requires strictly chronological train/validation/sealed-test windows.
+- Plans include taker-fee and slippage assumptions, deterministic trial/plan fingerprints, and can be appended to the decision journal as STRATEGY_RESEARCH_PLAN events. The planner creates plans only; it does not execute strategies or access test data.
+- Added `StrategyLifecycleManager` backed by append-only journal events. Promotion to PAPER_APPROVED requires a walk-forward ELIGIBLE_FOR_OPERATOR_REVIEW result, acceptable BH q-value, registered strategy implementation, and explicit operator approval reference. It never grants live permission.
+- Retirement requires explicit operator approval and reason; lifecycle state replays after restart. When supplied to StrategyEvaluator, retired strategies emit explicit STRATEGY_RETIRED rejection records. PAPER_APPROVED strategies remain distinct from automatically validated strategies and can pass the paper handoff without the unvalidated-research opt-in.
+- Added tests for bounded grids, journaled research plans, trial budget enforcement, invalid search spaces, operator approval requirements, q-value gating, lifecycle replay, and retired strategy exclusion.
+- Next: integrate all research/validation/lifecycle state into the product-level operator dashboard and add realistic candle-history backtesting with execution costs and robustness tests. Preserve paper-only mode and do not auto-promote or auto-modify strategies.

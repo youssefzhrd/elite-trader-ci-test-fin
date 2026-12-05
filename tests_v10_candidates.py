@@ -92,6 +92,13 @@ class CandidateRankerTests(unittest.TestCase):
         self.assertEqual(by_id["c"].disposition, "CORRELATION_LIMITED")
         self.assertEqual(by_id["c"].ranking_score, Decimal("63"))
 
+    def test_operator_paper_approved_strategy_remains_rankable_without_research_opt_in(self):
+        item = evaluation("paper-approved", validation="PAPER_APPROVED")
+        batch = CandidateRanker().rank([item], scan_cycle_id="cycle-approved")
+        record = batch.records[0]
+        self.assertEqual(record.disposition, "SELECTED")
+        self.assertEqual(record.ranking_score, Decimal("94"))
+
     def test_unvalidated_strategy_is_penalized_but_not_misrepresented_as_validated(self):
         items = [
             evaluation("validated", score="80", validation="VALIDATED"),

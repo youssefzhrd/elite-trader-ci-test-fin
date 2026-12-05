@@ -119,7 +119,7 @@ class CandidateRanker:
             if item.validation_status == "NEGATIVE_HISTORICAL_EXPECTANCY":
                 records.append(self._record(scan_cycle_id, item, None, "VALIDATION_BLOCKED", None, None, group, "Negative historical net expectancy"))
                 continue
-            if item.validation_status not in ("UNVALIDATED", "EVIDENCE_REVIEW_REQUIRED", "VALIDATED"):
+            if item.validation_status not in ("UNVALIDATED", "EVIDENCE_REVIEW_REQUIRED", "VALIDATED", "PAPER_APPROVED"):
                 records.append(self._record(scan_cycle_id, item, None, "VALIDATION_BLOCKED", None, None, group, "Unknown or unsupported validation status"))
                 continue
             if (

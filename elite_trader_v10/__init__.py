@@ -41,3 +41,8 @@ __all__ += ["PerformanceIntegrityError", "StrategyPerformanceAnalyzer", "Strateg
 
 from .validation import (StrategyValidationReport, StrategyValidationResult, ValidationInputError, WalkForwardFold, WalkForwardValidator)
 __all__ += ["StrategyValidationReport", "StrategyValidationResult", "ValidationInputError", "WalkForwardFold", "WalkForwardValidator"]
+
+from .research import ParameterSearchPlan, ParameterSearchPlanner, ParameterTrial, ResearchDataWindow, ResearchPlanError
+__all__ += ["ParameterSearchPlan", "ParameterSearchPlanner", "ParameterTrial", "ResearchDataWindow", "ResearchPlanError"]
+from .lifecycle import StrategyLifecycleError, StrategyLifecycleManager, StrategyLifecycleRecord
+__all__ += ["StrategyLifecycleError", "StrategyLifecycleManager", "StrategyLifecycleRecord"]

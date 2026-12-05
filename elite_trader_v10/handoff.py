@@ -158,7 +158,7 @@ class PaperCandidateExecutor:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "SOURCE_EVALUATION_UNAVAILABLE"
             )
-        if evaluation.validation_status != "VALIDATED" and not allow_unvalidated_paper:
+        if evaluation.validation_status not in ("VALIDATED", "PAPER_APPROVED") and not allow_unvalidated_paper:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "STRATEGY_NOT_VALIDATED"
             )

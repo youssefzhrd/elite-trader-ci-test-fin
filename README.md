@@ -173,3 +173,13 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - A passing result is only `ELIGIBLE_FOR_OPERATOR_REVIEW`, never an automatic strategy promotion or `VALIDATED` status. Small samples and failed folds remain explicitly rejected/insufficient.
 - Current validation is based on completed paper-trade evidence. Candle-level backtest generation, strategy parameter search controls, and independent prospective paper validation remain separate work.
 - Run tests with `python -m unittest -v tests_v10_validation`.
+
+
+## Bounded research and operator-governed strategy lifecycle
+- `ParameterSearchPlanner` creates deterministic, bounded grid-search plans from explicit hypotheses. It rejects combinatorial explosions, duplicate values, floats, invalid cost assumptions, and overlapping/non-chronological data windows.
+- Search plans carry explicit taker-fee and slippage assumptions, deterministic trial IDs, a strict global trial budget, and a sealed final-test window. Plans can be durably recorded in the decision journal.
+- The planner does not execute strategies or run backtests. A future backtest runner must use only train/validation data for tuning and touch the sealed test window once for final evaluation.
+- `StrategyLifecycleManager` replays append-only lifecycle events. Promotion to `PAPER_APPROVED` requires a passing walk-forward result, an acceptable BH q-value, a registered implementation, and an explicit operator approval reference.
+- Paper approval is not a claim that the strategy is universally profitable or live-safe. It grants paper eligibility only. Retirement also requires an explicit operator approval reference and reason; retired strategies are excluded when the lifecycle manager is supplied to the evaluator.
+- The approval reference is an audit field supplied by the caller, not cryptographic identity verification. No automatic self-modification, strategy promotion, or live trading is enabled.
+- Run tests with `python -m unittest -v tests_v10_research tests_v10_lifecycle`.

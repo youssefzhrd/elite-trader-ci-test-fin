@@ -263,10 +263,12 @@ class StrategyEvaluator:
         *,
         taker_fee_rate: Any = "0.0005",
         stop_atr_multiple: Any = "1.5",
+        lifecycle_manager: Any = None,
     ) -> None:
         self.registry = registry or StrategyRegistry()
         self.taker_fee_rate = _d(taker_fee_rate, "taker_fee_rate")
         self.stop_atr_multiple = _d(stop_atr_multiple, "stop_atr_multiple")
+        self.lifecycle_manager = lifecycle_manager
         if not Decimal("0") <= self.taker_fee_rate <= Decimal("0.01"):
             raise ValueError("taker_fee_rate must be between 0 and 1%")
         if self.stop_atr_multiple <= 0:
@@ -302,6 +304,11 @@ class StrategyEvaluator:
         evaluations = []
         for strategy_id, definition in self.registry.definitions.items():
             try:
+                if self.lifecycle_manager is not None and self.lifecycle_manager.is_retired(strategy_id):
+                    evaluations.append(self._insufficient(
+                        context, regime, definition, "STRATEGY_RETIRED", 0
+                    ))
+                    continue
                 if not context.entry_eligible or not context.features:
                     evaluations.append(self._insufficient(
                         context, regime, definition, "CONTEXT_NOT_ENTRY_ELIGIBLE", 0
@@ -339,7 +346,9 @@ class StrategyEvaluator:
                     ))
                     continue
                 validation = (
-                    "UNVALIDATED"
+                    "PAPER_APPROVED"
+                    if self.lifecycle_manager is not None and self.lifecycle_manager.is_paper_approved(strategy_id)
+                    else "UNVALIDATED"
                     if count < 30 or expectancy is None
                     else "NEGATIVE_HISTORICAL_EXPECTANCY"
                     if expectancy <= 0
