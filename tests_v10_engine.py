@@ -50,6 +50,45 @@ class PaperTradingEngineTests(unittest.TestCase):
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
 
+    def test_stale_entry_book_cannot_mutate_persisted_risk_state(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="existing-position-for-stale-entry",
+            position_id="existing-stale-entry-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at=self.now.isoformat(),
+        )
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        stale_book = self.make_book(
+            mark="50",
+            captured_at=self.now - timedelta(seconds=2),
+        )
+        result = engine.open_position(
+            event_id="entry-with-stale-book",
+            position_id="new-stale-entry-position",
+            book=stale_book,
+            side="LONG",
+            stop_price="48",
+            market_data_fresh=True,
+            at=self.now,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "STALE_ORDER_BOOK")
+        self.assertIsNone(ledger.latest_risk_state())
+        snapshot = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_explicit_mark_price_is_not_overwritten_by_order_book_mark(self):
+        book = self.make_book(mark="50")
+        marks = PaperTradingEngine._marks_with_book({"BTCUSDT": "100"}, book)
+        self.assertEqual(marks["BTCUSDT"], "100")
+
     def test_engine_caps_new_notional_against_existing_marked_exposure(self):
         config = RiskConfig(
             initial_balance="100",
