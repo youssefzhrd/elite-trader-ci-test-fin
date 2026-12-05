@@ -353,6 +353,21 @@ class PaperTradingEngineTests(unittest.TestCase):
         before_restart = ledger.snapshot({"BTCUSDT": "101"})
         self.assertEqual(before_restart["open_position_count"], 1)
         self.assertEqual(
+            Decimal(before_restart["total_pnl"]),
+            Decimal(before_restart["realized_net_pnl"])
+            + Decimal(before_restart["unrealized_net_pnl"]),
+        )
+        self.assertEqual(
+            Decimal(before_restart["equity"]),
+            Decimal(before_restart["cash"])
+            + Decimal(before_restart["unrealized_gross_pnl"]),
+        )
+        self.assertEqual(
+            Decimal(before_restart["equity"]),
+            Decimal(before_restart["initial_balance"])
+            + Decimal(before_restart["total_pnl"]),
+        )
+        self.assertEqual(
             Decimal(before_restart["open_positions"][0]["remaining_qty"]),
             entry.fill.filled_qty - partial_close.fill.filled_qty,
         )
@@ -368,6 +383,16 @@ class PaperTradingEngineTests(unittest.TestCase):
         ):
             self.assertEqual(after_restart[field], before_restart[field])
         self.assertEqual(after_restart["open_positions"], before_restart["open_positions"])
+        self.assertEqual(
+            Decimal(after_restart["total_pnl"]),
+            Decimal(after_restart["realized_net_pnl"])
+            + Decimal(after_restart["unrealized_net_pnl"]),
+        )
+        self.assertEqual(
+            Decimal(after_restart["equity"]),
+            Decimal(after_restart["cash"])
+            + Decimal(after_restart["unrealized_gross_pnl"]),
+        )
         self.assertEqual(
             recovered_engine.risk.state_dict(),
             ledger.latest_risk_state(),
@@ -387,7 +412,13 @@ class PaperTradingEngineTests(unittest.TestCase):
             at=final_close_at,
         )
         self.assertTrue(final_close.accepted, final_close.reason)
-        self.assertEqual(recovered.snapshot({})["open_position_count"], 0)
+        closed_snapshot = recovered.snapshot({})
+        self.assertEqual(closed_snapshot["open_position_count"], 0)
+        self.assertEqual(
+            Decimal(closed_snapshot["total_pnl"]),
+            Decimal(closed_snapshot["realized_net_pnl"]),
+        )
+        self.assertEqual(Decimal(closed_snapshot["unrealized_net_pnl"]), Decimal("0"))
         self.assertTrue(recovered.verify_integrity())
 
     def test_entry_retry_is_idempotent_and_does_not_duplicate_position(self):
