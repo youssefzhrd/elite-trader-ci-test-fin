@@ -1447,6 +1447,60 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_funding_observation_is_idempotent_and_never_changes_accounting(self):
+        ledger = self.make_ledger("100")
+        before = ledger.snapshot()
+        args = {
+            "event_id": "funding-observation:BTCUSDT:1796472010000",
+            "symbol": "btcusdt",
+            "funding_time_ms": 1796472010000,
+            "funding_rate": Decimal("0.0001"),
+            "mark_price": Decimal("100.25"),
+            "rate_type": "Regular",
+        }
+        self.assertTrue(ledger.record_funding_observation(**args))
+        self.assertFalse(ledger.record_funding_observation(**args))
+        after = ledger.snapshot()
+        for field in ("cash", "realized_net_pnl", "total_pnl", "equity", "total_fees"):
+            self.assertEqual(after[field], before[field])
+        with self.assertRaisesRegex(LedgerValidationError, "different event content"):
+            ledger.record_funding_observation(**{**args, "funding_rate": "0.0002"})
+        ledger.close()
+        recovered = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(recovered.close)
+        self.assertTrue(recovered.verify_integrity())
+        observations = [
+            event for event in recovered.events()
+            if event["event_type"] == "FUNDING_EVENT_OBSERVED"
+        ]
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0]["payload"]["symbol"], "BTCUSDT")
+
+    def test_funding_observation_replay_rejects_timestamp_metadata_mismatch(self):
+        ledger = self.make_ledger("100")
+        event_id = "funding-observation:ETHUSDT:1796472010000"
+        ledger.record_funding_observation(
+            event_id=event_id, symbol="ETHUSDT",
+            funding_time_ms=1796472010000, funding_rate="0.0001",
+            mark_price="100", rate_type="Special",
+        )
+        event = ledger.get_event(event_id)
+        payload = dict(event["payload"])
+        payload["funding_time_ms"] += 1000
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "DELETE FROM ledger_events WHERE event_id = ?", (event_id,)
+            )
+            ledger._insert_event_locked(
+                event_id, "FUNDING_EVENT_OBSERVED", payload, event["occurred_at"]
+            )
+            ledger._conn.execute("COMMIT")
+        with self.assertRaisesRegex(LedgerIntegrityError, "does not match funding_time_ms"):
+            ledger.verify_integrity()
+
     def test_settled_funding_metadata_uses_historical_quantity_and_replays_after_restart(self):
         ledger = self.make_ledger("100")
         opened_at = "2026-12-05T12:00:00+00:00"
