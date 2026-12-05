@@ -1466,6 +1466,20 @@ class AccountingLedger:
                     raise LedgerValidationError(
                         "a different risk policy is already durable in this ledger"
                     )
+                prior_risk_states = self._conn.execute(
+                    "SELECT payload_json FROM ledger_events "
+                    "WHERE event_type = 'RISK_STATE_SNAPSHOT'"
+                ).fetchall()
+                for risk_row in prior_risk_states:
+                    risk_payload = json.loads(risk_row["payload_json"])
+                    risk_state = risk_payload.get("state")
+                    if not isinstance(risk_state, Mapping):
+                        raise LedgerIntegrityError(
+                            "existing risk-state snapshot is malformed"
+                        )
+                    _validate_risk_state_against_policy(
+                        risk_state, normalized, LedgerValidationError
+                    )
                 self._insert_event_locked(
                     event_id, "RISK_POLICY_CONFIGURED", payload, timestamp
                 )
