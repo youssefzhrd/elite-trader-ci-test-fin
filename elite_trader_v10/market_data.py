@@ -93,6 +93,34 @@ def _interval_seconds(interval: str) -> int:
         raise ValueError("unsupported kline interval")
     return amount * factors[unit]
 
+def _expected_kline_close_time_ms(interval: str, open_time_ms: int) -> int:
+    """Return the inclusive close timestamp for the requested Binance interval."""
+    seconds = _interval_seconds(interval)
+    if interval[-1] != "M":
+        return open_time_ms + seconds * 1000 - 1
+
+    try:
+        opened_at = datetime.fromtimestamp(open_time_ms / 1000, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError) as exc:
+        raise ValueError("monthly kline open time is outside the supported range") from exc
+    if (
+        opened_at.day != 1
+        or opened_at.hour != 0
+        or opened_at.minute != 0
+        or opened_at.second != 0
+        or opened_at.microsecond != 0
+    ):
+        raise ValueError("monthly kline must open at 00:00 UTC on the first day")
+    months = int(interval[:-1])
+    month_index = opened_at.year * 12 + opened_at.month - 1 + months
+    next_year, next_month_index = divmod(month_index, 12)
+    next_month = next_month_index + 1
+    try:
+        next_open = datetime(next_year, next_month, 1, tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise ValueError("monthly kline interval is outside the supported range") from exc
+    return int(next_open.timestamp() * 1000) - 1
+
 
 class MarketDataHealth:
     DEFAULT_MAX_AGE_SECONDS = {
@@ -512,6 +540,7 @@ class BinanceUsdMMarketData:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1500:
             raise ValueError("kline limit must be between 1 and 1500")
         try:
+            _interval_seconds(interval)
             raw = self.client.futures_klines(
                 symbol=symbol, interval=interval, limit=limit
             )
@@ -526,6 +555,13 @@ class BinanceUsdMMarketData:
                 close_time = _integer_value(row[6], "kline close time")
                 if open_time <= 0 or close_time <= open_time:
                     raise ValueError("kline timestamps are invalid")
+                expected_close_time = _expected_kline_close_time_ms(
+                    interval, open_time
+                )
+                if close_time != expected_close_time:
+                    raise ValueError(
+                        "kline close time does not match requested interval"
+                    )
                 if closed_only and close_time >= current_ms:
                     continue
                 candle = {
@@ -563,8 +599,11 @@ class BinanceUsdMMarketData:
                 rows.append(candle)
             if not rows:
                 raise RuntimeError(f"Binance returned no closed klines for {symbol}")
-            interval_seconds = _interval_seconds(interval)
-            latest_close_ms = max(row["close_time_ms"] for row in rows)
+            latest_row = rows[-1]
+            interval_seconds = (
+                latest_row["close_time_ms"] - latest_row["open_time_ms"] + 1
+            ) / 1000.0
+            latest_close_ms = latest_row["close_time_ms"]
             latest_data_at = datetime.fromtimestamp(latest_close_ms / 1000, tz=timezone.utc)
             self.health.record_success(
                 "klines",
