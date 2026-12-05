@@ -881,6 +881,26 @@ class PaperTradingEngine:
         }
 
     @_engine_serialized
+    def apply_funding_observation(
+        self,
+        *,
+        event_id: str,
+        source_event_id: str,
+        position_id: str,
+        mark_prices: Optional[Mapping[str, Any]] = None,
+        at=None,
+    ) -> bool:
+        """Explicitly apply a staged funding observation to one position."""
+        applied = self.ledger.apply_funding_observation(
+            event_id=event_id,
+            source_event_id=source_event_id,
+            position_id=position_id,
+        )
+        if applied and mark_prices is not None:
+            self.mark_to_market(mark_prices, market_data_fresh=True, at=at)
+        return applied
+
+    @_engine_serialized
     def apply_funding(
         self,
         *,
