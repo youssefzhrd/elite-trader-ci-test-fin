@@ -109,6 +109,32 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(retry.reason, "ALREADY_RECORDED")
         self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
 
+    def test_entry_event_id_reuse_with_different_execution_price_conflicts(self):
+        ledger = self.make_ledger("100")
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        args = dict(
+            event_id="entry-price-conflict",
+            position_id="position-entry-price",
+            book=self.make_book(),
+            side="LONG",
+            stop_price="98",
+            market_data_fresh=True,
+            requested_notional="100",
+            at=self.now,
+        )
+        first = engine.open_position(**args)
+        self.assertTrue(first.accepted, first.reason)
+        changed_book = self.make_book(
+            bids=[("100.00", "20")],
+            asks=[("100.10", "20")],
+            mark="100.05",
+        )
+        retry = engine.open_position(**{**args, "book": changed_book})
+        self.assertFalse(retry.accepted)
+        self.assertEqual(retry.reason, "EVENT_ID_CONFLICT")
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100.05"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_stale_market_data_blocks_entry_before_execution(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
