@@ -792,23 +792,28 @@ class AccountingLedger:
         )
 
     def _ensure_account(self, initial_balance: Any | None) -> None:
+        # Acquire the write reservation before reading account identity. Without
+        # this, two first-open connections can both observe an empty database
+        # and race to create the same account metadata and initialization event.
         with self._lock:
-            stored_account = self._meta("account_id")
-            if stored_account is None:
-                existing_events = self._conn.execute(
-                    "SELECT COUNT(*) AS n FROM ledger_events"
-                ).fetchone()["n"]
-                if existing_events:
-                    raise LedgerIntegrityError("Events exist but account metadata is missing")
-                if initial_balance is None:
-                    raise LedgerValidationError(
-                        "initial_balance is required when creating a new ledger"
-                    )
-                balance = _decimal(initial_balance, "initial_balance")
-                if balance <= 0:
-                    raise LedgerValidationError("initial_balance must be positive")
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                stored_account = self._meta("account_id")
+                if stored_account is None:
+                    existing_events = self._conn.execute(
+                        "SELECT COUNT(*) AS n FROM ledger_events"
+                    ).fetchone()["n"]
+                    if existing_events:
+                        raise LedgerIntegrityError(
+                            "Events exist but account metadata is missing"
+                        )
+                    if initial_balance is None:
+                        raise LedgerValidationError(
+                            "initial_balance is required when creating a new ledger"
+                        )
+                    balance = _decimal(initial_balance, "initial_balance")
+                    if balance <= 0:
+                        raise LedgerValidationError("initial_balance must be positive")
                     self._set_meta("account_id", self.account_id)
                     self._set_meta("initial_balance", _fmt(balance))
                     self._set_meta("schema_version", _SCHEMA_VERSION)
@@ -829,48 +834,55 @@ class AccountingLedger:
                         occurred_at=None,
                     )
                     self._conn.execute("COMMIT")
-                except Exception:
-                    self._conn.execute("ROLLBACK")
-                    raise
-                return
+                    return
 
-            if stored_account != self.account_id:
-                raise LedgerIntegrityError(
-                    f"Ledger belongs to account {stored_account!r}, not {self.account_id!r}"
-                )
-            stored_version = self._meta("schema_version")
-            if stored_version == "1":
-                columns = {
-                    str(row["name"])
-                    for row in self._conn.execute("PRAGMA table_info(positions)").fetchall()
-                }
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
-                    if "stop_price" not in columns:
-                        self._conn.execute("ALTER TABLE positions ADD COLUMN stop_price TEXT")
-                    if "stop_reason" not in columns:
-                        self._conn.execute("ALTER TABLE positions ADD COLUMN stop_reason TEXT")
-                    self._set_meta("schema_version", _SCHEMA_VERSION)
-                    self._conn.execute("COMMIT")
-                except Exception:
-                    self._conn.execute("ROLLBACK")
-                    raise
-            elif stored_version != _SCHEMA_VERSION:
-                raise LedgerIntegrityError("Unsupported accounting-ledger schema version")
-            stored_balance = _decimal(self._meta("initial_balance"), "stored initial_balance")
-            if initial_balance is not None:
-                requested = _decimal(initial_balance, "initial_balance")
-                if requested != stored_balance:
-                    raise LedgerValidationError(
-                        "Configured initial balance differs from the existing ledger; "
-                        "use an explicit migration, never silently reset the account"
+                if stored_account != self.account_id:
+                    raise LedgerIntegrityError(
+                        f"Ledger belongs to account {stored_account!r}, not {self.account_id!r}"
                     )
-            state = self._conn.execute(
-                "SELECT account_id FROM account_state WHERE account_id = ?",
-                (self.account_id,),
-            ).fetchone()
-            if state is None:
-                raise LedgerIntegrityError("Account projection is missing")
+                stored_version = self._meta("schema_version")
+                if stored_version == "1":
+                    columns = {
+                        str(row["name"])
+                        for row in self._conn.execute(
+                            "PRAGMA table_info(positions)"
+                        ).fetchall()
+                    }
+                    if "stop_price" not in columns:
+                        self._conn.execute(
+                            "ALTER TABLE positions ADD COLUMN stop_price TEXT"
+                        )
+                    if "stop_reason" not in columns:
+                        self._conn.execute(
+                            "ALTER TABLE positions ADD COLUMN stop_reason TEXT"
+                        )
+                    self._set_meta("schema_version", _SCHEMA_VERSION)
+                elif stored_version != _SCHEMA_VERSION:
+                    raise LedgerIntegrityError(
+                        "Unsupported accounting-ledger schema version"
+                    )
+
+                stored_balance = _decimal(
+                    self._meta("initial_balance"), "stored initial_balance"
+                )
+                if initial_balance is not None:
+                    requested = _decimal(initial_balance, "initial_balance")
+                    if requested != stored_balance:
+                        raise LedgerValidationError(
+                            "Configured initial balance differs from the existing ledger; "
+                            "use an explicit migration, never silently reset the account"
+                        )
+                state = self._conn.execute(
+                    "SELECT account_id FROM account_state WHERE account_id = ?",
+                    (self.account_id,),
+                ).fetchone()
+                if state is None:
+                    raise LedgerIntegrityError("Account projection is missing")
+                self._conn.execute("COMMIT")
+            except Exception:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     def _event_exists(self, event_id: str) -> bool:
         return self._conn.execute(
