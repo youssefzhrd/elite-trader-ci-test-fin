@@ -179,22 +179,31 @@ def handle_dashboard_request(
     method: str,
     path: str,
     snapshot: OperatorDashboardSnapshot,
+    *,
+    access_granted: bool = False,
 ) -> DashboardAPIResponse:
     """Handle the single read-only dashboard route without creating a network listener.
 
-    Authentication, pairing, origin checks, and transport security must be enforced
-    by a future host before it calls this function. This adapter deliberately offers
-    no command, mutation, or paper-execution route.
+    A future host must authenticate and authorize the paired device, enforce
+    origin policy and secure transport, then pass access_granted=True. The default
+    is fail-closed. This boolean is an explicit host decision, not authentication
+    by itself; this adapter deliberately opens no listener and offers no mutation
+    or paper-execution route.
     """
     if not isinstance(method, str) or not isinstance(path, str):
         raise TypeError("method and path must be strings")
+    if not isinstance(access_granted, bool):
+        raise TypeError("access_granted must be a bool")
 
     common_headers = {
         "Cache-Control": "no-store, max-age=0",
         "Pragma": "no-cache",
         "X-Content-Type-Options": "nosniff",
     }
-    if path != "/v1/dashboard":
+    if not access_granted:
+        status_code = 401
+        body = {"error": "unauthorized"}
+    elif path != "/v1/dashboard":
         status_code = 404
         body = {"error": "not_found"}
     elif method.upper() != "GET":
