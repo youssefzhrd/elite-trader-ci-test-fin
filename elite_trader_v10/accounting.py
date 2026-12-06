@@ -686,6 +686,22 @@ class AccountingLedger:
                 time.sleep(0.01)
 
     @contextmanager
+    def read_transaction(self):
+        """Hold one consistent SQLite read view across multiple ledger queries."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    @contextmanager
     def atomic_write(self):
         """Hold a cross-process SQLite write reservation across a compound engine operation."""
         with self._lock:
@@ -2479,6 +2495,15 @@ class AccountingLedger:
             "previous_hash": str(row["previous_hash"]),
             "event_hash": str(row["event_hash"]),
         }
+
+    @property
+    def event_head_hash(self) -> str:
+        """Return the latest event hash from the caller's current read snapshot."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            return str(row["event_hash"]) if row is not None else _ZERO_HASH
 
     def events(self) -> list[dict[str, Any]]:
         """Return a read-only copy of the ordered event stream."""
