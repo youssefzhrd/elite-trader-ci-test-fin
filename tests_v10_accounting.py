@@ -3271,6 +3271,42 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot({})["open_position_count"], 2)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_concurrent_entries_across_connections_cannot_reuse_book_side(self):
+        ledger_a = self.make_ledger("1000")
+        ledger_b = AccountingLedger(self.path, "paper-account", "1000")
+        self.addCleanup(ledger_b.close)
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        barrier = threading.Barrier(2)
+
+        def attempt(ledger, suffix):
+            barrier.wait(timeout=5)
+            try:
+                inserted = ledger.record_position_open(
+                    event_id=f"concurrent-book-open-{suffix}",
+                    position_id=f"concurrent-book-position-{suffix}",
+                    symbol="BTCUSDT", side="LONG", qty="1",
+                    entry_price="100", entry_fee="0", stop_price="98",
+                    execution_context=context,
+                    execution_context_fingerprint=fingerprint,
+                )
+                return ("OPENED" if inserted else "DUPLICATE", "")
+            except LedgerValidationError as exc:
+                return ("BLOCKED", str(exc))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = tuple(pool.map(
+                lambda item: attempt(*item),
+                ((ledger_a, "a"), (ledger_b, "b")),
+            ))
+        self.assertEqual(sorted(result[0] for result in results), ["BLOCKED", "OPENED"])
+        self.assertTrue(all(
+            "captured order-book side was already used" in message
+            for status, message in results if status == "BLOCKED"
+        ))
+        self.assertEqual(ledger_a.snapshot({})["open_position_count"], 1)
+        self.assertTrue(ledger_a.verify_integrity())
+        self.assertTrue(ledger_b.verify_integrity())
     def test_replay_rejects_reuse_of_one_open_book_side_across_policy_changes(self):
         ledger = self.make_ledger("1000")
         first_context = self._book_execution_context("BTCUSDT")
