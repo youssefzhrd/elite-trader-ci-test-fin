@@ -2967,7 +2967,7 @@ class AccountingLedgerTests(unittest.TestCase):
             ledger, "risk-day-known-second", remove_day
         )
         with self.assertRaisesRegex(
-            LedgerIntegrityError, "UTC day became unknown during replay"
+            LedgerIntegrityError, "UTC day cannot become unknown after being established"
         ):
             ledger.verify_integrity()
     def test_risk_state_daily_baseline_cannot_change_without_timestamps(self):
