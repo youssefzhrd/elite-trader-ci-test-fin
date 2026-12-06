@@ -133,6 +133,10 @@ class PaperCandidateExecutor:
             raise ValueError("position_id must be non-empty")
         if not isinstance(allow_unvalidated_paper, bool):
             raise ValueError("allow_unvalidated_paper must be boolean")
+        # Another process may have appended or resolved a request since this
+        # executor was constructed. Never rely on the startup-only cache.
+        self.journal.verify_integrity()
+        self._pending_engine_event_ids = self._find_pending_requests()
         if self._pending_engine_event_ids:
             return self._result(
                 candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED", None,
@@ -381,6 +385,9 @@ class PaperCandidateExecutor:
             raise TypeError("engine must be the independent PaperTradingEngine")
         self.journal.verify_integrity()
         engine.ledger.verify_integrity()
+        # Refresh the durable request/result view in case another executor
+        # reconciled a request while this instance remained alive.
+        self._pending_engine_event_ids = self._find_pending_requests()
         reconciled = []
         for engine_event_id in sorted(self._pending_engine_event_ids):
             request = self._request_payload_for(engine_event_id)
