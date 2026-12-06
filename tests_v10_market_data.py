@@ -224,6 +224,42 @@ class MarketDataHealthTests(unittest.TestCase):
                 "mark_price", "BTCUSDT", datetime(2026, 12, 5, 12, 0)
             )
 
+    def test_freshness_limits_reject_booleans_strings_and_invalid_channels(self):
+        for limits in (
+            {"mark_price": True},
+            {"mark_price": "5"},
+            {"mark_price": float("inf")},
+            {"mark_price": Decimal("NaN")},
+            {"unknown_channel": 5},
+            [],
+        ):
+            with self.subTest(limits=limits), self.assertRaises(ValueError):
+                MarketDataHealth(limits)
+
+    def test_success_batch_validates_channel_and_per_call_freshness_limit(self):
+        health = MarketDataHealth()
+        with self.assertRaisesRegex(ValueError, "unsupported market-data channel"):
+            health.record_success_batch("unknown", {"BTCUSDT": self.now}, at=self.now)
+        for limit in (True, "5", 0, -1, float("nan"), float("inf")):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                health.record_success_batch(
+                    "mark_price", {"BTCUSDT": self.now}, at=self.now,
+                    max_age_seconds=limit,
+                )
+        self.assertFalse(health.is_fresh("mark_price", "BTCUSDT", self.now))
+
+    def test_health_failure_summaries_redact_credentials_and_control_characters(self):
+        health = MarketDataHealth()
+        health.record_failure(
+            "mark_price",
+            "HTTP 401 api_key=DO_NOT_LEAK secret:TOPSECRET token=HIDDEN Bearer abcdefghijklmnop\\nnext-line",
+            "BTCUSDT",
+        )
+        summary = health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]["last_error"]
+        for secret in ("DO_NOT_LEAK", "TOPSECRET", "HIDDEN", "abcdefghijklmnop"):
+            self.assertNotIn(secret, summary)
+        self.assertIn("[REDACTED]", summary)
+        self.assertNotIn("\\n", summary)
     def test_invalid_freshness_limits_are_rejected(self):
         with self.assertRaises(ValueError):
             MarketDataHealth({"mark_price": 0})
