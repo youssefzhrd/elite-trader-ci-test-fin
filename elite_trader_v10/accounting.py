@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -536,6 +536,148 @@ def _normalize_execution_context_fingerprint(
     if value != expected:
         raise error_type("execution_context_fingerprint does not match execution_context")
     return value
+
+
+def _validate_execution_fill_against_market_snapshot(
+    execution_context: Optional[Mapping[str, Any]],
+    order_fills: Optional[list[dict[str, Any]]],
+    position_side: str,
+    *,
+    opening: bool,
+    occurred_at: str,
+    error_type: type[Exception] = LedgerValidationError,
+) -> None:
+    """Reconcile a recorded fill to the exact captured book and policy."""
+    if execution_context is None or "market_snapshot" not in execution_context:
+        return
+    if order_fills is None:
+        raise error_type("captured market snapshot requires per-order fill slices")
+    if position_side not in ("LONG", "SHORT"):
+        raise error_type("execution fill position side must be LONG or SHORT")
+
+    config = execution_context["config"]
+    snapshot = execution_context["market_snapshot"]
+    execution_side = _execution_book_side(position_side, opening=opening)
+    bids = snapshot["bids"]
+    asks = snapshot["asks"]
+    best_bid = _decimal(bids[0]["price"], "captured best bid")
+    best_ask = _decimal(asks[0]["price"], "captured best ask")
+    midpoint = (best_bid + best_ask) / Decimal("2")
+    spread_bps = (best_ask - best_bid) / midpoint * Decimal("10000")
+    if spread_bps > Decimal(config["max_spread_bps"]):
+        raise error_type("recorded fill used a book wider than the configured spread limit")
+
+    captured_at = datetime.fromisoformat(snapshot["captured_at"].replace("Z", "+00:00"))
+    event_at = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+    elapsed = event_at - captured_at
+    if elapsed.total_seconds() < 0:
+        raise error_type("recorded fill occurred before its captured market snapshot")
+    elapsed_us = (
+        elapsed.days * 86_400_000_000
+        + elapsed.seconds * 1_000_000
+        + elapsed.microseconds
+    )
+    effective_age_ms = (elapsed_us + 999) // 1000 + config["assumed_latency_ms"]
+    if effective_age_ms > config["max_book_age_ms"]:
+        raise error_type("recorded fill used a market snapshot beyond its freshness limit")
+
+    levels = asks if execution_side == "BUY" else bids
+    level_prices = [_decimal(level["price"], "captured book level price") for level in levels]
+    level_quantities = [_decimal(level["quantity"], "captured book level quantity") for level in levels]
+    price_indices = {price: index for index, price in enumerate(level_prices)}
+    participation = Decimal(config["depth_participation_rate"])
+    rules = execution_context.get("symbol_rules")
+    step = None
+    if rules is not None:
+        tick = Decimal(rules["price_tick_size"])
+        min_price = Decimal(rules["min_price"])
+        max_price = Decimal(rules["max_price"])
+        min_qty = Decimal(rules["market_min_qty"])
+        max_qty = Decimal(rules["market_max_qty"])
+        step = Decimal(rules["market_step_size"])
+        min_notional = Decimal(rules["min_notional"])
+        mark_price = Decimal(snapshot["mark_price"])
+        for side_levels in (bids, asks):
+            for level in side_levels:
+                price = Decimal(level["price"])
+                if min_price > 0 and price < min_price:
+                    raise error_type("captured book violates the symbol minimum price filter")
+                if max_price > 0 and price > max_price:
+                    raise error_type("captured book violates the symbol maximum price filter")
+                if (price - min_price) % tick != 0:
+                    raise error_type("captured book violates the symbol price tick filter")
+
+    aggregate_by_level: dict[int, Decimal] = {}
+    total_quantity = Decimal("0")
+    total_notional = Decimal("0")
+    total_fee = Decimal("0")
+    previous_level_index = -1
+    prior_chunk_incomplete = False
+    for order in order_fills:
+        requested = Decimal(order["requested_qty"])
+        filled = Decimal(order["filled_qty"])
+        total_fee += Decimal(order["fee_usdt"])
+        if prior_chunk_incomplete and filled > 0:
+            raise error_type("a later execution chunk filled after an earlier chunk was incomplete")
+        if filled < requested:
+            prior_chunk_incomplete = True
+        if rules is not None:
+            if requested < min_qty or (max_qty > 0 and requested > max_qty):
+                raise error_type("recorded execution chunk violates market quantity bounds")
+            if requested % step != 0:
+                raise error_type("recorded execution chunk violates market quantity step")
+            if requested * mark_price < min_notional:
+                raise error_type("recorded execution chunk violates minimum notional")
+        for fill_slice in order["fills"]:
+            price = Decimal(fill_slice["price"])
+            quantity = Decimal(fill_slice["quantity"])
+            level_index = price_indices.get(price)
+            if level_index is None:
+                raise error_type("recorded fill price is absent from the executable book side")
+            if level_index < previous_level_index:
+                raise error_type("recorded fill slices move backwards through book depth")
+            previous_level_index = level_index
+            if step is not None and quantity % step != 0:
+                raise error_type("recorded fill slice violates market quantity step")
+            aggregate_by_level[level_index] = (
+                aggregate_by_level.get(level_index, Decimal("0")) + quantity
+            )
+            total_quantity += quantity
+            total_notional += price * quantity
+
+    if total_quantity <= 0:
+        raise error_type("captured-book execution record has no filled quantity")
+
+    level_caps: list[Decimal] = []
+    for level_quantity in level_quantities:
+        cap = level_quantity * participation
+        if step is not None:
+            cap = (cap / step).to_integral_value(rounding=ROUND_DOWN) * step
+        level_caps.append(cap)
+    last_used_level = max(aggregate_by_level)
+    for index in range(last_used_level + 1):
+        used = aggregate_by_level.get(index, Decimal("0"))
+        cap = level_caps[index]
+        if used > cap:
+            raise error_type("recorded fills exceed captured depth participation")
+        if index < last_used_level and cap > 0 and used != cap:
+            raise error_type("recorded fills skipped available better-priced book depth")
+
+    average_price = total_notional / total_quantity
+    if execution_side == "BUY":
+        slippage_bps = (average_price - midpoint) / midpoint * Decimal("10000")
+    else:
+        slippage_bps = (midpoint - average_price) / midpoint * Decimal("10000")
+    if slippage_bps > Decimal(config["max_slippage_bps"]):
+        raise error_type("recorded fill exceeds the configured slippage limit")
+
+    expected_fee = total_notional * Decimal(config["taker_fee_rate"])
+    tolerance = max(
+        Decimal("1e-18"),
+        max(abs(expected_fee), abs(total_fee)) * Decimal("1e-18"),
+    )
+    if abs(total_fee - expected_fee) > tolerance:
+        raise error_type("recorded fill fees do not match the captured execution policy")
 
 
 _RISK_POLICY_DECIMAL_FIELDS = {
