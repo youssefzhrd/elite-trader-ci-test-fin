@@ -389,6 +389,38 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(retry.journal_status, "ALREADY_JOURNALED")
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_retry_with_same_event_and_candidate_but_different_position_is_rejected(self):
+        first = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="retry-position-identity", position_id="original-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertTrue(first.accepted)
+        with self.assertRaisesRegex(PaperHandoffJournalError, "different candidate or position identity"):
+            self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="retry-position-identity", position_id="different-position",
+                allow_unvalidated_paper=True,
+            )
+
+    def test_accepted_journal_result_without_ledger_event_is_not_reported_as_success(self):
+        first = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="retry-missing-ledger", position_id="retry-missing-ledger-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertTrue(first.accepted)
+        original_get_event = self.ledger.get_event
+        self.ledger.get_event = lambda event_id: None
+        try:
+            with self.assertRaisesRegex(PaperHandoffJournalError, "no matching accounting ledger event"):
+                self.executor.execute_selected(
+                    self.pipeline_result, self.candidate_id, self.engine,
+                    event_id="retry-missing-ledger", position_id="retry-missing-ledger-position",
+                    allow_unvalidated_paper=True,
+                )
+        finally:
+            self.ledger.get_event = original_get_event
     def test_ledger_event_id_collision_does_not_clear_handoff(self):
         self.ledger.record_position_open(
             event_id="preexisting-event-collision",
