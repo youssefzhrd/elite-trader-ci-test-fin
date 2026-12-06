@@ -1275,6 +1275,8 @@ class AccountingLedger:
                     execution_context_data
                 )
                 if market_snapshot_fingerprint is not None:
+                    if row["side"] not in ("LONG", "SHORT"):
+                        raise LedgerIntegrityError("Position side is invalid")
                     self._assert_execution_book_side_unused_locked(
                         market_snapshot_fingerprint,
                         _execution_book_side(row["side"], opening=False),
@@ -2769,6 +2771,9 @@ class AccountingLedger:
                     position_id = str(payload["position_id"])
                     if position_id in replayed_positions:
                         raise LedgerIntegrityError("Duplicate position-open event")
+                    position_side = payload.get("side")
+                    if position_side not in ("LONG", "SHORT"):
+                        raise LedgerIntegrityError("Position-open side must be LONG or SHORT")
                     fee = _decimal(payload["entry_fee"], "entry_fee")
                     quantity = _decimal(payload["qty"], "qty")
                     requested_quantity = _decimal(
@@ -2820,7 +2825,7 @@ class AccountingLedger:
                     if open_snapshot_fingerprint is not None:
                         book_side_key = (
                             open_snapshot_fingerprint,
-                            _execution_book_side(str(payload["side"]), opening=True),
+                            _execution_book_side(position_side, opening=True),
                         )
                         if book_side_key in used_execution_book_sides:
                             raise LedgerIntegrityError(
