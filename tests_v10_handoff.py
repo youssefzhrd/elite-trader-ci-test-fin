@@ -370,7 +370,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         event_id = "external-pending-event"
         self.journal.append(JournalAppend(
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": event_id, "candidate_id": "other-process"},
+            {"engine_event_id": event_id, "candidate_id": "other-process", "position_id": "other-position", "symbol": "BTCUSDT", "side": "LONG"},
             int(self.cycle.created_at.timestamp() * 1000),
         ))
 
@@ -547,6 +547,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             {
                 "engine_event_id": event_id,
                 "candidate_id": "external-candidate",
+                "position_id": "external-position",
                 "accepted": False,
                 "reason": "NO_LEDGER_EVENT",
                 "status": "NO_LEDGER_EVENT",
@@ -595,7 +596,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": "orphan-engine-event", "candidate_id": "old-candidate"},
+            {"engine_event_id": "orphan-engine-event", "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
             int(self.cycle.created_at.timestamp() * 1000),
         ))
         executor = PaperCandidateExecutor(self.journal)
