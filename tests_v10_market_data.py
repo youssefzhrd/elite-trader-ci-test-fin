@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import unittest
+import threading
 from unittest.mock import patch
 
 from elite_trader_v10.market_data import (
@@ -1307,6 +1308,82 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                 self.adapter.get_24h_ticker("BTCUSDT")
         self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
 
+    def test_concurrent_funding_refresh_serializes_failure_before_success_publication(self):
+        self.health = MarketDataHealth()
+        self.adapter = BinanceUsdMMarketData(self.client, self.health)
+        first_entered = threading.Event()
+        second_attempting = threading.Event()
+        second_entered = threading.Event()
+        release_first = threading.Event()
+        guard = threading.Lock()
+        calls = 0
+        active = 0
+        maximum_active = 0
+        errors = []
+
+        class RateLimitError(RuntimeError):
+            status_code = 429
+            headers = {"Retry-After": "1"}
+
+        def funding_info():
+            nonlocal calls, active, maximum_active
+            with guard:
+                calls += 1
+                call_number = calls
+                active += 1
+                maximum_active = max(maximum_active, active)
+            try:
+                if call_number == 1:
+                    first_entered.set()
+                    release_first.wait(3)
+                    raise RateLimitError("HTTP 429 rate limited")
+                second_entered.set()
+                return [{
+                    "symbol": "BTCUSDT", "fundingIntervalHours": 6,
+                    "adjustedFundingRateCap": "0.1",
+                    "adjustedFundingRateFloor": "-0.1",
+                }]
+            finally:
+                with guard:
+                    active -= 1
+
+        self.client.futures_funding_info = funding_info
+
+        def first_worker():
+            try:
+                self.adapter.get_funding_info()
+            except Exception as exc:
+                errors.append(exc)
+
+        def second_worker():
+            second_attempting.set()
+            try:
+                self.adapter.get_funding_info()
+            except Exception as exc:
+                errors.append(exc)
+
+        first = threading.Thread(target=first_worker)
+        first.start()
+        self.assertTrue(first_entered.wait(2))
+        second = threading.Thread(target=second_worker)
+        second.start()
+        self.assertTrue(second_attempting.wait(2))
+        self.assertFalse(second_entered.wait(0.2))
+        release_first.set()
+        first.join(3)
+        second.join(3)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(calls, 2)
+        self.assertEqual(maximum_active, 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], RateLimitError)
+        self.assertEqual(
+            self.adapter._funding_info_cache["BTCUSDT"]["funding_interval_hours"],
+            6,
+        )
+        state = self.health.snapshot("BTCUSDT")["channels"]["funding_info"]
+        self.assertEqual(state["consecutive_failures"], 0)
     def test_http_rate_limits_are_not_retried_by_the_adapter(self):
         class RateLimitError(RuntimeError):
             def __init__(self, status_code):
