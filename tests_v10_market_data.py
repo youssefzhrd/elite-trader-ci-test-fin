@@ -241,6 +241,10 @@ class MarketDataHealthTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             health.record_success("mark_price", "BTC/USDT", at=self.now)
         with self.assertRaises(ValueError):
+            health.record_success("mark_price", "", at=self.now)
+        with self.assertRaises(ValueError):
+            health.record_failure("mark_price", RuntimeError("invalid symbol"), False)
+        with self.assertRaises(ValueError):
             health.record_failure([], RuntimeError("invalid channel"))
         with self.assertRaises(ValueError):
             health.snapshot("BTC/USDT", self.now)
