@@ -252,14 +252,14 @@ class MarketDataHealthTests(unittest.TestCase):
         health = MarketDataHealth()
         health.record_failure(
             "mark_price",
-            "HTTP 401 api_key=DO_NOT_LEAK secret:TOPSECRET token=HIDDEN Bearer abcdefghijklmnop\\nnext-line",
+            "HTTP 401 api_key=DO_NOT_LEAK secret:TOPSECRET token=HIDDEN Bearer abcdefghijklmnop\nnext-line",
             "BTCUSDT",
         )
         summary = health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]["last_error"]
         for secret in ("DO_NOT_LEAK", "TOPSECRET", "HIDDEN", "abcdefghijklmnop"):
             self.assertNotIn(secret, summary)
         self.assertIn("[REDACTED]", summary)
-        self.assertNotIn("\\n", summary)
+        self.assertNotIn("\n", summary)
     def test_invalid_freshness_limits_are_rejected(self):
         with self.assertRaises(ValueError):
             MarketDataHealth({"mark_price": 0})
