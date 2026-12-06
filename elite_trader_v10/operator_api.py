@@ -33,9 +33,9 @@ class DashboardSerializationError(ValueError):
 
 
 _SENSITIVE_ASSIGNMENT = re.compile(
-    r"(?i)(?:api[_-]?key|secret|password|(?:access|refresh)?[_-]?token|authorization)\\s*[:=]"
+    r"(?i)(?:api[_-]?key|secret|password|(?:access|refresh)?[_-]?token|authorization)\s*[:=]"
 )
-_SENSITIVE_BEARER = re.compile(r"(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]{16,}")
+_SENSITIVE_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}")
 
 
 def _safe_text(value: Any, field: str, *, max_length: int = 128, optional: bool = False, allow_empty: bool = False) -> Any:
