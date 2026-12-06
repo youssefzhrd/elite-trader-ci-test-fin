@@ -1204,3 +1204,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Security boundary decision: keep `handle_dashboard_request` transport-neutral and read-only. The next valid implementation step is to integrate this adapter into the actual desktop host repository/module when that host is available, using a vetted session/pairing design and real transport middleware; then test revocation and origin/Host/TLS behavior against that implementation before enabling LAN access. Until then, LAN access stays disabled.
 - Current verified code+test baseline remains commit `ff8cc5d66e461256addbf3a16cee4f479a04de69` with run 816 green (492 tests per Python version, 25/25 stress repetitions); current checkpoint/branch head before this update is `b10ea012ef77d0bf1337c325fe3663cc2418ac93`.
 - Continue with the next highest-risk paper-core audit rather than inventing an absent host. Preserve public repo/feature branch only, paper-only operation, PR #4 draft/unmerged, and no changes to `main`.
+
+
+## Decision-journal concurrent initialization hardening — 2026-12-06
+- Audited the independent append-only decision journal after the risk-governor and accounting review. Found a genuine initialization race in `DecisionJournal._ensure_journal()`: separate processes could both read an empty `journal_meta` table before either acquired SQLite's write reservation, then race to insert the same journal identity/schema rows.
+- Fixed initialization to acquire `BEGIN IMMEDIATE` before reading the journal identity and schema version, and to roll back safely on identity/schema conflicts. This serializes first-open initialization across independent connections/processes without weakening journal identity checks.
+- Added a two-thread regression test that concurrently opens the same brand-new database and verifies both instances initialize and validate the same empty journal successfully.
+- Implementation commit: `82f614b1422b20f16cdd7f3fa8cf4d6c2ad6dd10`; regression test commit: `93c2ae9c878b43d51ce9bcc439c4cf3f6eb6cd96`.
+- Latest verification: GitHub Actions run `47591247368` completed successfully on Python 3.12 and Python 3.15. Each interpreter passed all 493 paper-core tests, including the new concurrent-initialization regression, and all 25/25 concurrent-entry stress iterations. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47591247368
+- The immediately preceding implementation-only commit also passed both interpreter jobs (run `47591238959`); the final code+test commit is the 493-test verification above.
+- Continue auditing durable state and cross-process transaction boundaries. Preserve public feature branch only, PR #4 draft/unmerged, paper-only operation, no listener, and no changes to `main`.
