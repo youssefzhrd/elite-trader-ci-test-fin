@@ -153,6 +153,22 @@ class DashboardReadOnlyRouteTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 401)
 
+    def test_malformed_grant_identifiers_scopes_and_timestamps_are_rejected(self):
+        invalid_grants = (
+            DashboardAccessGrant("device\\nforged", "session", frozenset({"dashboard:read"}), 1, 10),
+            DashboardAccessGrant("device", "session", set({"dashboard:read"}), 1, 10),
+            DashboardAccessGrant("device", "session", frozenset({" dashboard:read"}), 1, 10),
+            DashboardAccessGrant("device", "session", frozenset({"dashboard:read"}), -1, 10),
+            DashboardAccessGrant("x" * 129, "session", frozenset({"dashboard:read"}), 1, 10),
+        )
+        for grant in invalid_grants:
+            with self.subTest(grant=grant):
+                response = handle_dashboard_request(
+                    "GET", "/v1/dashboard", self.snapshot,
+                    access_grant=grant, now_ms=5,
+                )
+                self.assertEqual(response.status_code, 401)
+
     def test_grant_requires_nonempty_device_and_session_identity(self):
         grant = DashboardAccessGrant("", "session", frozenset({"dashboard:read"}), 1, 10)
         response = handle_dashboard_request(
