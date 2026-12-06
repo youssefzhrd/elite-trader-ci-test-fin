@@ -816,6 +816,7 @@ def _normalize_risk_decision_context(
     side: str,
     stop_price: Optional[Decimal],
     requested_qty: Decimal,
+    filled_qty: Decimal,
     requested_notional: Optional[Decimal],
     entry_price: Decimal,
     entry_fee: Decimal,
@@ -916,7 +917,7 @@ def _normalize_risk_decision_context(
             correlated_open_count=inputs["correlated_open_count"],
             at=decision_at,
         )
-    except (TypeError, ValueError, KeyError) as exc:
+    except (TypeError, ValueError, KeyError, LedgerValidationError) as exc:
         raise error_type(f"risk decision evidence cannot be reproduced: {exc}") from exc
 
     if not decision.approved:
@@ -944,16 +945,16 @@ def _normalize_risk_decision_context(
             raise error_type(f"stored risk decision {field} does not match recomputation")
 
     existing_notional = sum((item.notional_usdt for item in open_positions), Decimal("0"))
-    actual_notional = entry_price * requested_qty if requested_qty > 0 else Decimal("0")
+    actual_notional = entry_price * filled_qty if filled_qty > 0 else Decimal("0")
     max_portfolio_notional = input_equity * config.max_leverage
     tolerance = Decimal("0.00000001")
     if existing_notional + actual_notional - max_portfolio_notional > tolerance:
         raise error_type("actual entry fill exceeds the risk-approved portfolio leverage cap")
     if side == "LONG":
-        actual_stop_loss = max(Decimal("0"), entry_price - stop_price) * requested_qty
+        actual_stop_loss = max(Decimal("0"), entry_price - stop_price) * filled_qty
     else:
-        actual_stop_loss = max(Decimal("0"), stop_price - entry_price) * requested_qty
-    estimated_exit_fee = stop_price * requested_qty * exit_fee_rate
+        actual_stop_loss = max(Decimal("0"), stop_price - entry_price) * filled_qty
+    estimated_exit_fee = stop_price * filled_qty * exit_fee_rate
     actual_total_risk = actual_stop_loss + entry_fee + estimated_exit_fee
     if (
         actual_total_risk - decision.per_trade_budget_usdt > tolerance
