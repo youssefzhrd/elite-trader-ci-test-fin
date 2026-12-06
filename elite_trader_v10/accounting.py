@@ -913,6 +913,12 @@ def _normalize_risk_decision_context(
             raise ValueError("risk requested notional does not match the position event")
         entry_fee_rate = _decimal(inputs["estimated_entry_fee_rate"], "risk entry fee rate")
         exit_fee_rate = _decimal(inputs["estimated_exit_fee_rate"], "risk exit fee rate")
+        execution_fee_rate = _decimal(
+            execution_context["config"]["taker_fee_rate"] if execution_context is not None else None,
+            "execution taker fee rate",
+        )
+        if entry_fee_rate != execution_fee_rate or exit_fee_rate != execution_fee_rate:
+            raise ValueError("risk fee assumptions differ from the execution fee policy")
         if execution_context is None or "market_snapshot" not in execution_context:
             raise ValueError("risk decision is missing its captured market reference")
         snapshot = execution_context["market_snapshot"]
