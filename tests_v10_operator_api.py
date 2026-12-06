@@ -145,7 +145,7 @@ class DashboardReadOnlyRouteTests(unittest.TestCase):
             DashboardAccessGrant("device", "session", frozenset({"dashboard:read"}), 20, 30),
             DashboardAccessGrant("device", "session", frozenset({"dashboard:read"}), 1, 30, revoked=True),
         )
-        timestamps = (5, 10, 5, 5)
+        timestamps = (5, 5, 10, 5, 5)
         for grant, now_ms in zip(invalid_grants, timestamps):
             with self.subTest(grant=grant):
                 response = handle_dashboard_request(
