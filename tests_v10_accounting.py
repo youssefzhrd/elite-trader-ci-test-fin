@@ -85,6 +85,21 @@ class AccountingLedgerTests(unittest.TestCase):
             "asks": [{"price": "100.05", "quantity": "20"}],
         }
         return context
+    def _execution_order_fill(self, side, quantity="1"):
+        qty = Decimal(quantity)
+        price = Decimal("100.05") if side == "BUY" else Decimal("99.95")
+        notional = price * qty
+        fee = notional * Decimal("0.0005")
+        return [{
+            "requested_qty": format(qty, "f"),
+            "filled_qty": format(qty, "f"),
+            "unfilled_qty": "0",
+            "average_price": format(price, "f"),
+            "notional_usdt": format(notional, "f"),
+            "fee_usdt": format(fee, "f"),
+            "status": "FILLED",
+            "fills": [{"price": format(price, "f"), "quantity": format(qty, "f")}],
+        }]
     @staticmethod
     def _context_fingerprint(context):
         return hashlib.sha256(
