@@ -263,6 +263,7 @@ client.__getattribute__('create_order')
             "futures_order_book",
             "futures_klines",
             "futures_funding_info",
+            "futures_v1_get_funding_info",
             "futures_funding_rate",
             "futures_open_interest",
             "futures_ticker",
