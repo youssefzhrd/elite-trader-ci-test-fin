@@ -3956,6 +3956,54 @@ class PaperTradingEngineTests(unittest.TestCase):
             LedgerIntegrityError, "paper-depth-v3 entry requires risk decision evidence"
         ):
             ledger.verify_integrity()
+    def test_replay_rejects_risk_state_different_from_durable_snapshot(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_risk_state(payload):
+            payload["risk_decision_context"]["state"]["peak_equity"] = "999"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_risk_state
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "risk decision state differs from the durable account risk state"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_risk_configuration_different_from_durable_policy(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_risk_config(payload):
+            payload["risk_decision_context"]["config"]["risk_per_trade_pct"] = "0.5"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_risk_config
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "risk decision configuration differs from the durable risk policy"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_risk_fee_assumptions_different_from_execution_policy(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_fee_assumptions(payload):
+            payload["risk_decision_context"]["inputs"]["estimated_entry_fee_rate"] = "0.0001"
+            payload["risk_decision_context"]["inputs"]["estimated_exit_fee_rate"] = "0.0001"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_fee_assumptions
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "risk fee assumptions differ from the execution fee policy"
+        ):
+            ledger.verify_integrity()
     def test_execution_policy_change_conflicts_even_when_replayed_fill_is_identical(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
