@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import json
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -659,17 +660,30 @@ class AccountingLedger:
             check_same_thread=False,
         )
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.execute("PRAGMA busy_timeout = 10000")
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA synchronous = FULL")
         try:
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA busy_timeout = 10000")
+            self._enable_wal()
+            self._conn.execute("PRAGMA synchronous = FULL")
             self._create_schema()
             self._ensure_account(initial_balance)
             self.verify_integrity()
         except Exception:
             self._conn.close()
             raise
+
+    def _enable_wal(self) -> None:
+        # WAL mode negotiation can report SQLITE_BUSY immediately when multiple
+        # processes first open the same database; retry only this transient lock.
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
 
     @contextmanager
     def atomic_write(self):
