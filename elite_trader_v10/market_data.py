@@ -84,8 +84,11 @@ def _normalize_symbol(value: Any) -> str:
     """Validate and normalize a single ASCII USD-M symbol argument."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError("symbol must be a non-empty string")
-    symbol = value.strip().upper()
-    if len(symbol) > MAX_SYMBOL_LENGTH or not symbol.isascii() or not symbol.isalnum():
+    raw_symbol = value.strip()
+    if not raw_symbol.isascii():
+        raise ValueError("symbol must contain only ASCII letters and digits and be at most 32 characters")
+    symbol = raw_symbol.upper()
+    if len(symbol) > MAX_SYMBOL_LENGTH or not symbol.isalnum():
         raise ValueError("symbol must contain only ASCII letters and digits and be at most 32 characters")
     return symbol
 
