@@ -2951,7 +2951,7 @@ class AccountingLedger:
                     if raw_requested_notional is not None and _decimal(raw_requested_notional, "requested_notional") <= 0:
                         raise LedgerIntegrityError("Entry-event requested notional is invalid")
                     entry_price = _decimal(payload["entry_price"], "entry_price")
-                    _normalize_execution_order_fills(
+                    normalized_order_fills = _normalize_execution_order_fills(
                         payload.get("execution_order_fills"),
                         chunks,
                         quantity,
@@ -2968,6 +2968,11 @@ class AccountingLedger:
                         payload.get("execution_context_fingerprint"),
                         execution_context,
                         LedgerIntegrityError,
+                    )
+                    _validate_execution_fill_against_market_snapshot(
+                        execution_context, normalized_order_fills, position_side,
+                        opening=True, occurred_at=str(row["occurred_at"]),
+                        error_type=LedgerIntegrityError,
                     )
                     open_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
                         execution_context
@@ -3065,7 +3070,7 @@ class AccountingLedger:
                         raise LedgerIntegrityError("Close-event requested, executable, and filled quantities do not reconcile")
                     exit_price = _decimal(payload["exit_price"], "exit_price")
                     exit_fee = _decimal(payload["exit_fee"], "exit_fee")
-                    _normalize_execution_order_fills(
+                    normalized_order_fills = _normalize_execution_order_fills(
                         payload.get("execution_order_fills"),
                         chunks,
                         quantity,
@@ -3082,6 +3087,11 @@ class AccountingLedger:
                         payload.get("execution_context_fingerprint"),
                         execution_context,
                         LedgerIntegrityError,
+                    )
+                    _validate_execution_fill_against_market_snapshot(
+                        execution_context, normalized_order_fills, position["side"],
+                        opening=False, occurred_at=close_at,
+                        error_type=LedgerIntegrityError,
                     )
                     close_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
                         execution_context
