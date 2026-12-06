@@ -559,8 +559,10 @@ class PaperTradingEngine:
                         book if isinstance(recorded_execution_context_data, Mapping)
                         and "market_snapshot" in recorded_execution_context_data else None,
                         model_version=(
-                            recorded_execution_context_data.get("model_version")
-                            if isinstance(recorded_execution_context_data, Mapping) else None
+                            "paper-depth-v1"
+                            if isinstance(recorded_execution_context_data, Mapping)
+                            and recorded_execution_context_data.get("model_version") == "paper-depth-v1"
+                            else None
                         ),
                         include_model_version=(
                             isinstance(recorded_execution_context_data, Mapping)
@@ -839,6 +841,16 @@ class PaperTradingEngine:
                         book.symbol,
                         book if isinstance(recorded_execution_context_data, Mapping)
                         and "market_snapshot" in recorded_execution_context_data else None,
+                        model_version=(
+                            "paper-depth-v1"
+                            if isinstance(recorded_execution_context_data, Mapping)
+                            and recorded_execution_context_data.get("model_version") == "paper-depth-v1"
+                            else None
+                        ),
+                        include_model_version=(
+                            isinstance(recorded_execution_context_data, Mapping)
+                            and "model_version" in recorded_execution_context_data
+                        ),
                     )
                 )
                 and retry_fill.filled_qty == recorded_qty
