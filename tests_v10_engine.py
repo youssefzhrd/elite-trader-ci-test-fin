@@ -3885,7 +3885,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         original_payload = ledger.get_event("execution-policy-entry")["payload"]
         self.assertEqual(
             original_payload["execution_context"]["model_version"],
-            "paper-depth-v2",
+            "paper-depth-v3",
         )
 
         changed_execution = PaperExecutionSimulator(
@@ -3915,7 +3915,7 @@ class PaperTradingEngineTests(unittest.TestCase):
 
         with patch(
             "elite_trader_v10.paper_engine.PAPER_EXECUTION_MODEL_VERSION",
-            "paper-depth-v3",
+            "paper-depth-v4",
         ):
             version_retry = PaperTradingEngine(
                 ledger, RiskGovernor(), self.execution
