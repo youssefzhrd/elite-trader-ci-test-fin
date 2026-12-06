@@ -231,6 +231,25 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_existing_executor_refreshes_external_pending_requests(self):
+        event_id = "external-pending-event"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": event_id, "candidate_id": "other-process"},
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="must-wait", position_id="must-wait-position",
+            allow_unvalidated_paper=True,
+        )
+
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "JOURNAL_RECONCILIATION_REQUIRED")
+        self.assertTrue(self.executor.reconciliation_required)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_reconciliation_rejects_ledger_event_id_collision(self):
         event_id = "cross-store-event-collision"
         self.journal.append(JournalAppend(
