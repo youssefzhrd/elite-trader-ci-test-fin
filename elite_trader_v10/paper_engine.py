@@ -784,6 +784,15 @@ class PaperTradingEngine:
                 fill=fill, snapshot=before,
             )
 
+        risk_decision_evidence = _risk_decision_evidence(
+            self.risk, decision, open_positions=open_risks,
+            requested_notional=requested_notional,
+            estimated_fee_rate=fee_rate,
+            daily_trade_count=daily_trade_count,
+            same_symbol_open_count=same_symbol_open_count,
+            correlated_open_count=correlated_open_count,
+            at=at,
+        )
         try:
             self.ledger.record_position_open(
                 event_id=event_id,
@@ -808,6 +817,7 @@ class PaperTradingEngine:
                     self.execution, book.symbol, book
                 ),
                 requested_notional=requested_notional,
+                risk_decision_context=risk_decision_evidence,
             )
         except LedgerValidationError as exc:
             return PaperEngineResult(
