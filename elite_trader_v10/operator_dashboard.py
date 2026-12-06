@@ -184,22 +184,40 @@ class OperatorDashboardBuilder:
             with ExitStack() as stack:
                 stack.enter_context(self.ledger.read_transaction())
                 stack.enter_context(self.journal.read_transaction())
-                ledger_integrity = bool(self.ledger.verify_integrity())
-                accounting = self.ledger.snapshot(mark_prices or {})
-                ledger_head = self.ledger.event_head_hash
 
-                journal_integrity = bool(self.journal.verify_integrity())
-                event_count = self.journal.event_count
-                events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
-                journal_head = self.journal.event_head_hash
+                try:
+                    ledger_integrity = bool(self.ledger.verify_integrity())
+                    accounting = self.ledger.snapshot(mark_prices or {})
+                    ledger_head = self.ledger.event_head_hash
+                except Exception:
+                    ledger_integrity = False
+                    accounting = {
+                        "account_id": self.ledger.account_id,
+                        "initial_balance": "0", "cash": "0", "equity": None,
+                        "realized_net_pnl": "0", "unrealized_net_pnl": None,
+                        "total_pnl": None, "total_fees": "0", "open_position_count": 0,
+                        "open_positions": [], "missing_mark_symbols": [], "accounting_complete": False,
+                    }
+                    ledger_head = "0" * 64
+
+                try:
+                    journal_integrity = bool(self.journal.verify_integrity())
+                    event_count = self.journal.event_count
+                    events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
+                    journal_head = self.journal.event_head_hash
+                except Exception:
+                    journal_integrity = False
+                    events = ()
+                    journal_head = "0" * 64
 
                 if self.candidate_executor is None:
                     reconciliation_required = False
+                elif not ledger_integrity or not journal_integrity:
+                    reconciliation_required = True
                 else:
                     try:
                         reconciliation_required = self.candidate_executor.reconciliation_required
-                        if ledger_integrity and journal_integrity:
-                            self.candidate_executor.verify_cross_store_integrity(self.ledger)
+                        self.candidate_executor.verify_cross_store_integrity(self.ledger)
                     except Exception:
                         reconciliation_required = True
         except Exception:
@@ -207,6 +225,8 @@ class OperatorDashboardBuilder:
             journal_integrity = False
             reconciliation_required = self.candidate_executor is not None
             events = ()
+            ledger_head = "0" * 64
+            journal_head = "0" * 64
 
         positions = tuple(
             DashboardPosition(
