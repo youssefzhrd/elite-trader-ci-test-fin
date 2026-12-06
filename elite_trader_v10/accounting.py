@@ -1032,7 +1032,7 @@ class AccountingLedger:
             prior_snapshot = _execution_market_snapshot_fingerprint(prior_context)
             if prior_snapshot == snapshot_fingerprint and prior_execution_side == execution_side:
                 raise LedgerValidationError(
-                    "captured order-book side was already used by another paper execution"
+                    "execution context was already used: captured order-book side was already used by another paper execution"
                 )
     def record_position_open(
         self,
