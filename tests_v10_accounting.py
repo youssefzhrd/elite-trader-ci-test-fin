@@ -81,7 +81,8 @@ class AccountingLedgerTests(unittest.TestCase):
 
     def test_concurrent_initialization_of_same_new_account_is_serialized(self):
         path = os.path.join(self.temp.name, "concurrent-account-init.sqlite3")
-        barrier = threading.Barrier(2)
+        worker_count = 8
+        barrier = threading.Barrier(worker_count)
 
         def open_and_verify():
             barrier.wait(timeout=5)
@@ -93,9 +94,9 @@ class AccountingLedgerTests(unittest.TestCase):
             finally:
                 ledger.close()
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results = tuple(pool.map(lambda _: open_and_verify(), range(2)))
-        self.assertEqual(results, (("250", "250"), ("250", "250")))
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            results = tuple(pool.map(lambda _: open_and_verify(), range(worker_count)))
+        self.assertEqual(results, (("250", "250"),) * worker_count)
 
     def test_executable_quantities_are_persisted_and_replayed(self):
         ledger = self.make_ledger("100")
