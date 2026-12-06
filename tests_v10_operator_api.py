@@ -1,5 +1,6 @@
 """Tests for versioned, credential-safe dashboard JSON serialization."""
 import json
+from dataclasses import replace
 import unittest
 from decimal import Decimal
 
@@ -81,6 +82,39 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         self.assertNotIn("DO_NOT_LEAK", serialized)
         self.assertNotIn('"payload"', serialized)
         self.assertIn("secret-bearing-event-id", serialized)
+    def test_dashboard_identifiers_and_candidate_reasons_are_bounded_and_credential_safe(self):
+        snapshot = self.base.builder.build(
+            pipeline_result=self.base.pipeline_result, generated_at_ms=1800000000107
+        )
+        invalid_snapshots = [
+            replace(snapshot, account_id="api_key=DO_NOT_LEAK_ACCOUNT"),
+            replace(
+                snapshot,
+                candidates=(
+                    replace(snapshot.candidates[0], reason="access_token=DO_NOT_LEAK_REASON"),
+                    *snapshot.candidates[1:],
+                ),
+            ),
+            replace(
+                snapshot,
+                candidates=(
+                    replace(snapshot.candidates[0], reason="x" * 257),
+                    *snapshot.candidates[1:],
+                ),
+            ),
+        ]
+        for invalid in invalid_snapshots:
+            with self.subTest(snapshot=invalid):
+                with self.assertRaises(DashboardSerializationError):
+                    snapshot_to_json(invalid)
+
+    def test_secret_bearing_event_identifier_is_not_serialized(self):
+        self.base.journal.append(JournalAppend(
+            "api_key=DO_NOT_LEAK_EVENT_ID", "SYSTEM_ERROR", {}
+        ))
+        snapshot = self.base.builder.build(generated_at_ms=1800000000108)
+        with self.assertRaises(DashboardSerializationError):
+            snapshot_to_json(snapshot)
     def test_non_finite_safe_health_values_are_rejected(self):
         snapshot = self.base.builder.build(
             market_data_health={"status": "HEALTHY", "age_seconds": float("nan")},
