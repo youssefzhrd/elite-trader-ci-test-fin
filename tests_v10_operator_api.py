@@ -7,6 +7,7 @@ from elite_trader_v10.operator_api import (
     DashboardSerializationError,
     snapshot_to_dict,
     snapshot_to_json,
+    handle_dashboard_request,
 )
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.handoff import PaperCandidateExecutor
@@ -92,6 +93,40 @@ class OperatorDashboardBuilderTestsFixture:
         self.journal.close()
         self.ledger.close()
         self.temp.cleanup()
+
+
+
+class DashboardReadOnlyRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.base = OperatorDashboardBuilderTestsFixture()
+        self.snapshot = self.base.builder.build(generated_at_ms=1800000000200)
+
+    def tearDown(self):
+        self.base.close()
+
+    def test_get_dashboard_returns_versioned_json_and_no_store_headers(self):
+        response = handle_dashboard_request("GET", "/v1/dashboard", self.snapshot)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.body)["api_schema_version"], DASHBOARD_API_SCHEMA_VERSION)
+        self.assertEqual(response.headers["Cache-Control"], "no-store, max-age=0")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.headers["Content-Type"], "application/json; charset=utf-8")
+
+    def test_mutating_method_is_rejected_and_only_get_is_allowed(self):
+        response = handle_dashboard_request("POST", "/v1/dashboard", self.snapshot)
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(response.headers["Allow"], "GET")
+        self.assertEqual(json.loads(response.body), {"error": "method_not_allowed"})
+
+    def test_unknown_route_is_not_found(self):
+        response = handle_dashboard_request("GET", "/v1/execute", self.snapshot)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(json.loads(response.body), {"error": "not_found"})
+
+    def test_response_headers_are_immutable(self):
+        response = handle_dashboard_request("GET", "/v1/dashboard", self.snapshot)
+        with self.assertRaises(TypeError):
+            response.headers["Cache-Control"] = "public"
 
 
 if __name__ == "__main__":
