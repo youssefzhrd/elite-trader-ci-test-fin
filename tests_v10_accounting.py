@@ -3313,18 +3313,25 @@ class AccountingLedgerTests(unittest.TestCase):
             execution_order_fills=self._execution_order_fill("BUY"),
             execution_context=context, execution_context_fingerprint=fingerprint,
         )
-        bad_fill = self._execution_order_fill("BUY", quantity="6")[0]
+        bad_fills = [
+            self._execution_order_fill("BUY", quantity="3")[0],
+            self._execution_order_fill("BUY", quantity="3")[0],
+        ]
+        context["config"]["allow_order_chunking"] = True
 
         def exceed_depth(payload):
             payload["qty"] = "6"
             payload["requested_qty"] = "6"
             payload["executable_qty"] = "6"
-            payload["execution_chunks"] = ["6"]
+            payload["execution_chunks"] = ["3", "3"]
             payload["unfilled_qty"] = "0"
             payload["entry_price"] = "100.05"
-            payload["entry_fee"] = bad_fill["fee_usdt"]
-            payload["cash_delta"] = "-" + bad_fill["fee_usdt"]
-            payload["execution_order_fills"] = [bad_fill]
+            total_fee = sum((Decimal(item["fee_usdt"]) for item in bad_fills), Decimal("0"))
+            payload["entry_fee"] = format(total_fee, "f")
+            payload["cash_delta"] = "-" + format(total_fee, "f")
+            payload["execution_order_fills"] = bad_fills
+            payload["execution_context"] = context
+            payload["execution_context_fingerprint"] = self._context_fingerprint(context)
             return payload
 
         self.rewrite_event_payload_and_rebuild_chain(
@@ -3335,6 +3342,40 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_replay_rejects_fill_that_violates_captured_execution_policy(self):
+        cases = (
+            ("max_spread_bps", "5", "book wider than the configured spread limit"),
+            ("max_slippage_bps", "1", "exceeds the configured slippage limit"),
+            ("max_book_age_ms", 200, "beyond its freshness limit"),
+            ("taker_fee_rate", "0.0006", "fees do not match the captured execution policy"),
+        )
+        for index, (field, value, expected_error) in enumerate(cases):
+            with self.subTest(field=field):
+                path = os.path.join(self.temp.name, f"execution-policy-fill-{index}.sqlite3")
+                ledger = AccountingLedger(path, "paper-account", "1000")
+                self.addCleanup(ledger.close)
+                context = self._book_execution_context("BTCUSDT")
+                fingerprint = self._context_fingerprint(context)
+                event_id = f"execution-policy-fill-{index}"
+                ledger.record_position_open(
+                    event_id=event_id, position_id=f"execution-policy-position-{index}",
+                    symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+                    entry_fee="0.050025", stop_price="98",
+                    occurred_at="2026-12-06T16:00:00.100000Z",
+                    execution_order_fills=self._execution_order_fill("BUY"),
+                    execution_context=context, execution_context_fingerprint=fingerprint,
+                )
+
+                def tamper_policy(payload):
+                    payload["execution_context"]["config"][field] = value
+                    payload["execution_context_fingerprint"] = self._context_fingerprint(
+                        payload["execution_context"]
+                    )
+                    return payload
+
+                self.rewrite_event_payload_and_rebuild_chain(ledger, event_id, tamper_policy)
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    ledger.verify_integrity()
     def test_replay_rejects_rehashed_close_fill_from_wrong_book_side(self):
         ledger = self.make_ledger("1000")
         ledger.record_position_open(
