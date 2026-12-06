@@ -463,6 +463,7 @@ class BinanceUsdMMarketData:
         self._funding_info_cache: dict[str, dict[str, Any]] = {}
         self._funding_info_loaded_at: Optional[datetime] = None
         self._funding_info_lock = threading.RLock()
+        self._funding_info_refresh_lock = threading.Lock()
         self._funding_info_cache_ttl_seconds = 900.0
 
     def get_all_symbol_rules(
@@ -868,58 +869,59 @@ class BinanceUsdMMarketData:
             raise
 
     def get_funding_info(self) -> dict[str, dict[str, Any]]:
-        """Fetch funding interval/cap adjustments for symbols that have overrides."""
-        try:
-            response = self.client.futures_funding_info()
-            if not isinstance(response, list):
-                raise ValueError("funding-info response must be a list")
-            if len(response) > MAX_EXPECTED_SYMBOLS:
-                raise ValueError("funding-info response exceeds the supported symbol count")
-            parsed: dict[str, dict[str, Any]] = {}
-            for item in response:
-                if not isinstance(item, Mapping):
-                    raise ValueError("funding-info item must be an object")
-                symbol = _normalize_response_symbol(
-                    item.get("symbol"), "funding-info response symbol"
-                )
-                if symbol in parsed:
-                    raise ValueError("funding-info response contains duplicate symbols")
-                interval_hours = _integer_value(
-                    item.get("fundingIntervalHours"), "funding interval hours"
-                )
-                if not 1 <= interval_hours <= 24:
-                    raise ValueError("funding interval hours must be from 1 to 24")
-                cap = _decimal(
-                    item.get("adjustedFundingRateCap"), "adjusted funding rate cap"
-                )
-                floor = _decimal(
-                    item.get("adjustedFundingRateFloor"), "adjusted funding rate floor"
-                )
-                if cap <= 0 or floor >= 0 or floor >= cap:
-                    raise ValueError("funding-info cap/floor bounds are invalid")
-                if "disclaimer" in item and not isinstance(item["disclaimer"], bool):
-                    raise ValueError("funding-info disclaimer must be boolean")
-                parsed[symbol] = {
-                    "symbol": symbol,
-                    "funding_interval_hours": interval_hours,
-                    "adjusted_funding_rate_cap": cap,
-                    "adjusted_funding_rate_floor": floor,
-                    "disclaimer": item.get("disclaimer", False),
-                }
-            received_at = datetime.now(timezone.utc)
-            with self._funding_info_lock:
-                # Commit health and cache together: a rejected older receive timestamp
-                # must never replace a previously accepted funding-interval snapshot.
-                if not self.health.record_success(
-                    "funding_info", at=received_at, data_at=received_at
-                ):
-                    raise ValueError("out-of-order funding-info receive timestamp")
-                self._funding_info_cache = parsed
-                self._funding_info_loaded_at = received_at
-            return {symbol: dict(value) for symbol, value in parsed.items()}
-        except Exception as exc:
-            self.health.record_failure("funding_info", exc)
-            raise
+        """Fetch funding interval/cap adjustments under one serialized refresh."""
+        with self._funding_info_refresh_lock:
+            try:
+                response = self.client.futures_funding_info()
+                if not isinstance(response, list):
+                    raise ValueError("funding-info response must be a list")
+                if len(response) > MAX_EXPECTED_SYMBOLS:
+                    raise ValueError("funding-info response exceeds the supported symbol count")
+                parsed: dict[str, dict[str, Any]] = {}
+                for item in response:
+                    if not isinstance(item, Mapping):
+                        raise ValueError("funding-info item must be an object")
+                    symbol = _normalize_response_symbol(
+                        item.get("symbol"), "funding-info response symbol"
+                    )
+                    if symbol in parsed:
+                        raise ValueError("funding-info response contains duplicate symbols")
+                    interval_hours = _integer_value(
+                        item.get("fundingIntervalHours"), "funding interval hours"
+                    )
+                    if not 1 <= interval_hours <= 24:
+                        raise ValueError("funding interval hours must be from 1 to 24")
+                    cap = _decimal(
+                        item.get("adjustedFundingRateCap"), "adjusted funding rate cap"
+                    )
+                    floor = _decimal(
+                        item.get("adjustedFundingRateFloor"), "adjusted funding rate floor"
+                    )
+                    if cap <= 0 or floor >= 0 or floor >= cap:
+                        raise ValueError("funding-info cap/floor bounds are invalid")
+                    if "disclaimer" in item and not isinstance(item["disclaimer"], bool):
+                        raise ValueError("funding-info disclaimer must be boolean")
+                    parsed[symbol] = {
+                        "symbol": symbol,
+                        "funding_interval_hours": interval_hours,
+                        "adjusted_funding_rate_cap": cap,
+                        "adjusted_funding_rate_floor": floor,
+                        "disclaimer": item.get("disclaimer", False),
+                    }
+                received_at = datetime.now(timezone.utc)
+                with self._funding_info_lock:
+                    if not self.health.record_success(
+                        "funding_info", at=received_at, data_at=received_at
+                    ):
+                        raise ValueError("out-of-order funding-info receive timestamp")
+                    self._funding_info_cache = parsed
+                    self._funding_info_loaded_at = received_at
+                return {symbol: dict(value) for symbol, value in parsed.items()}
+            except Exception as exc:
+                # Record the failure before releasing the refresh lock. A later
+                # successful refresh then resets consecutive failures in order.
+                self.health.record_failure("funding_info", exc)
+                raise
 
     def _funding_interval_hours_for(self, symbol: str) -> int:
         now = datetime.now(timezone.utc)
