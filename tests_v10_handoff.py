@@ -259,7 +259,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             },
         ))
         executor = PaperCandidateExecutor(foreign_journal)
-        with self.assertRaisesRegex(PaperHandoffError, "different decision journal instance"):
+        with self.assertRaisesRegex(PaperHandoffError, "different decision journal identity"):
             executor.reconcile_pending(self.engine)
         self.assertTrue(executor.reconciliation_required)
         self.assertNotIn(
