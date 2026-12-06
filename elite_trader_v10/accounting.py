@@ -2564,7 +2564,23 @@ class AccountingLedger:
         return remaining if side == "LONG" else -remaining
 
     def verify_integrity(self) -> bool:
-        """Verify the hash chain and replay both account and position projections."""
+        """Verify events and projections against one consistent SQLite read view."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                result = self._verify_integrity_locked()
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+                return result
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    def _verify_integrity_locked(self) -> bool:
+        """Replay the event chain and compare every projection within the caller's read view."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM ledger_events ORDER BY sequence"
