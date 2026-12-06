@@ -548,12 +548,18 @@ def _validate_execution_fill_against_market_snapshot(
     error_type: type[Exception] = LedgerValidationError,
 ) -> None:
     """Reconcile a recorded fill to the exact captured book and policy."""
-    if execution_context is None or "market_snapshot" not in execution_context:
+    if execution_context is None:
         return
+    model_version = execution_context.get("model_version")
+    legacy_model = model_version in (None, "paper-depth-v1")
+    if "market_snapshot" not in execution_context:
+        if legacy_model:
+            return
+        raise error_type("versioned execution context requires a captured market snapshot")
     if order_fills is None:
         # v1 ledgers predate mandatory per-order fill slices. Preserve replay
         # compatibility for those immutable historical events; v2 requires them.
-        if execution_context.get("model_version") in (None, "paper-depth-v1"):
+        if legacy_model:
             return
         raise error_type("captured market snapshot requires per-order fill slices")
     if position_side not in ("LONG", "SHORT"):
