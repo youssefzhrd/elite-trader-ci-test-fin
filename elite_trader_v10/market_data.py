@@ -82,9 +82,9 @@ MAX_SYMBOL_LENGTH = 32
 
 
 _SENSITIVE_ERROR_ASSIGNMENT = re.compile(
-    r"(?i)\\b(api[_-]?key|secret|password|(?:access|refresh)?[_-]?token|authorization)\\b\\s*[:=]\\s*[^\\s,;]+"
+    r"(?i)\b(api[_-]?key|secret|password|(?:access|refresh)?[_-]?token|authorization)\b\s*[:=]\s*[^\s,;]+"
 )
-_SENSITIVE_ERROR_BEARER = re.compile(r"(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]{8,}")
+_SENSITIVE_ERROR_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}")
 
 
 def _positive_finite_seconds(value: Any, field: str) -> float:
