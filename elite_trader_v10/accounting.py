@@ -2311,13 +2311,26 @@ class AccountingLedger:
                 raise LedgerValidationError(f"mark price for {symbol} must be positive")
 
         with self._lock:
-            state = self._conn.execute(
-                "SELECT * FROM account_state WHERE account_id = ?",
-                (self.account_id,),
-            ).fetchone()
-            rows = self._conn.execute(
-                "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
-            ).fetchall()
+            # The account summary and open-position projection must come from
+            # one SQLite read snapshot. In autocommit mode, a second process
+            # could commit between these SELECTs and produce a mixed-time view.
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                state = self._conn.execute(
+                    "SELECT * FROM account_state WHERE account_id = ?",
+                    (self.account_id,),
+                ).fetchone()
+                rows = self._conn.execute(
+                    "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
+                ).fetchall()
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
         initial = _decimal(state["initial_balance"], "initial_balance")
         cash = _decimal(state["cash"], "cash")
