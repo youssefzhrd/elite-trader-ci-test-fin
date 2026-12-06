@@ -2,7 +2,7 @@ name: Elite Trader v10 isolated paper-core tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, elite-trader-v10-public-continuation]
   workflow_dispatch:
 
 permissions:
