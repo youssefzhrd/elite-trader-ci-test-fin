@@ -564,7 +564,7 @@ class PaperCandidateExecutor:
         reconciled = []
         for engine_event_id in sorted(self._pending_engine_event_ids):
             request = self._request_payload_for(engine_event_id)
-            self._validate_request_account_identity(request, engine)
+            self._validate_request_account_identity(request, engine.ledger)
             self._validate_request_journal_identity(request)
             ledger_event = engine.ledger.get_event(engine_event_id)
             if ledger_event is not None:
