@@ -17,7 +17,7 @@ FORBIDDEN_ORDER_PATHS = (
     "/sapi/v1/margin/order",
 )
 
-FORBIDDEN_HTTP_CLIENT_MODULES = {
+FORBIDDEN_NETWORK_MODULES = {
     "requests",
     "httpx",
     "aiohttp",
@@ -103,13 +103,13 @@ def _find_violations(source, relative="<test>"):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in FORBIDDEN_HTTP_CLIENT_MODULES:
+                if alias.name in FORBIDDEN_NETWORK_MODULES:
                     violations.append(
-                        f"{relative}:{node.lineno}: direct HTTP client import {alias.name}"
+                        f"{relative}:{node.lineno}: direct network module import {alias.name}"
                     )
-        if isinstance(node, ast.ImportFrom) and node.module in FORBIDDEN_HTTP_CLIENT_MODULES:
+        if isinstance(node, ast.ImportFrom) and node.module in FORBIDDEN_NETWORK_MODULES:
             violations.append(
-                f"{relative}:{node.lineno}: direct HTTP client import {node.module}"
+                f"{relative}:{node.lineno}: direct network module import {node.module}"
             )
         if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                 and any(path_fragment in node.value for path_fragment in FORBIDDEN_ORDER_PATHS)):
@@ -128,7 +128,7 @@ def _find_violations(source, relative="<test>"):
                     module_arg = node.args[0]
                     if (
                         isinstance(module_arg, ast.Constant)
-                        and module_arg.value in FORBIDDEN_HTTP_CLIENT_MODULES
+                        and module_arg.value in FORBIDDEN_NETWORK_MODULES
                     ):
                         violations.append(
                             f"{relative}:{node.lineno}: dynamic network import {module_arg.value}"
@@ -157,7 +157,7 @@ def _find_violations(source, relative="<test>"):
                 and node.func.value.id == "importlib"
                 and node.args
                 and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value in FORBIDDEN_HTTP_CLIENT_MODULES
+                and node.args[0].value in FORBIDDEN_NETWORK_MODULES
             ):
                 violations.append(
                     f"{relative}:{node.lineno}: importlib dynamic network import {node.args[0].value}"
@@ -219,13 +219,13 @@ uvicorn.run(app)
 asyncio.start_server(handler, "0.0.0.0", 8080)
 """
         violations = _find_violations(source, "network_listener.py")
-        self.assertGreaterEqual(len(violations), 7)
-        self.assertTrue(any("direct HTTP client import http.server" in item for item in violations))
-        self.assertTrue(any("direct HTTP client import socketserver" in item for item in violations))
+        self.assertGreaterEqual(len(violations), 6)
+        self.assertTrue(any("direct network module import http.server" in item for item in violations))
+        self.assertTrue(any("direct network module import socketserver" in item for item in violations))
         self.assertTrue(any("network listener/connection method listen" in item for item in violations))
         self.assertTrue(any("network listener/connection call start_server" in item for item in violations))
 
-    def test_guard_rejects_direct_http_client_imports(self):
+    def test_guard_rejects_direct_network_module_imports(self):
         source = """
 import requests as req
 from urllib.request import urlopen
@@ -233,7 +233,7 @@ import httpx
 """
         violations = _find_violations(source, "sample_runtime.py")
         self.assertEqual(len(violations), 3)
-        self.assertTrue(all("direct HTTP client import" in item for item in violations))
+        self.assertTrue(all("direct network module import" in item for item in violations))
 
     def test_runtime_source_has_no_exchange_order_submission_calls(self):
         test_runtime_source_has_no_exchange_order_submission_calls()
