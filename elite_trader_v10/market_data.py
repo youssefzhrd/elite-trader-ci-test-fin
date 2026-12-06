@@ -13,6 +13,59 @@ from typing import Any, Iterable, Mapping, Optional
 
 from .execution import MAX_MARK_BOOK_SKEW_MS, OrderBookSnapshot, SymbolTradingRules
 
+MAX_PUBLIC_RESPONSE_BYTES = 16 * 1024 * 1024
+PUBLIC_CONNECT_TIMEOUT_SECONDS = 5
+PUBLIC_READ_TIMEOUT_SECONDS = 10
+
+
+def _bounded_public_response(response: Any, *args: Any, **kwargs: Any) -> Any:
+    """Bound decoded response bytes before python-binance parses JSON."""
+    status = getattr(response, "status_code", None)
+    if isinstance(status, bool) or not isinstance(status, int):
+        response.close()
+        raise ValueError("public market-data response has an invalid status")
+    if 300 <= status < 400:
+        response.close()
+        raise ValueError("public market-data redirects are not permitted")
+    headers = getattr(response, "headers", {})
+    raw_length = headers.get("Content-Length") if hasattr(headers, "get") else None
+    if raw_length is not None:
+        try:
+            declared_length = int(raw_length)
+        except (TypeError, ValueError, OverflowError) as exc:
+            response.close()
+            raise ValueError("public market-data response length is invalid") from exc
+        if declared_length < 0 or declared_length > MAX_PUBLIC_RESPONSE_BYTES:
+            response.close()
+            raise ValueError("public market-data response exceeds the size limit")
+    raw = getattr(response, "raw", None)
+    if raw is None or not callable(getattr(raw, "read", None)):
+        response.close()
+        raise ValueError("public market-data response stream is unavailable")
+    try:
+        body = raw.read(MAX_PUBLIC_RESPONSE_BYTES + 1, decode_content=True)
+    except Exception:
+        response.close()
+        raise
+    if not isinstance(body, bytes) or len(body) > MAX_PUBLIC_RESPONSE_BYTES:
+        response.close()
+        raise ValueError("public market-data response exceeds the size limit")
+    response._content = body
+    response._content_consumed = True
+    response.close()
+    return response
+
+
+def _public_requests_params() -> dict[str, Any]:
+    """Transport policy for the default unauthenticated public-data client."""
+    return {
+        "timeout": (PUBLIC_CONNECT_TIMEOUT_SECONDS, PUBLIC_READ_TIMEOUT_SECONDS),
+        "allow_redirects": False,
+        "verify": True,
+        "stream": True,
+        "hooks": {"response": _bounded_public_response},
+    }
+
 
 def _decimal(value: Any, field: str) -> Decimal:
     try:
@@ -387,7 +440,11 @@ class BinanceUsdMMarketData:
                 from binance.client import Client
             except ImportError as exc:
                 raise RuntimeError("python-binance is required for Binance market data") from exc
-            client = Client(requests_params={"timeout": 10})
+            client = Client(
+                api_key=None,
+                api_secret=None,
+                requests_params=_public_requests_params(),
+            )
         self.client = client
         self.health = health or MarketDataHealth()
         self._funding_info_cache: dict[str, dict[str, Any]] = {}
