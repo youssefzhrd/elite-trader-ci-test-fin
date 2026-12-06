@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
+import time
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Optional
 
@@ -128,16 +129,30 @@ class DecisionJournal:
             self.db_path, timeout=10.0, isolation_level=None, check_same_thread=False
         )
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA busy_timeout = 10000")
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA synchronous = FULL")
         try:
+            self._conn.execute("PRAGMA busy_timeout = 10000")
+            self._enable_wal()
+            self._conn.execute("PRAGMA synchronous = FULL")
             self._create_schema()
             self._ensure_journal()
             self.verify_integrity()
         except Exception:
             self._conn.close()
             raise
+
+    def _enable_wal(self) -> None:
+        # SQLite may return SQLITE_BUSY immediately when two fresh connections
+        # negotiate WAL mode concurrently, even with busy_timeout configured.
+        # Retry only that transient lock condition, with a bounded deadline.
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
 
     def _create_schema(self) -> None:
         with self._lock:
