@@ -620,6 +620,24 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _execution_market_snapshot_fingerprint(
+    execution_context: Optional[Mapping[str, Any]],
+) -> Optional[str]:
+    """Identify the captured book independently of mutable execution policy."""
+    if not isinstance(execution_context, Mapping):
+        return None
+    market_snapshot = execution_context.get("market_snapshot")
+    if market_snapshot is None:
+        return None
+    return hashlib.sha256(_canonical(market_snapshot).encode("utf-8")).hexdigest()
+
+
+def _execution_book_side(position_side: str, *, opening: bool) -> str:
+    if opening:
+        return "BUY" if position_side == "LONG" else "SELL"
+    return "SELL" if position_side == "LONG" else "BUY"
+
+
 def _utc_iso(value: Optional[str] = None) -> str:
     if value is None:
         return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
@@ -966,6 +984,56 @@ class AccountingLedger:
             ),
         )
 
+    def _assert_execution_book_side_unused_locked(
+        self, snapshot_fingerprint: str, execution_side: str
+    ) -> None:
+        """Reject reusing one captured book side across entries and exits.
+
+        The check runs inside the caller's SQLite write transaction, so separate
+        ledger connections cannot both consume the same captured liquidity.
+        """
+        rows = self._conn.execute(
+            "SELECT event_type, payload_json FROM ledger_events "
+            "WHERE event_type IN ('POSITION_OPENED', 'POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED') "
+            "ORDER BY sequence"
+        ).fetchall()
+        position_sides: dict[str, str] = {}
+        position_symbols: dict[str, str] = {}
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError) as exc:
+                raise LedgerIntegrityError("Position event payload is invalid JSON") from exc
+            event_type = row["event_type"]
+            if event_type == "POSITION_OPENED":
+                position_id = payload.get("position_id")
+                position_side = payload.get("side")
+                position_symbol = payload.get("symbol")
+                if (not isinstance(position_id, str) or not position_id
+                        or position_side not in ("LONG", "SHORT")
+                        or not isinstance(position_symbol, str) or not position_symbol):
+                    raise LedgerIntegrityError("Position-open identity is invalid")
+                position_sides[position_id] = position_side
+                position_symbols[position_id] = position_symbol
+                prior_execution_side = _execution_book_side(position_side, opening=True)
+                expected_symbol = position_symbol
+            else:
+                position_id = payload.get("position_id")
+                position_side = position_sides.get(position_id)
+                expected_symbol = position_symbols.get(position_id)
+                if position_side not in ("LONG", "SHORT") or expected_symbol is None:
+                    raise LedgerIntegrityError("Position close references an unknown position")
+                prior_execution_side = _execution_book_side(position_side, opening=False)
+            prior_context = _normalize_execution_context(
+                payload.get("execution_context"),
+                LedgerIntegrityError,
+                expected_symbol=expected_symbol,
+            )
+            prior_snapshot = _execution_market_snapshot_fingerprint(prior_context)
+            if prior_snapshot == snapshot_fingerprint and prior_execution_side == execution_side:
+                raise LedgerValidationError(
+                    "captured order-book side was already used by another paper execution"
+                )
     def record_position_open(
         self,
         *,
@@ -1067,6 +1135,14 @@ class AccountingLedger:
                         self._rollback_write_locked(nested_transaction, "position_open_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
+                market_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                    execution_context_data
+                )
+                if market_snapshot_fingerprint is not None:
+                    self._assert_execution_book_side_unused_locked(
+                        market_snapshot_fingerprint,
+                        _execution_book_side(side, opening=True),
+                    )
                 exists = self._conn.execute(
                     "SELECT 1 FROM positions WHERE position_id = ?",
                     (position_id.strip(),),
@@ -1195,7 +1271,17 @@ class AccountingLedger:
                         self._rollback_write_locked(nested_transaction, "position_close_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
-                if execution_context is not None:
+                market_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                    execution_context_data
+                )
+                if market_snapshot_fingerprint is not None:
+                    self._assert_execution_book_side_unused_locked(
+                        market_snapshot_fingerprint,
+                        _execution_book_side(row["side"], opening=False),
+                    )
+                elif execution_context is not None:
+                    # Legacy contexts without a captured book retain the old
+                    # conservative fingerprint-based duplicate-close guard.
                     prior_close_rows = self._conn.execute(
                         "SELECT payload_json FROM ledger_events "
                         "WHERE event_type IN ('POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED')"
