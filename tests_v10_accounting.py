@@ -3220,6 +3220,21 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertIsNone(ledger.get_event("close-rollback-event"))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_replay_rejects_invalid_position_side_even_with_rebuilt_hash_chain(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="invalid-side-open", position_id="invalid-side-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", stop_price="98",
+        )
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "invalid-side-open",
+            lambda payload: {**payload, "side": "SIDEWAYS"},
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Position-open side must be LONG or SHORT"
+        ):
+            ledger.verify_integrity()
     def test_open_write_rejects_reusing_book_side_when_execution_policy_changes(self):
         ledger = self.make_ledger("1000")
         first_context = self._book_execution_context("BTCUSDT")
