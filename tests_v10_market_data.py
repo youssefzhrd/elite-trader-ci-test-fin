@@ -134,6 +134,41 @@ class MarketDataHealthTests(unittest.TestCase):
         self.assertEqual(state["consecutive_failures"], 1)
         self.assertEqual(state["last_error"], "transient error")
 
+    def test_readiness_and_snapshot_each_use_one_health_lock_scope(self):
+        class CountingLock:
+            def __init__(self):
+                self.inner = threading.RLock()
+                self.acquisitions = 0
+
+            def __enter__(self):
+                self.inner.acquire()
+                self.acquisitions += 1
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                self.inner.release()
+
+        health = MarketDataHealth()
+        for channel in health.ENTRY_REQUIRED:
+            health.record_success(channel, "BTCUSDT", self.now)
+        lock = CountingLock()
+        health._lock = lock
+        self.assertTrue(health.can_open_new_entries("BTCUSDT", self.now))
+        self.assertEqual(lock.acquisitions, 1)
+        lock.acquisitions = 0
+        health.is_fresh = lambda *args, **kwargs: self.fail(
+            "snapshot must derive channel freshness under its own lock"
+        )
+        snapshot = health.snapshot("BTCUSDT", self.now)
+        self.assertEqual(lock.acquisitions, 1)
+        self.assertEqual(
+            snapshot["can_open_new_entries"],
+            all(snapshot["channels"][channel]["fresh"] for channel in health.ENTRY_REQUIRED),
+        )
+        self.assertEqual(
+            snapshot["can_manage_position"],
+            all(snapshot["channels"][channel]["fresh"] for channel in health.POSITION_REQUIRED),
+        )
     def test_health_success_batch_is_atomic_on_timestamp_regression(self):
         health = MarketDataHealth()
         newer = self.now
