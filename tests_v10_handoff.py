@@ -241,6 +241,48 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             PaperCandidateExecutor(self.journal)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_unrelated_accepted_result_without_ledger_blocks_new_execution(self):
+        event_id = "unrelated-accepted-without-ledger"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "accepted": True, "reason": "OPENED"},
+        ))
+        executor = PaperCandidateExecutor(self.journal)
+        with self.assertRaisesRegex(PaperHandoffJournalError, "accepted journal result has no matching accounting ledger event"):
+            executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="new-candidate-after-corruption", position_id="new-position",
+                allow_unvalidated_paper=True,
+            )
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
+    def test_unrelated_rejected_result_conflicting_with_ledger_blocks_new_execution(self):
+        event_id = "unrelated-rejected-with-ledger"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "accepted": False, "reason": "REJECTED"},
+        ))
+        self.ledger.record_position_open(
+            event_id=event_id, position_id="old-position", symbol="BTCUSDT",
+            side="LONG", qty="0.1", entry_price="115", entry_fee="0", stop_price="100",
+            occurred_at=self.cycle.created_at.isoformat(),
+        )
+        executor = PaperCandidateExecutor(self.journal)
+        with self.assertRaisesRegex(PaperHandoffJournalError, "rejected journal result conflicts with an accounting ledger event"):
+            executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="new-candidate-after-conflict", position_id="new-position",
+                allow_unvalidated_paper=True,
+            )
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
     def test_result_with_non_boolean_outcome_fails_closed(self):
         event_id = "non-boolean-result-outcome"
         self.journal.append(JournalAppend(
