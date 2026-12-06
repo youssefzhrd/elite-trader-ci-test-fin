@@ -76,11 +76,18 @@ def _decimal(value: Any, field: str) -> Decimal:
         raise ValueError(f"{field} must be finite")
     return result
 
+MAX_EXPECTED_SYMBOLS = 2000
+MAX_SYMBOL_LENGTH = 32
+
+
 def _normalize_symbol(value: Any) -> str:
-    """Validate and normalize a single USD-M symbol argument."""
+    """Validate and normalize a single ASCII USD-M symbol argument."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError("symbol must be a non-empty string")
-    return value.strip().upper()
+    symbol = value.strip().upper()
+    if len(symbol) > MAX_SYMBOL_LENGTH or not symbol.isascii() or not symbol.isalnum():
+        raise ValueError("symbol must contain only ASCII letters and digits and be at most 32 characters")
+    return symbol
 
 
 def _normalize_response_symbol(value: Any, field: str) -> str:
@@ -124,25 +131,28 @@ def _exchange_timestamp(value: Any, field: str) -> datetime:
 
 
 def _expected_symbol_set(values: Optional[Iterable[str]]) -> Optional[set[str]]:
-    """Normalize a caller-supplied symbol universe used to verify bulk coverage."""
+    """Normalize a bounded caller-supplied symbol universe used for bulk coverage."""
     if values is None:
         return None
     if isinstance(values, (str, bytes)):
         raise ValueError("expected_symbols must be an iterable of symbol strings")
     try:
-        supplied = list(values)
+        iterator = iter(values)
     except TypeError as exc:
         raise ValueError("expected_symbols must be an iterable of symbol strings") from exc
-    if not supplied:
-        raise ValueError("expected_symbols must not be empty")
     normalized: set[str] = set()
-    for value in supplied:
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError("expected_symbols must contain non-empty strings")
-        symbol = value.strip().upper()
+    for index, value in enumerate(iterator):
+        if index >= MAX_EXPECTED_SYMBOLS:
+            raise ValueError(f"expected_symbols cannot exceed {MAX_EXPECTED_SYMBOLS} entries")
+        try:
+            symbol = _normalize_symbol(value)
+        except ValueError as exc:
+            raise ValueError("expected_symbols must contain valid non-empty USD-M symbols") from exc
         if symbol in normalized:
             raise ValueError(f"duplicate expected symbol: {symbol}")
         normalized.add(symbol)
+    if not normalized:
+        raise ValueError("expected_symbols must not be empty")
     return normalized
 
 _SUPPORTED_KLINE_INTERVALS = {
