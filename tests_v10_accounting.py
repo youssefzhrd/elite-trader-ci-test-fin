@@ -3339,14 +3339,16 @@ class AccountingLedgerTests(unittest.TestCase):
         second_context["config"]["max_book_age_ms"] = 3000
         first_fingerprint = self._context_fingerprint(first_context)
         second_fingerprint = self._context_fingerprint(second_context)
-        for event_id, position_id, context, fingerprint in (
-            ("replay-book-open-a", "replay-book-position-a", first_context, first_fingerprint),
-            ("replay-book-open-b", "replay-book-position-b", second_context, second_fingerprint),
+        for event_id, position_id, context, fingerprint, occurred_at in (
+            ("replay-book-open-a", "replay-book-position-a", first_context, first_fingerprint, "2026-12-06T16:00:00.100000Z"),
+            ("replay-book-open-b", "replay-book-position-b", second_context, second_fingerprint, "2026-12-06T16:00:01.100000Z"),
         ):
             ledger.record_position_open(
                 event_id=event_id, position_id=position_id, symbol="BTCUSDT",
-                side="LONG", qty="1", entry_price="100", entry_fee="0",
-                stop_price="98", execution_context=context,
+                side="LONG", qty="1", entry_price="100.05", entry_fee="0.050025",
+                stop_price="98", occurred_at=occurred_at,
+                execution_order_fills=self._execution_order_fill("BUY"),
+                execution_context=context,
                 execution_context_fingerprint=fingerprint,
             )
         self.assertTrue(ledger.verify_integrity())
@@ -3371,6 +3373,7 @@ class AccountingLedgerTests(unittest.TestCase):
                 event_id=f"{position_id}-open", position_id=position_id,
                 symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
                 entry_fee="0", stop_price="98",
+                occurred_at="2026-12-06T15:59:59.000000Z",
             )
         first_context = self._book_execution_context("BTCUSDT")
         second_context = self._book_execution_context(
@@ -3381,13 +3384,17 @@ class AccountingLedgerTests(unittest.TestCase):
         second_fingerprint = self._context_fingerprint(second_context)
         ledger.record_position_close(
             event_id="replay-close-side-a-close", position_id="replay-close-side-a",
-            qty="1", exit_price="99.95", exit_fee="0",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
             execution_context=first_context,
             execution_context_fingerprint=first_fingerprint,
         )
         ledger.record_position_close(
             event_id="replay-close-side-b-close", position_id="replay-close-side-b",
-            qty="1", exit_price="99.95", exit_fee="0",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:01.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
             execution_context=second_context,
             execution_context_fingerprint=second_fingerprint,
         )
