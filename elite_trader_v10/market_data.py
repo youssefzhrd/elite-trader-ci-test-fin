@@ -105,7 +105,7 @@ def _safe_error_summary(error: Any) -> str:
     except Exception:
         return "market-data request failed"
     summary = "".join(
-        " " if ord(character) < 32 or ord(character) == 127 else character
+        character if character.isprintable() else " "
         for character in summary
     )
     summary = _SENSITIVE_ERROR_ASSIGNMENT.sub(
