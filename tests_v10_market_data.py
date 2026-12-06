@@ -295,7 +295,7 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
     def test_symbol_arguments_reject_injection_unicode_and_oversized_values(self):
         calls = []
         self.client.futures_order_book = lambda **kwargs: calls.append(kwargs)
-        invalid_symbols = ("BTC/USDT", "BTC USDT", "BTCUSDT\\nX", "BTC💥USDT", "A" * 33)
+        invalid_symbols = ("BTC/USDT", "BTC USDT", "BTCUSDT\\nX", "BTC💥USDT", "ßTCUSDT", "A" * 33)
         for symbol in invalid_symbols:
             with self.subTest(symbol=symbol), self.assertRaises(ValueError):
                 self.adapter.get_order_book(symbol)
