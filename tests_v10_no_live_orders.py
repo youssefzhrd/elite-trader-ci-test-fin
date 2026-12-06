@@ -142,11 +142,15 @@ def _find_violations(source, relative="<test>"):
                         )
                 if (node.func.id in {"getattr", "__getattr__", "__getattribute__"}
                         and len(node.args) >= 2
-                        and isinstance(node.args[1], ast.Constant)
-                        and node.args[1].value in FORBIDDEN_ORDER_CALLS):
-                    violations.append(
-                        f"{relative}:{node.lineno}: dynamic order-method lookup {node.args[1].value}"
-                    )
+                        and isinstance(node.args[1], ast.Constant)):
+                    if node.args[1].value in FORBIDDEN_ORDER_CALLS:
+                        violations.append(
+                            f"{relative}:{node.lineno}: dynamic order-method lookup {node.args[1].value}"
+                        )
+                    if node.args[1].value in FORBIDDEN_NETWORK_CALLS:
+                        violations.append(
+                            f"{relative}:{node.lineno}: dynamic network method lookup {node.args[1].value}"
+                        )
             elif (
                 isinstance(node.func, ast.Attribute)
                 and node.func.attr in {"__getattr__", "__getattribute__"}
@@ -157,16 +161,7 @@ def _find_violations(source, relative="<test>"):
                 violations.append(
                     f"{relative}:{node.lineno}: dynamic order-method lookup {node.args[0].value}"
                 )
-            elif (
-                isinstance(node.func, ast.Name)
-                and node.func.id in {"getattr", "__getattr__", "__getattribute__"}
-                and len(node.args) >= 2
-                and isinstance(node.args[1], ast.Constant)
-                and node.args[1].value in FORBIDDEN_NETWORK_CALLS
-            ):
-                violations.append(
-                    f"{relative}:{node.lineno}: dynamic network method lookup {node.args[1].value}"
-                )
+
             elif (
                 isinstance(node.func, ast.Attribute)
                 and node.func.attr in {"__getattr__", "__getattribute__"}
