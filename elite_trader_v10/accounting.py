@@ -2727,6 +2727,7 @@ class AccountingLedger:
             previous_risk_state: Optional[dict[str, Any]] = None
             applied_funding_sources: set[tuple[str, str]] = set()
             used_close_execution_contexts: set[str] = set()
+            used_execution_book_sides: set[tuple[str, str]] = set()
             correlation_policy_config: Optional[dict[str, Any]] = None
             risk_policy_config: Optional[dict[str, Any]] = None
             risk_states_for_policy: list[dict[str, Any]] = []
@@ -2813,6 +2814,19 @@ class AccountingLedger:
                         execution_context,
                         LedgerIntegrityError,
                     )
+                    open_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                        execution_context
+                    )
+                    if open_snapshot_fingerprint is not None:
+                        book_side_key = (
+                            open_snapshot_fingerprint,
+                            _execution_book_side(str(payload["side"]), opening=True),
+                        )
+                        if book_side_key in used_execution_book_sides:
+                            raise LedgerIntegrityError(
+                                "Captured order-book side was reused across paper executions"
+                            )
+                        used_execution_book_sides.add(book_side_key)
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
@@ -2914,7 +2928,20 @@ class AccountingLedger:
                         execution_context,
                         LedgerIntegrityError,
                     )
-                    if close_execution_fingerprint is not None:
+                    close_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                        execution_context
+                    )
+                    if close_snapshot_fingerprint is not None:
+                        book_side_key = (
+                            close_snapshot_fingerprint,
+                            _execution_book_side(position["side"], opening=False),
+                        )
+                        if book_side_key in used_execution_book_sides:
+                            raise LedgerIntegrityError(
+                                "Captured order-book side was reused across paper executions"
+                            )
+                        used_execution_book_sides.add(book_side_key)
+                    elif close_execution_fingerprint is not None:
                         if close_execution_fingerprint in used_close_execution_contexts:
                             raise LedgerIntegrityError(
                                 "Captured execution context was reused for multiple closes on one symbol"
