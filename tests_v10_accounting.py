@@ -3253,6 +3253,34 @@ class AccountingLedgerTests(unittest.TestCase):
             LedgerIntegrityError, "Position-open side must be LONG or SHORT"
         ):
             ledger.verify_integrity()
+    def test_v2_execution_write_requires_book_snapshot_and_order_fill_evidence(self):
+        ledger = self.make_ledger("1000")
+        missing_book = self._symbol_execution_context("BTCUSDT")
+        missing_book["model_version"] = "paper-depth-v2"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "requires a captured market snapshot"
+        ):
+            ledger.record_position_open(
+                event_id="v2-missing-book", position_id="v2-missing-book-position",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", stop_price="98",
+                execution_context=missing_book,
+                execution_context_fingerprint=self._context_fingerprint(missing_book),
+            )
+        captured_book = self._book_execution_context("BTCUSDT")
+        with self.assertRaisesRegex(
+            LedgerValidationError, "requires per-order fill slices"
+        ):
+            ledger.record_position_open(
+                event_id="v2-missing-fills", position_id="v2-missing-fills-position",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+                entry_fee="0.050025", stop_price="98",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_context=captured_book,
+                execution_context_fingerprint=self._context_fingerprint(captured_book),
+            )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
     def test_open_write_rejects_fill_price_absent_from_captured_ask_book(self):
         ledger = self.make_ledger("1000")
         context = self._book_execution_context("BTCUSDT")
