@@ -93,6 +93,20 @@ class DecisionJournalTests(unittest.TestCase):
         self.assertEqual(results[1][:2], (True, 0))
         self.assertEqual(results[0][2], results[1][2])
 
+    def test_read_transaction_keeps_event_count_and_head_on_one_snapshot(self):
+        self.journal.append(JournalAppend("before-read", "SCAN_CYCLE", {"cycle": "before"}, 100))
+        writer = DecisionJournal(self.path)
+        self.addCleanup(writer.close)
+        with self.journal.read_transaction():
+            count_before = self.journal.event_count
+            head_before = self.journal.event_head_hash
+            writer.append(JournalAppend("during-read", "SCAN_CYCLE", {"cycle": "during"}, 200))
+            events_during = self.journal.read(after_sequence=0, limit=10000)
+            self.assertEqual(len(events_during), count_before)
+            self.assertEqual(self.journal.event_count, count_before)
+            self.assertEqual(self.journal.event_head_hash, head_before)
+        self.assertEqual(self.journal.event_count, count_before + 1)
+        self.assertNotEqual(self.journal.event_head_hash, head_before)
     def test_append_and_verify_hash_chain(self):
         first = self.journal.append(JournalAppend(
             "scan-1", "SCAN_CYCLE", {"cycle": "c1", "equity": Decimal("100.25")}, 1000
