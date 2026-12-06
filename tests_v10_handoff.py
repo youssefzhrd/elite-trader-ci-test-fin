@@ -389,6 +389,23 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(retry.journal_status, "ALREADY_JOURNALED")
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_reconciliation_status_refreshes_external_pending_request(self):
+        self.assertFalse(self.executor.reconciliation_required)
+        event_id = "external-status-refresh"
+        other_journal = DecisionJournal(self.root / "journal.sqlite3")
+        self.addCleanup(other_journal.close)
+        other_journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": "external-candidate",
+                "position_id": "external-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        self.assertTrue(self.executor.reconciliation_required)
     def test_reconciliation_refreshes_result_written_by_another_executor(self):
         event_id = "externally-resolved-event"
         self.journal.append(JournalAppend(
