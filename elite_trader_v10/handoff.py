@@ -81,7 +81,7 @@ class PaperCandidateExecutor:
                 raise PaperHandoffError("durable handoff request has an invalid engine event identity")
             if engine_event_id in requests:
                 raise PaperHandoffError("multiple durable handoff requests reuse one engine event ID")
-            for field in ("account_id", "candidate_id", "position_id", "symbol", "side"):
+            for field in ("account_id", "journal_instance_id", "candidate_id", "position_id", "symbol", "side"):
                 value = payload.get(field)
                 if not isinstance(value, str) or not value.strip():
                     raise PaperHandoffError(
@@ -115,6 +115,11 @@ class PaperCandidateExecutor:
     def _find_pending_requests(self) -> set[str]:
         return self._pending_requests_from_events(self._all_events())
 
+    def _validate_request_journal_identity(self, request: Mapping[str, Any]) -> None:
+        if request.get("journal_instance_id") != self.journal.journal_instance_id:
+            raise PaperHandoffError(
+                "handoff request belongs to a different decision journal identity"
+            )
     @staticmethod
     def _validate_request_account_identity(request: Mapping[str, Any], engine: PaperTradingEngine) -> None:
         if request.get("account_id") != engine.ledger.account_id:
@@ -135,6 +140,7 @@ class PaperCandidateExecutor:
             engine_event_id = event.event_id[len("paper-result:"): ]
             request = requests[engine_event_id]
             self._validate_request_account_identity(request, engine)
+            self._validate_request_journal_identity(request)
             ledger_event = engine.ledger.get_event(engine_event_id)
             if event.payload["accepted"]:
                 if ledger_event is None:
@@ -332,6 +338,7 @@ class PaperCandidateExecutor:
             payload={
                 "engine_event_id": event_id,
                 "account_id": engine.ledger.account_id,
+                "journal_instance_id": self.journal.journal_instance_id,
                 "position_id": position_id,
                 "candidate_id": candidate_id,
                 "evaluation_id": evaluation.evaluation_id,
@@ -551,6 +558,7 @@ class PaperCandidateExecutor:
         for engine_event_id in sorted(self._pending_engine_event_ids):
             request = self._request_payload_for(engine_event_id)
             self._validate_request_account_identity(request, engine)
+            self._validate_request_journal_identity(request)
             ledger_event = engine.ledger.get_event(engine_event_id)
             if ledger_event is not None:
                 self._validate_reconciled_open(request, ledger_event)
