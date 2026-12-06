@@ -389,6 +389,27 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(retry.journal_status, "ALREADY_JOURNALED")
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_ledger_event_id_collision_does_not_clear_handoff(self):
+        self.ledger.record_position_open(
+            event_id="preexisting-event-collision",
+            position_id="different-position",
+            symbol="BTCUSDT", side="LONG", qty="0.1",
+            entry_price="115", entry_fee="0", stop_price="100",
+            occurred_at=self.cycle.created_at.isoformat(),
+        )
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="preexisting-event-collision",
+            position_id="requested-position", allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "PAPER_ENGINE_LEDGER_IDENTITY_CONFLICT")
+        self.assertTrue(result.reconciliation_required)
+        self.assertEqual(result.journal_status, "RECONCILIATION_REQUIRED")
+        event_ids = [event.event_id for event in self.journal.read()]
+        self.assertIn("paper-request:preexisting-event-collision", event_ids)
+        self.assertNotIn("paper-result:preexisting-event-collision", event_ids)
+        self.assertTrue(self.executor.reconciliation_required)
     def test_exception_after_ledger_commit_is_reconciled_as_accepted(self):
         original_open = self.engine.open_position
 
