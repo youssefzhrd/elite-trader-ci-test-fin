@@ -3419,12 +3419,15 @@ class AccountingLedgerTests(unittest.TestCase):
                 event_id=f"{position_id}-open", position_id=position_id,
                 symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
                 entry_fee="0", stop_price="98",
+                occurred_at="2026-12-06T15:59:59.000000Z",
             )
         first_context = self._book_execution_context("BTCUSDT")
         first_fingerprint = self._context_fingerprint(first_context)
         ledger.record_position_close(
             event_id="book-close-side-a-close", position_id="book-close-side-a",
-            qty="1", exit_price="99.95", exit_fee="0",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
             execution_context=first_context,
             execution_context_fingerprint=first_fingerprint,
         )
@@ -3435,7 +3438,9 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.record_position_close(
                 event_id="book-close-side-b-close", position_id="book-close-side-b",
-                qty="1", exit_price="99.95", exit_fee="0",
+                qty="1", exit_price="99.95", exit_fee="0.049975",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_order_fills=self._execution_order_fill("SELL"),
                 execution_context=changed_policy,
                 execution_context_fingerprint=self._context_fingerprint(changed_policy),
             )
