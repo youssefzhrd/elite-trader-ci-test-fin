@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import threading
 import math
+import re
 from typing import Any, Iterable, Mapping, Optional
 
 from .execution import MAX_MARK_BOOK_SKEW_MS, OrderBookSnapshot, SymbolTradingRules
@@ -79,6 +80,40 @@ def _decimal(value: Any, field: str) -> Decimal:
 MAX_EXPECTED_SYMBOLS = 2000
 MAX_SYMBOL_LENGTH = 32
 
+
+_SENSITIVE_ERROR_ASSIGNMENT = re.compile(
+    r"(?i)\\b(api[_-]?key|secret|password|(?:access|refresh)?[_-]?token|authorization)\\b\\s*[:=]\\s*[^\\s,;]+"
+)
+_SENSITIVE_ERROR_BEARER = re.compile(r"(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]{8,}")
+
+
+def _positive_finite_seconds(value: Any, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise ValueError(f"{field} must be a finite positive number")
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a finite positive number") from exc
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError(f"{field} must be a finite positive number")
+    return result
+
+
+def _safe_error_summary(error: Any) -> str:
+    try:
+        summary = str(error)
+    except Exception:
+        return "market-data request failed"
+    summary = "".join(
+        " " if ord(character) < 32 or ord(character) == 127 else character
+        for character in summary
+    )
+    summary = _SENSITIVE_ERROR_ASSIGNMENT.sub(
+        lambda match: f"{match.group(1)}=[REDACTED]", summary
+    )
+    summary = _SENSITIVE_ERROR_BEARER.sub("Bearer [REDACTED]", summary)
+    summary = summary[:240].strip()
+    return summary or "market-data request failed"
 
 def _normalize_symbol(value: Any) -> str:
     """Validate and normalize a single ASCII USD-M symbol argument."""
@@ -242,20 +277,23 @@ class MarketDataHealth:
 
     def __init__(self, max_age_seconds: Optional[Mapping[str, float]] = None) -> None:
         self._max_age = dict(self.DEFAULT_MAX_AGE_SECONDS)
-        if max_age_seconds:
+        if max_age_seconds is not None:
+            if not isinstance(max_age_seconds, Mapping):
+                raise ValueError("max_age_seconds must be a channel-to-number mapping")
             for channel, seconds in max_age_seconds.items():
-                value = float(seconds)
-                if channel not in self._max_age or not math.isfinite(value) or value <= 0:
-                    raise ValueError(f"invalid freshness limit for {channel}")
-                self._max_age[channel] = value
+                if not isinstance(channel, str) or channel not in self._max_age:
+                    raise ValueError(f"invalid freshness channel: {channel}")
+                self._max_age[channel] = _positive_finite_seconds(
+                    seconds, f"freshness limit for {channel}"
+                )
         self._states: dict[tuple[str, str], dict[str, Any]] = {}
         self._lock = threading.RLock()
 
     @staticmethod
     def _key(channel: str, symbol: Optional[str]) -> tuple[str, str]:
-        if channel not in MarketDataHealth.DEFAULT_MAX_AGE_SECONDS:
+        if not isinstance(channel, str) or channel not in MarketDataHealth.DEFAULT_MAX_AGE_SECONDS:
             raise ValueError(f"unsupported market-data channel: {channel}")
-        return channel, str(symbol).upper() if symbol else "*"
+        return channel, _normalize_symbol(symbol) if symbol else "*"
 
     def record_success(
         self,
@@ -280,15 +318,15 @@ class MarketDataHealth:
         max_age_seconds: Optional[float] = None,
     ) -> bool:
         """Atomically accept a batch only if none of its timestamps regress."""
+        self._key(channel, None)
         if not isinstance(data_timestamps, Mapping) or not data_timestamps:
             raise ValueError("data_timestamps must be a non-empty mapping")
         now = _utc(at)
         freshness_limit = (
             self._max_age[channel]
-            if max_age_seconds is None else float(max_age_seconds)
+            if max_age_seconds is None
+            else _positive_finite_seconds(max_age_seconds, "max_age_seconds")
         )
-        if not math.isfinite(freshness_limit) or freshness_limit <= 0:
-            raise ValueError("max_age_seconds must be finite and positive")
         normalized: dict[tuple[str, str], Optional[datetime]] = {}
         for symbol, raw_data_at in data_timestamps.items():
             key = self._key(channel, symbol)
@@ -345,7 +383,7 @@ class MarketDataHealth:
             )
             state["failures"] += 1
             state["consecutive_failures"] += 1
-            state["last_error"] = str(error)[:240]
+            state["last_error"] = _safe_error_summary(error)
 
     def _freshness_state_locked(
         self, channel: str, symbol: Optional[str]
@@ -385,7 +423,7 @@ class MarketDataHealth:
 
     def can_open_new_entries(self, symbol: str, now: Optional[datetime] = None) -> bool:
         current = _utc(now)
-        normalized = str(symbol).upper()
+        normalized = _normalize_symbol(symbol)
         with self._lock:
             return all(
                 self._is_fresh_locked(channel, normalized, current)
