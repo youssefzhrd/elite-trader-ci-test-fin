@@ -347,72 +347,110 @@ class MarketDataHealth:
             state["consecutive_failures"] += 1
             state["last_error"] = str(error)[:240]
 
+    def _freshness_state_locked(
+        self, channel: str, symbol: Optional[str]
+    ) -> Optional[dict[str, Any]]:
+        key = (channel, str(symbol).upper() if symbol else "*")
+        exact = self._states.get(key)
+        if exact is not None and exact.get("last_success") is not None:
+            return exact
+        fallback = self._states.get((channel, "*"))
+        return fallback if fallback is not None else exact
+
+    def _is_fresh_locked(
+        self, channel: str, symbol: Optional[str], current: datetime
+    ) -> bool:
+        state = self._freshness_state_locked(channel, symbol)
+        last = (state.get("last_data_at") or state.get("last_success")) if state else None
+        if last is None:
+            return False
+        freshness_limit = (
+            state.get("freshness_limit")
+            if state and state.get("freshness_limit") is not None
+            else self._max_age[channel]
+        )
+        age = (current - last).total_seconds()
+        return 0 <= age <= freshness_limit
+
     def is_fresh(
         self,
         channel: str,
         symbol: Optional[str] = None,
         now: Optional[datetime] = None,
     ) -> bool:
+        current = _utc(now)
         key = self._key(channel, symbol)
         with self._lock:
-            state = self._states.get(key)
-            if not state or state.get("last_success") is None:
-                state = self._states.get((channel, "*"))
-            last = (state.get("last_data_at") or state.get("last_success")) if state else None
-            freshness_limit = (
-                state.get("freshness_limit") if state and state.get("freshness_limit") is not None
-                else self._max_age[channel]
-            )
-        if last is None:
-            return False
-        age = (_utc(now) - last).total_seconds()
-        return 0 <= age <= freshness_limit
+            return self._is_fresh_locked(channel, key[1] if key[1] != "*" else None, current)
 
     def can_open_new_entries(self, symbol: str, now: Optional[datetime] = None) -> bool:
-        return all(self.is_fresh(channel, symbol, now) for channel in self.ENTRY_REQUIRED)
-
-    def can_manage_position(self, symbol: str, now: Optional[datetime] = None) -> bool:
-        return all(self.is_fresh(channel, symbol, now) for channel in self.POSITION_REQUIRED)
-
-    def status(self, symbol: str, now: Optional[datetime] = None) -> str:
-        states = [
-            self.is_fresh(channel, symbol, now)
-            for channel in self.ENTRY_REQUIRED
-        ]
+        current = _utc(now)
+        normalized = str(symbol).upper()
         with self._lock:
-            recent_failures = any(
-                (
-                    self._states.get((channel, str(symbol).upper()))
-                    or self._states.get((channel, "*"))
-                    or {}
-                ).get("consecutive_failures", 0) > 0
+            return all(
+                self._is_fresh_locked(channel, normalized, current)
                 for channel in self.ENTRY_REQUIRED
             )
-        if all(states) and not recent_failures:
-            return "OK"
-        if any(states):
-            return "DEGRADED"
-        return "DISCONNECTED"
+
+    def can_manage_position(self, symbol: str, now: Optional[datetime] = None) -> bool:
+        current = _utc(now)
+        normalized = str(symbol).upper()
+        with self._lock:
+            return all(
+                self._is_fresh_locked(channel, normalized, current)
+                for channel in self.POSITION_REQUIRED
+            )
+
+    def _recent_failure_locked(self, channel: str, symbol: str) -> bool:
+        exact = self._states.get((channel, symbol))
+        selected = exact if exact is not None else self._states.get((channel, "*"))
+        return bool(selected and selected.get("consecutive_failures", 0) > 0)
+
+    def status(self, symbol: str, now: Optional[datetime] = None) -> str:
+        current = _utc(now)
+        normalized = str(symbol).upper()
+        with self._lock:
+            states = [
+                self._is_fresh_locked(channel, normalized, current)
+                for channel in self.ENTRY_REQUIRED
+            ]
+            recent_failures = any(
+                self._recent_failure_locked(channel, normalized)
+                for channel in self.ENTRY_REQUIRED
+            )
+            if all(states) and not recent_failures:
+                return "OK"
+            if any(states):
+                return "DEGRADED"
+            return "DISCONNECTED"
 
     def snapshot(self, symbol: str, now: Optional[datetime] = None) -> dict[str, Any]:
         current = _utc(now)
-        result: dict[str, Any] = {
-            "symbol": str(symbol).upper(),
-            "status": self.status(symbol, current),
-            "can_open_new_entries": self.can_open_new_entries(symbol, current),
-            "can_manage_position": self.can_manage_position(symbol, current),
-            "channels": {},
-        }
+        normalized = str(symbol).upper()
         with self._lock:
-            states = {}
+            channel_freshness = {
+                channel: self._is_fresh_locked(channel, normalized, current)
+                for channel in self.DEFAULT_MAX_AGE_SECONDS
+            }
+            recent_failures = any(
+                self._recent_failure_locked(channel, normalized)
+                for channel in self.ENTRY_REQUIRED
+            )
+            entry_states = [channel_freshness[channel] for channel in self.ENTRY_REQUIRED]
+            if all(entry_states) and not recent_failures:
+                status = "OK"
+            elif any(entry_states):
+                status = "DEGRADED"
+            else:
+                status = "DISCONNECTED"
+
+            channels: dict[str, Any] = {}
             for channel in self.DEFAULT_MAX_AGE_SECONDS:
-                exact = self._states.get((channel, str(symbol).upper()))
+                exact = self._states.get((channel, normalized))
                 fallback = self._states.get((channel, "*"))
                 if exact is not None and exact.get("last_success") is not None:
                     selected = exact
                 elif exact is not None and fallback is not None:
-                    # Freshness falls back to bulk state when the symbol has only failures;
-                    # retain that success timestamp while still exposing symbol failures.
                     selected = dict(fallback)
                     selected["failures"] = (
                         fallback.get("failures", 0) + exact.get("failures", 0)
@@ -421,24 +459,31 @@ class MarketDataHealth:
                     selected["last_error"] = exact.get("last_error") or fallback.get("last_error")
                 else:
                     selected = exact if exact is not None else fallback
-                states[channel] = dict(selected or {})
-        for channel, state in states.items():
-            last = state.get("last_success")
-            data_at = state.get("last_data_at")
-            freshness_timestamp = data_at or last
-            age = (current - freshness_timestamp).total_seconds() if freshness_timestamp else None
-            result["channels"][channel] = {
-                "last_success": last.isoformat() if last else None,
-                "last_data_at": data_at.isoformat() if data_at else None,
-                "age_seconds": age,
-                "freshness_limit_seconds": state.get("freshness_limit", self._max_age[channel]),
-                "fresh": self.is_fresh(channel, symbol, current),
-                "failures": state.get("failures", 0),
-                "consecutive_failures": state.get("consecutive_failures", 0),
-                "last_error": state.get("last_error"),
-            }
-        return result
+                state = dict(selected or {})
+                last = state.get("last_success")
+                data_at = state.get("last_data_at")
+                freshness_timestamp = data_at or last
+                age = (current - freshness_timestamp).total_seconds() if freshness_timestamp else None
+                channels[channel] = {
+                    "last_success": last.isoformat() if last else None,
+                    "last_data_at": data_at.isoformat() if data_at else None,
+                    "age_seconds": age,
+                    "freshness_limit_seconds": state.get("freshness_limit", self._max_age[channel]),
+                    "fresh": channel_freshness[channel],
+                    "failures": state.get("failures", 0),
+                    "consecutive_failures": state.get("consecutive_failures", 0),
+                    "last_error": state.get("last_error"),
+                }
 
+            return {
+                "symbol": normalized,
+                "status": status,
+                "can_open_new_entries": all(entry_states),
+                "can_manage_position": all(
+                    channel_freshness[channel] for channel in self.POSITION_REQUIRED
+                ),
+                "channels": channels,
+            }
 
 class BinanceUsdMMarketData:
     """Thin public-data adapter around python-binance's USD-M Futures client."""
