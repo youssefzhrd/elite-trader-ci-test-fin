@@ -81,6 +81,14 @@ class PaperCandidateExecutor:
                 raise PaperHandoffError("durable handoff request has an invalid engine event identity")
             if engine_event_id in requests:
                 raise PaperHandoffError("multiple durable handoff requests reuse one engine event ID")
+            for field in ("candidate_id", "position_id", "symbol", "side"):
+                value = payload.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise PaperHandoffError(
+                        f"durable handoff request has an invalid {field} identity"
+                    )
+            if payload["side"] not in ("LONG", "SHORT"):
+                raise PaperHandoffError("durable handoff request has an invalid side identity")
             requests[engine_event_id] = payload
 
         for event in events:
@@ -93,13 +101,14 @@ class PaperCandidateExecutor:
                 raise PaperHandoffError("durable handoff result has no matching request identity")
             if payload.get("engine_event_id") != engine_event_id:
                 raise PaperHandoffError("durable handoff result has an invalid engine event identity")
-            request_candidate = request.get("candidate_id")
-            if (
-                not isinstance(request_candidate, str)
-                or not request_candidate.strip()
-                or payload.get("candidate_id") != request_candidate
-            ):
+            if payload.get("candidate_id") != request.get("candidate_id"):
                 raise PaperHandoffError("durable handoff result does not match its request candidate identity")
+            if payload.get("position_id") != request.get("position_id"):
+                raise PaperHandoffError("durable handoff result does not match its request position identity")
+            if not isinstance(payload.get("accepted"), bool):
+                raise PaperHandoffError("durable handoff result has an invalid boolean outcome")
+            if not isinstance(payload.get("reason"), str) or not payload.get("reason", "").strip():
+                raise PaperHandoffError("durable handoff result has an invalid reason")
             results.add(engine_event_id)
         return {value for value in requests if value not in results}
 
@@ -148,7 +157,11 @@ class PaperCandidateExecutor:
                 raise PaperHandoffError(
                     "engine event ID already belongs to a different candidate or position identity"
                 )
-            accepted = payload.get("accepted") is True
+            if not isinstance(payload.get("accepted"), bool):
+                raise PaperHandoffError("journaled handoff result has an invalid boolean outcome")
+            if payload.get("position_id") != request.get("position_id"):
+                raise PaperHandoffError("journaled handoff result position identity conflicts with its request")
+            accepted = payload["accepted"]
             ledger_event = engine.ledger.get_event(event_id)
             if accepted:
                 if ledger_event is None:
