@@ -167,6 +167,46 @@ def snapshot_to_json(snapshot: OperatorDashboardSnapshot) -> str:
 
 
 @dataclass(frozen=True)
+class DashboardAccessGrant:
+    """Host-validated, read-only session claims for one paired operator device.
+
+    This value is not a credential and does not authenticate itself. A transport
+    host may create it only after validating the session's cryptographic proof,
+    paired-device status, revocation state, and read-only authorization scope.
+    """
+
+    device_id: str
+    session_id: str
+    scopes: frozenset[str]
+    issued_at_ms: int
+    expires_at_ms: int
+    revoked: bool = False
+
+    def permits_dashboard_read(self, now_ms: int) -> bool:
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int):
+            raise TypeError("now_ms must be an integer millisecond timestamp")
+        if not isinstance(self.device_id, str) or not self.device_id.strip():
+            return False
+        if not isinstance(self.session_id, str) or not self.session_id.strip():
+            return False
+        if not isinstance(self.scopes, frozenset):
+            return False
+        if any(not isinstance(scope, str) or not scope for scope in self.scopes):
+            return False
+        if isinstance(self.issued_at_ms, bool) or not isinstance(self.issued_at_ms, int):
+            return False
+        if isinstance(self.expires_at_ms, bool) or not isinstance(self.expires_at_ms, int):
+            return False
+        if not isinstance(self.revoked, bool) or self.revoked:
+            return False
+        if self.expires_at_ms <= self.issued_at_ms:
+            return False
+        if not self.issued_at_ms <= now_ms < self.expires_at_ms:
+            return False
+        return "dashboard:read" in self.scopes
+
+
+@dataclass(frozen=True)
 class DashboardAPIResponse:
     """Transport-neutral response; it does not open a socket or authenticate callers."""
 
@@ -180,27 +220,28 @@ def handle_dashboard_request(
     path: str,
     snapshot: OperatorDashboardSnapshot,
     *,
-    access_granted: bool = False,
+    access_grant: DashboardAccessGrant | None = None,
+    now_ms: int | None = None,
 ) -> DashboardAPIResponse:
     """Handle the single read-only dashboard route without creating a network listener.
 
-    A future host must authenticate and authorize the paired device, enforce
-    origin policy and secure transport, then pass access_granted=True. The default
-    is fail-closed. This boolean is an explicit host decision, not authentication
-    by itself; this adapter deliberately opens no listener and offers no mutation
-    or paper-execution route.
+    A future host must authenticate the paired device, verify its session proof,
+    check revocation and read-only scope, enforce origin policy and secure transport,
+    then pass a host-validated grant and its current timestamp. A grant is claims data,
+    not proof of identity; this adapter deliberately opens no listener and offers no
+    mutation or paper-execution route.
     """
     if not isinstance(method, str) or not isinstance(path, str):
         raise TypeError("method and path must be strings")
-    if not isinstance(access_granted, bool):
-        raise TypeError("access_granted must be a bool")
+    if now_ms is not None and (isinstance(now_ms, bool) or not isinstance(now_ms, int)):
+        raise TypeError("now_ms must be an integer millisecond timestamp")
 
     common_headers = {
         "Cache-Control": "no-store, max-age=0",
         "Pragma": "no-cache",
         "X-Content-Type-Options": "nosniff",
     }
-    if not access_granted:
+    if access_grant is None or now_ms is None or not isinstance(access_grant, DashboardAccessGrant) or not access_grant.permits_dashboard_read(now_ms):
         status_code = 401
         body = {"error": "unauthorized"}
     elif path != "/v1/dashboard":
