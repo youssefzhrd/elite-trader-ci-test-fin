@@ -60,30 +60,57 @@ class PaperCandidateExecutor:
         return tuple(result)
 
     def _find_pending_requests(self) -> set[str]:
-        requests: set[str] = set()
+        requests: dict[str, Mapping[str, Any]] = {}
         results: set[str] = set()
-        for event in self._all_events():
+        events = self._all_events()
+        for event in events:
+            if event.event_type != "PAPER_EXECUTION_REQUEST":
+                continue
             payload = event.payload
-            if event.event_type == "PAPER_EXECUTION_REQUEST":
-                engine_event_id = payload.get("engine_event_id")
-                if (
-                    not isinstance(engine_event_id, str)
-                    or not engine_event_id.strip()
-                    or event.event_id != f"paper-request:{engine_event_id}"
-                ):
-                    raise PaperHandoffError(
-                        "durable handoff request has an invalid engine event identity"
-                    )
-                if engine_event_id in requests:
-                    raise PaperHandoffError(
-                        "multiple durable handoff requests reuse one engine event ID"
-                    )
-                requests.add(engine_event_id)
-            elif event.event_type == "PAPER_EXECUTION_RESULT":
-                engine_event_id = str(payload.get("engine_event_id", ""))
-                if event.event_id == f"paper-result:{engine_event_id}":
-                    results.add(engine_event_id)
-        return {value for value in requests - results if value}
+            engine_event_id = payload.get("engine_event_id")
+            if (
+                not isinstance(engine_event_id, str)
+                or not engine_event_id.strip()
+                or event.event_id != f"paper-request:{engine_event_id}"
+            ):
+                raise PaperHandoffError(
+                    "durable handoff request has an invalid engine event identity"
+                )
+            if engine_event_id in requests:
+                raise PaperHandoffError(
+                    "multiple durable handoff requests reuse one engine event ID"
+                )
+            requests[engine_event_id] = payload
+
+        for event in events:
+            if (
+                event.event_type != "PAPER_EXECUTION_RESULT"
+                or not event.event_id.startswith("paper-result:")
+            ):
+                continue
+            engine_event_id = event.event_id[len("paper-result:"):]
+            payload = event.payload
+            request = requests.get(engine_event_id)
+            if not engine_event_id or request is None:
+                raise PaperHandoffError(
+                    "durable handoff result has no matching request identity"
+                )
+            if payload.get("engine_event_id") != engine_event_id:
+                raise PaperHandoffError(
+                    "durable handoff result has an invalid engine event identity"
+                )
+            request_candidate = request.get("candidate_id")
+            result_candidate = payload.get("candidate_id")
+            if (
+                not isinstance(request_candidate, str)
+                or not request_candidate.strip()
+                or result_candidate != request_candidate
+            ):
+                raise PaperHandoffError(
+                    "durable handoff result does not match its request candidate identity"
+                )
+            results.add(engine_event_id)
+        return {value for value in requests if value not in results}
 
     @staticmethod
     def _result(
