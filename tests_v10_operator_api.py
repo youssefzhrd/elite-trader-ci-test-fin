@@ -105,7 +105,7 @@ class DashboardReadOnlyRouteTests(unittest.TestCase):
         self.base.close()
 
     def test_get_dashboard_returns_versioned_json_and_no_store_headers(self):
-        response = handle_dashboard_request("GET", "/v1/dashboard", self.snapshot)
+        response = handle_dashboard_request("GET", "/v1/dashboard", self.snapshot, access_granted=True)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.body)["api_schema_version"], DASHBOARD_API_SCHEMA_VERSION)
         self.assertEqual(response.headers["Cache-Control"], "no-store, max-age=0")
@@ -113,18 +113,34 @@ class DashboardReadOnlyRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["Content-Type"], "application/json; charset=utf-8")
 
     def test_mutating_method_is_rejected_and_only_get_is_allowed(self):
-        response = handle_dashboard_request("POST", "/v1/dashboard", self.snapshot)
+        response = handle_dashboard_request("POST", "/v1/dashboard", self.snapshot, access_granted=True)
         self.assertEqual(response.status_code, 405)
         self.assertEqual(response.headers["Allow"], "GET")
         self.assertEqual(json.loads(response.body), {"error": "method_not_allowed"})
 
     def test_unknown_route_is_not_found(self):
-        response = handle_dashboard_request("GET", "/v1/execute", self.snapshot)
+        response = handle_dashboard_request("GET", "/v1/execute", self.snapshot, access_granted=True)
         self.assertEqual(response.status_code, 404)
         self.assertEqual(json.loads(response.body), {"error": "not_found"})
 
+    def test_unauthorized_request_fails_closed_without_serializing_snapshot(self):
+        response = handle_dashboard_request("GET", "/v1/dashboard", object())
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(json.loads(response.body), {"error": "unauthorized"})
+        self.assertNotIn("Allow", response.headers)
+
+    def test_query_string_and_noncanonical_paths_are_not_matched(self):
+        for path in ("/v1/dashboard?debug=1", "/v1/dashboard/", "/v1//dashboard", "/v1/%64ashboard"):
+            with self.subTest(path=path):
+                response = handle_dashboard_request("GET", path, self.snapshot, access_granted=True)
+                self.assertEqual(response.status_code, 404)
+
+    def test_access_grant_must_be_an_explicit_boolean(self):
+        with self.assertRaises(TypeError):
+            handle_dashboard_request("GET", "/v1/dashboard", self.snapshot, access_granted=1)
+
     def test_response_headers_are_immutable(self):
-        response = handle_dashboard_request("GET", "/v1/dashboard", self.snapshot)
+        response = handle_dashboard_request("GET", "/v1/dashboard", self.snapshot, access_granted=True)
         with self.assertRaises(TypeError):
             response.headers["Cache-Control"] = "public"
 
