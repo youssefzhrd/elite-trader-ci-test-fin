@@ -174,11 +174,15 @@ class DecisionJournal:
         return str(row["value"]) if row else None
 
     def _ensure_journal(self) -> None:
+        # Re-read identity only after acquiring SQLite's write reservation. Two
+        # processes may open a brand-new journal concurrently; checking before
+        # BEGIN IMMEDIATE lets both observe an empty database and race to insert
+        # the same metadata rows.
         with self._lock:
-            stored = self._meta("journal_id")
-            if stored is None:
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                stored = self._meta("journal_id")
+                if stored is None:
                     self._conn.execute(
                         "INSERT INTO journal_meta(key, value) VALUES('journal_id', ?)",
                         (self.journal_id,),
@@ -187,14 +191,15 @@ class DecisionJournal:
                         "INSERT INTO journal_meta(key, value) VALUES('schema_version', ?)",
                         (JOURNAL_SCHEMA_VERSION,),
                     )
-                    self._conn.execute("COMMIT")
-                except Exception:
+                elif stored != self.journal_id:
+                    raise JournalIntegrityError("journal_id does not match existing database")
+                elif self._meta("schema_version") != JOURNAL_SCHEMA_VERSION:
+                    raise JournalIntegrityError("unsupported decision journal schema version")
+                self._conn.execute("COMMIT")
+            except Exception:
+                if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")
-                    raise
-            elif stored != self.journal_id:
-                raise JournalIntegrityError("journal_id does not match existing database")
-            elif self._meta("schema_version") != JOURNAL_SCHEMA_VERSION:
-                raise JournalIntegrityError("unsupported decision journal schema version")
+                raise
 
     @contextmanager
     def _write_transaction(self):
