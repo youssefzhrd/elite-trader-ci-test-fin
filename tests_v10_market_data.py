@@ -1315,6 +1315,8 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                 self.headers = {"Retry-After": "2"}
 
         for status_code in (418, 429):
+            self.health = MarketDataHealth()
+            self.adapter = BinanceUsdMMarketData(self.client, self.health)
             calls = []
 
             def fail(symbol=None, status_code=status_code):
