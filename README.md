@@ -265,4 +265,5 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - `snapshot_to_dict` and `snapshot_to_json` serialize the read-only operator dashboard into a versioned JSON schema for future Windows and iPhone clients.
 - The serializer explicitly enumerates account, positions, markets, strategies, candidates, audit events, and health fields. It does not serialize arbitrary objects or unknown market-health keys.
 - Market-health serialization uses an allowlist; API keys, secrets, passwords, tokens, and unrecognized fields are excluded. Non-finite numbers and naive datetimes are rejected.
+- Approved health status/source/freshness values, timezone-aware timestamps, finite non-negative ages, non-negative counters, and boolean stale flags are validated before serialization. The read-only route returns only a generic internal_error response if serialization fails; exception details are never returned to the client.
 - This is a data/API contract only. It does not yet include a running HTTP server, authentication/session management, frontend screens, desktop installer, iOS package, QR distribution, or device verification.
