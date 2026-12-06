@@ -12,7 +12,7 @@ Updated: 2026-12-06
 
 | Workstream | Verified progress | Evidence / boundary |
 |---|---:|---|
-| Paper trading, execution simulation, accounting and risk core | In progress — not yet scored | Substantial implementation and automated tests exist in this mirror; passing tests do not by themselves prove product completeness. |
+| Paper trading, execution simulation, accounting and risk core | In progress — not yet scored | Substantial implementation and automated tests exist; the ledger now prevents reuse of the same captured book side across entries/exits under concurrent connections and verifies that invariant during replay. Passing tests do not by themselves prove product completeness. |
 | Market data, research, strategy evaluation and validation | In progress — not yet scored | Backend modules and research/validation workflows exist; full autonomous multi-agent product integration is not established. |
 | Decision journal, persistence, replay and recovery | In progress — not yet scored | Hash-chained journal and accounting ledger exist; cross-process consistency and restart/replay audits continue. |
 | Dashboard data/API contract | 100% of the currently defined read-only contract scope | Versioned dashboard serialization and transport-neutral read-only adapter are implemented. This is a backend contract only. |
