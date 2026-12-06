@@ -617,8 +617,10 @@ def _validate_execution_fill_against_market_snapshot(
     total_fee = Decimal("0")
     previous_level_index = -1
     prior_chunk_incomplete = False
-    if not config["allow_order_chunking"] and len(order_fills) != 1:
-        raise error_type("multiple execution chunks were recorded while chunking was disabled")
+    if len(order_fills) > 1 and (
+        not config["allow_order_chunking"] or rules is None
+    ):
+        raise error_type("multiple execution chunks require enabled rules-aware chunking")
     for order in order_fills:
         requested = Decimal(order["requested_qty"])
         filled = Decimal(order["filled_qty"])
