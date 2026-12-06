@@ -292,6 +292,22 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                     self.health.is_fresh("symbol_rules", "BTCUSDT", self.now)
                 )
 
+    def test_symbol_arguments_reject_injection_unicode_and_oversized_values(self):
+        calls = []
+        self.client.futures_order_book = lambda **kwargs: calls.append(kwargs)
+        invalid_symbols = ("BTC/USDT", "BTC USDT", "BTCUSDT\\nX", "BTC💥USDT", "A" * 33)
+        for symbol in invalid_symbols:
+            with self.subTest(symbol=symbol), self.assertRaises(ValueError):
+                self.adapter.get_order_book(symbol)
+        self.assertEqual(calls, [])
+
+    def test_expected_symbol_universe_is_bounded_without_materializing_iterables(self):
+        calls = []
+        self.client.futures_mark_price = lambda: calls.append("called") or []
+        too_many = (f"SYM{index:04d}USDT" for index in range(2001))
+        with self.assertRaisesRegex(ValueError, "cannot exceed 2000 entries"):
+            self.adapter.get_mark_prices(expected_symbols=too_many)
+        self.assertEqual(calls, [])
     def test_expected_symbol_universe_rejects_duplicates_and_invalid_values(self):
         for expected in (["BTCUSDT", "btcusdt"], [], ["BTCUSDT", ""]):
             with self.subTest(expected=expected):
