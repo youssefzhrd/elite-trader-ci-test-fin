@@ -432,7 +432,7 @@ class MarketDataHealth:
 
     def can_manage_position(self, symbol: str, now: Optional[datetime] = None) -> bool:
         current = _utc(now)
-        normalized = str(symbol).upper()
+        normalized = _normalize_symbol(symbol)
         with self._lock:
             return all(
                 self._is_fresh_locked(channel, normalized, current)
