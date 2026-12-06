@@ -73,6 +73,18 @@ class AccountingLedgerTests(unittest.TestCase):
             },
         }
 
+    def _book_execution_context(
+        self, symbol, captured_at="2026-12-06T16:00:00.000000Z"
+    ):
+        context = self._symbol_execution_context(symbol)
+        context["market_snapshot"] = {
+            "symbol": symbol,
+            "captured_at": captured_at,
+            "mark_price": "100",
+            "bids": [{"price": "99.95", "quantity": "20"}],
+            "asks": [{"price": "100.05", "quantity": "20"}],
+        }
+        return context
     @staticmethod
     def _context_fingerprint(context):
         return hashlib.sha256(
@@ -3208,6 +3220,105 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertIsNone(ledger.get_event("close-rollback-event"))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_open_write_rejects_reusing_book_side_when_execution_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        first_context = self._book_execution_context("BTCUSDT")
+        first_fingerprint = self._context_fingerprint(first_context)
+        ledger.record_position_open(
+            event_id="book-side-open-a", position_id="book-side-position-a",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", stop_price="98",
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        changed_policy = self._book_execution_context("BTCUSDT")
+        changed_policy["config"]["max_book_age_ms"] = 3000
+        changed_fingerprint = self._context_fingerprint(changed_policy)
+        with self.assertRaisesRegex(
+            LedgerValidationError, "captured order-book side was already used"
+        ):
+            ledger.record_position_open(
+                event_id="book-side-open-b", position_id="book-side-position-b",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", stop_price="98",
+                execution_context=changed_policy,
+                execution_context_fingerprint=changed_fingerprint,
+            )
+        # The same captured book has separate bid and ask liquidity; an opposite
+        # execution side is allowed once, rather than globally blacklisting it.
+        ledger.record_position_open(
+            event_id="book-side-open-short", position_id="book-side-position-short",
+            symbol="BTCUSDT", side="SHORT", qty="1", entry_price="100",
+            entry_fee="0", stop_price="102",
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 2)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_replay_rejects_reuse_of_one_open_book_side_across_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        first_context = self._book_execution_context("BTCUSDT")
+        second_context = self._book_execution_context(
+            "BTCUSDT", captured_at="2026-12-06T16:00:01.000000Z"
+        )
+        second_context["config"]["max_book_age_ms"] = 3000
+        first_fingerprint = self._context_fingerprint(first_context)
+        second_fingerprint = self._context_fingerprint(second_context)
+        for event_id, position_id, context, fingerprint in (
+            ("replay-book-open-a", "replay-book-position-a", first_context, first_fingerprint),
+            ("replay-book-open-b", "replay-book-position-b", second_context, second_fingerprint),
+        ):
+            ledger.record_position_open(
+                event_id=event_id, position_id=position_id, symbol="BTCUSDT",
+                side="LONG", qty="1", entry_price="100", entry_fee="0",
+                stop_price="98", execution_context=context,
+                execution_context_fingerprint=fingerprint,
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def reuse_first_book(payload):
+            payload["execution_context"] = first_context
+            payload["execution_context_fingerprint"] = first_fingerprint
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-book-open-b", reuse_first_book
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Captured order-book side was reused"
+        ):
+            ledger.verify_integrity()
+
+    def test_close_write_rejects_reusing_book_side_when_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        for position_id in ("book-close-side-a", "book-close-side-b"):
+            ledger.record_position_open(
+                event_id=f"{position_id}-open", position_id=position_id,
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", stop_price="98",
+            )
+        first_context = self._book_execution_context("BTCUSDT")
+        first_fingerprint = self._context_fingerprint(first_context)
+        ledger.record_position_close(
+            event_id="book-close-side-a-close", position_id="book-close-side-a",
+            qty="1", exit_price="99.95", exit_fee="0",
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        changed_policy = self._book_execution_context("BTCUSDT")
+        changed_policy["config"]["max_book_age_ms"] = 3000
+        with self.assertRaisesRegex(
+            LedgerValidationError, "captured order-book side was already used"
+        ):
+            ledger.record_position_close(
+                event_id="book-close-side-b-close", position_id="book-close-side-b",
+                qty="1", exit_price="99.95", exit_fee="0",
+                execution_context=changed_policy,
+                execution_context_fingerprint=self._context_fingerprint(changed_policy),
+            )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
     def test_close_write_rejects_reusing_captured_book_context_across_positions(self):
         ledger = self.make_ledger("1000")
         for position_id in ("write-context-a", "write-context-b"):
