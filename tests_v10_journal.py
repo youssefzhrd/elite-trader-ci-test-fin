@@ -21,6 +21,59 @@ class DecisionJournalTests(unittest.TestCase):
         self.journal.close()
         self.temp.cleanup()
 
+    def test_guarded_append_serializes_cross_connection_pending_handoff_reservations(self):
+        first = DecisionJournal(self.path)
+        second = DecisionJournal(self.path)
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        barrier = __import__("threading").Barrier(2)
+        outcomes = []
+        outcomes_lock = __import__("threading").Lock()
+
+        def reserve(journal, event_id):
+            item = JournalAppend(
+                f"paper-request:{event_id}",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": event_id, "candidate_id": event_id},
+            )
+            barrier.wait(timeout=5)
+
+            def reject_if_pending(events):
+                requests = {
+                    event.payload.get("engine_event_id")
+                    for event in events
+                    if event.event_type == "PAPER_EXECUTION_REQUEST"
+                }
+                results = {
+                    event.payload.get("engine_event_id")
+                    for event in events
+                    if event.event_type == "PAPER_EXECUTION_RESULT"
+                }
+                if requests - results:
+                    raise JournalConflictError("pending handoff")
+
+            try:
+                journal.append_batch_guarded((item,), guard=reject_if_pending)
+                outcome = "reserved"
+            except JournalConflictError:
+                outcome = "blocked"
+            with outcomes_lock:
+                outcomes.append(outcome)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(reserve, first, "parallel-a"),
+                pool.submit(reserve, second, "parallel-b"),
+            ]
+            for future in futures:
+                future.result(timeout=10)
+        self.assertCountEqual(outcomes, ["reserved", "blocked"])
+        requests = [
+            event for event in first.read()
+            if event.event_type == "PAPER_EXECUTION_REQUEST"
+        ]
+        self.assertEqual(len(requests), 1)
+        self.assertTrue(first.verify_integrity())
     def test_concurrent_initialization_of_same_new_database_is_serialized(self):
         path = Path(self.temp.name) / "concurrent-init.sqlite3"
         barrier = __import__("threading").Barrier(2)
