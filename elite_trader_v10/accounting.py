@@ -821,6 +821,7 @@ def _normalize_risk_decision_context(
     entry_price: Decimal,
     entry_fee: Decimal,
     execution_context: Optional[Mapping[str, Any]],
+    trusted_risk_config: Optional[Mapping[str, Any]] = None,
     error_type: type[Exception] = LedgerValidationError,
 ) -> Optional[dict[str, Any]]:
     """Recompute and verify the exact risk decision that authorized an entry."""
@@ -835,6 +836,8 @@ def _normalize_risk_decision_context(
         raise error_type("risk decision evidence version is unsupported")
     if model_version == "paper-depth-v3" and execution_context.get("market_snapshot") is None:
         raise error_type("risk decision evidence requires a captured market snapshot")
+    if model_version == "paper-depth-v3" and trusted_risk_config is None:
+        raise error_type("paper-depth-v3 entry requires the durable risk policy configuration")
     if stop_price is None:
         raise error_type("risk decision evidence requires an initial protective stop")
 
@@ -871,7 +874,13 @@ def _normalize_risk_decision_context(
         raise error_type("risk decision output is incomplete or contains unknown fields")
 
     try:
-        config = RiskConfig(**config_data)
+        normalized_config = _normalize_risk_policy_config(config_data, error_type)
+        if trusted_risk_config is not None and normalized_config != dict(trusted_risk_config):
+            raise ValueError("risk decision configuration differs from the durable risk policy")
+        if model_version == "paper-depth-v3" and normalized_config != dict(trusted_risk_config or {}):
+            raise ValueError("risk decision configuration is not anchored to the durable policy")
+        config = RiskConfig(**normalized_config)
+        _validate_risk_state_against_policy(state_data, normalized_config, error_type)
         governor = RiskGovernor(config)
         governor.restore_state(state_data)
         raw_open_positions = inputs["open_positions"]
