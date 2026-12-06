@@ -478,6 +478,7 @@ class PaperCandidateExecutor:
             reconciled.append(payload)
         self._pending_engine_event_ids.difference_update(
             item["engine_event_id"] for item in reconciled
+            if item.get("status") == "LEDGER_EVENT_FOUND"
         )
         return tuple(reconciled)
 
