@@ -631,9 +631,9 @@ class PaperTradingEngine:
                         book if isinstance(recorded_execution_context_data, Mapping)
                         and "market_snapshot" in recorded_execution_context_data else None,
                         model_version=(
-                            "paper-depth-v1"
+                            recorded_execution_context_data.get("model_version")
                             if isinstance(recorded_execution_context_data, Mapping)
-                            and recorded_execution_context_data.get("model_version") == "paper-depth-v1"
+                            and recorded_execution_context_data.get("model_version") in ("paper-depth-v1", "paper-depth-v2")
                             else None
                         ),
                         include_model_version=(
@@ -924,9 +924,9 @@ class PaperTradingEngine:
                         book if isinstance(recorded_execution_context_data, Mapping)
                         and "market_snapshot" in recorded_execution_context_data else None,
                         model_version=(
-                            "paper-depth-v1"
+                            recorded_execution_context_data.get("model_version")
                             if isinstance(recorded_execution_context_data, Mapping)
-                            and recorded_execution_context_data.get("model_version") == "paper-depth-v1"
+                            and recorded_execution_context_data.get("model_version") in ("paper-depth-v1", "paper-depth-v2")
                             else None
                         ),
                         include_model_version=(
