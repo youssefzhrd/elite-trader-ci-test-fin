@@ -1413,11 +1413,17 @@ class AccountingLedger:
                 raise LedgerValidationError("initial stop must be on the loss side of entry")
 
         timestamp = _utc_iso(occurred_at)
+        risk_policy_event = self.get_event("risk-policy-config:v1")
+        trusted_risk_config = (
+            _normalize_risk_policy_config(risk_policy_event["payload"].get("config"))
+            if risk_policy_event is not None else None
+        )
         risk_decision_context_data = _normalize_risk_decision_context(
             risk_decision_context, symbol=symbol.strip().upper(), side=side,
             stop_price=stop, requested_qty=requested, filled_qty=quantity,
             requested_notional=notional, entry_price=price, entry_fee=fee,
             execution_context=execution_context_data,
+            trusted_risk_config=trusted_risk_config,
         )
         _validate_execution_fill_against_market_snapshot(
             execution_context_data, order_fills, side,
@@ -3187,6 +3193,7 @@ class AccountingLedger:
                         ),
                         entry_price=entry_price, entry_fee=fee,
                         execution_context=execution_context,
+                        trusted_risk_config=risk_policy_config,
                         error_type=LedgerIntegrityError,
                     )
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
