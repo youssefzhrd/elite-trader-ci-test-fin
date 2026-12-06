@@ -484,4 +484,10 @@ class PaperCandidateExecutor:
 
     @property
     def reconciliation_required(self) -> bool:
+        # This is an operator-facing status too: do not expose a stale startup
+        # cache when another process has appended or resolved a handoff.
+        try:
+            self._pending_engine_event_ids = self._find_pending_requests()
+        except Exception:
+            return True
         return bool(self._pending_engine_event_ids)
