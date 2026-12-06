@@ -18,6 +18,14 @@ _SAFE_HEALTH_FIELDS = frozenset({
     "consecutive_failures", "error_count", "stale", "freshness",
 })
 
+_SAFE_HEALTH_STATUSES = frozenset({
+    "OK", "HEALTHY", "DEGRADED", "DISCONNECTED", "STALE", "UNKNOWN",
+})
+_SAFE_HEALTH_SOURCES = frozenset({
+    "public", "public_market_data", "binance_usdm_public",
+})
+_SAFE_FRESHNESS_STATES = frozenset({"FRESH", "STALE", "UNKNOWN", "DEGRADED"})
+
 
 class DashboardSerializationError(ValueError):
     pass
@@ -41,13 +49,58 @@ def _safe_scalar(value: Any) -> Any:
     raise DashboardSerializationError(f"unsupported dashboard value type: {type(value).__name__}")
 
 
+def _safe_health_value(key: str, value: Any) -> Any:
+    if value is None:
+        return None
+    if key == "status":
+        if not isinstance(value, str) or value not in _SAFE_HEALTH_STATUSES:
+            raise DashboardSerializationError("dashboard health status is not an approved value")
+        return value
+    if key == "source":
+        if not isinstance(value, str) or value not in _SAFE_HEALTH_SOURCES:
+            raise DashboardSerializationError("dashboard health source is not an approved value")
+        return value
+    if key == "freshness":
+        if not isinstance(value, str) or value not in _SAFE_FRESHNESS_STATES:
+            raise DashboardSerializationError("dashboard freshness is not an approved value")
+        return value
+    if key in ("last_success_at", "last_data_at"):
+        if isinstance(value, datetime):
+            return _safe_scalar(value)
+        if not isinstance(value, str) or not value or len(value) > 40:
+            raise DashboardSerializationError("dashboard health timestamp is invalid")
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise DashboardSerializationError("dashboard health timestamp is invalid") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise DashboardSerializationError("dashboard health timestamp must include a timezone")
+        return value
+    if key == "age_seconds":
+        if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+            raise DashboardSerializationError("dashboard health age must be numeric")
+        safe = _safe_scalar(value)
+        if safe < 0:
+            raise DashboardSerializationError("dashboard health age cannot be negative")
+        return safe
+    if key in ("consecutive_failures", "error_count"):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise DashboardSerializationError("dashboard health counters must be non-negative integers")
+        return value
+    if key == "stale":
+        if not isinstance(value, bool):
+            raise DashboardSerializationError("dashboard health stale flag must be boolean")
+        return value
+    return _safe_scalar(value)
+
+
 def snapshot_to_dict(snapshot: OperatorDashboardSnapshot) -> dict[str, Any]:
     if not isinstance(snapshot, OperatorDashboardSnapshot):
         raise TypeError("snapshot must be an OperatorDashboardSnapshot")
 
     health = snapshot.health
     safe_health = {
-        key: _safe_scalar(value)
+        key: _safe_health_value(key, value)
         for key, value in health.market_data_health.items()
         if key in _SAFE_HEALTH_FIELDS
     }
@@ -267,7 +320,14 @@ def handle_dashboard_request(
         body = None
 
     if status_code == 200:
-        serialized = snapshot_to_json(snapshot)
+        try:
+            serialized = snapshot_to_json(snapshot)
+        except Exception:
+            # Never return serializer exception details through the operator API.
+            status_code = 500
+            serialized = json.dumps(
+                {"error": "internal_error"}, sort_keys=True, separators=(",", ":")
+            )
     else:
         serialized = json.dumps(body, sort_keys=True, separators=(",", ":"))
 
