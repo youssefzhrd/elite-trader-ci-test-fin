@@ -3252,6 +3252,120 @@ class AccountingLedgerTests(unittest.TestCase):
             LedgerIntegrityError, "Position-open side must be LONG or SHORT"
         ):
             ledger.verify_integrity()
+    def test_open_write_rejects_fill_price_absent_from_captured_ask_book(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        order_fill = self._execution_order_fill("BUY", price="100.10")
+        with self.assertRaisesRegex(
+            LedgerValidationError, "recorded fill price is absent from the executable book side"
+        ):
+            ledger.record_position_open(
+                event_id="off-book-entry", position_id="off-book-position",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.10",
+                entry_fee=order_fill[0]["fee_usdt"], stop_price="98",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_order_fills=order_fill, execution_context=context,
+                execution_context_fingerprint=fingerprint,
+            )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_replay_rejects_rehashed_entry_fill_price_absent_from_captured_book(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_open(
+            event_id="replay-off-book-entry", position_id="replay-off-book-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        bad_fill = self._execution_order_fill("BUY", price="100.10")[0]
+
+        def move_entry_off_book(payload):
+            payload["entry_price"] = "100.10"
+            payload["entry_fee"] = bad_fill["fee_usdt"]
+            payload["cash_delta"] = "-" + bad_fill["fee_usdt"]
+            payload["execution_order_fills"] = [bad_fill]
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-off-book-entry", move_entry_off_book
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "recorded fill price is absent from the executable book side"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_rehashed_entry_fill_exceeding_depth_participation(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_open(
+            event_id="replay-over-depth-entry", position_id="replay-over-depth-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        bad_fill = self._execution_order_fill("BUY", quantity="6")[0]
+
+        def exceed_depth(payload):
+            payload["qty"] = "6"
+            payload["requested_qty"] = "6"
+            payload["executable_qty"] = "6"
+            payload["execution_chunks"] = ["6"]
+            payload["unfilled_qty"] = "0"
+            payload["entry_price"] = "100.05"
+            payload["entry_fee"] = bad_fill["fee_usdt"]
+            payload["cash_delta"] = "-" + bad_fill["fee_usdt"]
+            payload["execution_order_fills"] = [bad_fill]
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-over-depth-entry", exceed_depth
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "recorded fills exceed captured depth participation"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_rehashed_close_fill_from_wrong_book_side(self):
+        ledger = self.make_ledger("1000")
+        ledger.record_position_open(
+            event_id="wrong-side-close-open", position_id="wrong-side-close-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", stop_price="98",
+            occurred_at="2026-12-06T15:59:59.000000Z",
+        )
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_close(
+            event_id="wrong-side-close", position_id="wrong-side-close-position",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        bad_fill = self._execution_order_fill("SELL", price="100.05")[0]
+
+        def move_close_to_ask(payload):
+            payload["exit_price"] = "100.05"
+            payload["exit_fee"] = bad_fill["fee_usdt"]
+            payload["execution_order_fills"] = [bad_fill]
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "wrong-side-close", move_close_to_ask
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "recorded fill price is absent from the executable book side"
+        ):
+            ledger.verify_integrity()
     def test_open_write_rejects_reusing_book_side_when_execution_policy_changes(self):
         ledger = self.make_ledger("1000")
         first_context = self._book_execution_context("BTCUSDT")
