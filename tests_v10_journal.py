@@ -1,5 +1,6 @@
 """Tests for the append-only hash-chained decision journal."""
 import tempfile
+import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -82,13 +83,15 @@ class DecisionJournalTests(unittest.TestCase):
             barrier.wait(timeout=5)
             journal = DecisionJournal(path)
             try:
-                return journal.verify_integrity(), journal.event_count
+                return journal.verify_integrity(), journal.event_count, journal.journal_instance_id
             finally:
                 journal.close()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = tuple(pool.map(lambda _: open_and_verify(), range(2)))
-        self.assertEqual(results, ((True, 0), (True, 0)))
+        self.assertEqual(results[0][:2], (True, 0))
+        self.assertEqual(results[1][:2], (True, 0))
+        self.assertEqual(results[0][2], results[1][2])
 
     def test_append_and_verify_hash_chain(self):
         first = self.journal.append(JournalAppend(
@@ -173,6 +176,40 @@ class DecisionJournalTests(unittest.TestCase):
         self.journal.close()
         self.journal = DecisionJournal(self.path)
         self.assertEqual(self.journal.event_count, 1)
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_journal_instance_identity_is_stable_across_reopen(self):
+        instance_id = self.journal.journal_instance_id
+        self.journal.append(JournalAppend("persist-instance", "SCAN_CYCLE", {"cycle": "x"}, 100))
+        self.journal.close()
+        self.journal = DecisionJournal(self.path)
+        self.assertEqual(self.journal.journal_instance_id, instance_id)
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_independent_journal_databases_have_distinct_instance_identity(self):
+        other = DecisionJournal(Path(self.temp.name) / "other.sqlite3")
+        self.addCleanup(other.close)
+        self.assertNotEqual(self.journal.journal_instance_id, other.journal_instance_id)
+
+    def test_schema_v1_migration_adds_instance_identity_without_rewriting_history(self):
+        original = self.journal.append(JournalAppend("legacy-v1-event", "SCAN_CYCLE", {"cycle": "legacy"}, 100))
+        self.journal.close()
+        conn = sqlite3.connect(self.path)
+        try:
+            conn.execute("DELETE FROM journal_meta WHERE key = 'journal_instance_id'")
+            conn.execute(
+                "UPDATE journal_meta SET value = '1' WHERE key = 'schema_version'"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        self.journal = DecisionJournal(self.path)
+        self.assertEqual(self.journal.journal_instance_id.__len__(), 32)
+        self.assertEqual(self.journal._meta("schema_version"), "2")
+        migrated = self.journal.read()
+        self.assertEqual(len(migrated), 1)
+        self.assertEqual(migrated[0].event_hash, original.event_hash)
         self.assertTrue(self.journal.verify_integrity())
 
     def test_wrong_journal_identity_fails_closed(self):
