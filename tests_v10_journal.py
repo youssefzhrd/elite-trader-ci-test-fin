@@ -21,6 +21,22 @@ class DecisionJournalTests(unittest.TestCase):
         self.journal.close()
         self.temp.cleanup()
 
+    def test_concurrent_initialization_of_same_new_database_is_serialized(self):
+        path = Path(self.temp.name) / "concurrent-init.sqlite3"
+        barrier = __import__("threading").Barrier(2)
+
+        def open_and_verify():
+            barrier.wait(timeout=5)
+            journal = DecisionJournal(path)
+            try:
+                return journal.verify_integrity(), journal.event_count
+            finally:
+                journal.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = tuple(pool.map(lambda _: open_and_verify(), range(2)))
+        self.assertEqual(results, ((True, 0), (True, 0)))
+
     def test_append_and_verify_hash_chain(self):
         first = self.journal.append(JournalAppend(
             "scan-1", "SCAN_CYCLE", {"cycle": "c1", "equity": Decimal("100.25")}, 1000
