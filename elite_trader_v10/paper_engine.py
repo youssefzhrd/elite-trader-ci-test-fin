@@ -95,6 +95,9 @@ def _execution_context_snapshot(
     execution: PaperExecutionSimulator,
     symbol: str,
     book: Optional[OrderBookSnapshot] = None,
+    *,
+    model_version: Optional[str] = None,
+    include_model_version: bool = True,
 ) -> dict[str, Any]:
     config = execution.config
     config_data = {
@@ -123,10 +126,11 @@ def _execution_context_snapshot(
         "min_notional": format(rules.min_notional, "f"),
     }
     snapshot = {
-        "model_version": PAPER_EXECUTION_MODEL_VERSION,
         "config": config_data,
         "symbol_rules": rules_data,
     }
+    if include_model_version:
+        snapshot["model_version"] = model_version or PAPER_EXECUTION_MODEL_VERSION
     if book is not None:
         snapshot["market_snapshot"] = _execution_market_snapshot(book)
     return snapshot
@@ -136,9 +140,16 @@ def _execution_context_fingerprint(
     execution: PaperExecutionSimulator,
     symbol: str,
     book: Optional[OrderBookSnapshot] = None,
+    *,
+    model_version: Optional[str] = None,
+    include_model_version: bool = True,
 ) -> str:
     encoded = json.dumps(
-        _execution_context_snapshot(execution, symbol, book),
+        _execution_context_snapshot(
+            execution, symbol, book,
+            model_version=model_version,
+            include_model_version=include_model_version,
+        ),
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -547,6 +558,14 @@ class PaperTradingEngine:
                         book.symbol,
                         book if isinstance(recorded_execution_context_data, Mapping)
                         and "market_snapshot" in recorded_execution_context_data else None,
+                        model_version=(
+                            recorded_execution_context_data.get("model_version")
+                            if isinstance(recorded_execution_context_data, Mapping) else None
+                        ),
+                        include_model_version=(
+                            isinstance(recorded_execution_context_data, Mapping)
+                            and "model_version" in recorded_execution_context_data
+                        ),
                     )
                 )
                 and retry_fill.filled_qty == recorded_qty
