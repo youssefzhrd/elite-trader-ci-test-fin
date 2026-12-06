@@ -1068,6 +1068,48 @@ class AccountingLedgerTests(unittest.TestCase):
         )
         self.assertEqual(str(event_pnl), "14.785")
 
+    def test_snapshot_uses_one_read_view_during_cross_connection_close(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="snapshot-race-open",
+            position_id="snapshot-race-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.1",
+        )
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        committed = []
+
+        def close_between_snapshot_queries(statement):
+            if (
+                not committed
+                and statement.lstrip().upper().startswith("SELECT")
+                and "FROM POSITIONS WHERE STATUS = 'OPEN'" in statement.upper()
+            ):
+                committed.append(writer.record_position_close(
+                    event_id="snapshot-race-close",
+                    position_id="snapshot-race-position",
+                    qty="1",
+                    exit_price="110",
+                    exit_fee="0.055",
+                ))
+
+        ledger._conn.set_trace_callback(close_between_snapshot_queries)
+        snapshot = ledger.snapshot({"BTCUSDT": "110"})
+        ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(committed, [True])
+        # The writer committed after the snapshot's account-state read. Both
+        # fields must nevertheless describe the same pre-close database view.
+        self.assertEqual(snapshot["cash"], "99.9")
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(len(snapshot["open_positions"]), 1)
+        self.assertEqual(writer.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_missing_mark_never_reports_complete_equity(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
