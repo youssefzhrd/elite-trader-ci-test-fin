@@ -347,6 +347,35 @@ class PaperCandidateExecutor:
             ) from exc
         return self._result(candidate_id, False, reason, None, "COMPLETE", (journal_id,))
 
+    def _request_payload_for(self, engine_event_id: str) -> Mapping[str, Any]:
+        matches = [
+            event for event in self._all_events()
+            if event.event_type == "PAPER_EXECUTION_REQUEST"
+            and event.payload.get("engine_event_id") == engine_event_id
+        ]
+        if len(matches) != 1:
+            raise PaperHandoffError(
+                "pending engine event must have exactly one durable handoff request"
+            )
+        return matches[0].payload
+
+    @staticmethod
+    def _validate_reconciled_open(request: Mapping[str, Any], ledger_event: Mapping[str, Any]) -> None:
+        if ledger_event.get("event_type") != "POSITION_OPENED":
+            raise PaperHandoffError(
+                "ledger event ID collision: pending handoff does not resolve to POSITION_OPENED"
+            )
+        ledger_payload = ledger_event.get("payload")
+        if not isinstance(ledger_payload, Mapping):
+            raise PaperHandoffError("ledger open event payload is unavailable")
+        for field in ("position_id", "symbol", "side"):
+            expected = request.get(field)
+            actual = ledger_payload.get(field)
+            if not isinstance(expected, str) or not expected.strip() or actual != expected:
+                raise PaperHandoffError(
+                    f"ledger open event does not match handoff request field: {field}"
+                )
+
     def reconcile_pending(self, engine: PaperTradingEngine) -> tuple[Mapping[str, Any], ...]:
         if not isinstance(engine, PaperTradingEngine):
             raise TypeError("engine must be the independent PaperTradingEngine")
@@ -354,7 +383,10 @@ class PaperCandidateExecutor:
         engine.ledger.verify_integrity()
         reconciled = []
         for engine_event_id in sorted(self._pending_engine_event_ids):
+            request = self._request_payload_for(engine_event_id)
             ledger_event = engine.ledger.get_event(engine_event_id)
+            if ledger_event is not None:
+                self._validate_reconciled_open(request, ledger_event)
             payload = {
                 "engine_event_id": engine_event_id,
                 "status": "LEDGER_EVENT_FOUND" if ledger_event is not None else "NO_LEDGER_EVENT",
@@ -368,7 +400,9 @@ class PaperCandidateExecutor:
                 payload=payload,
             ))
             reconciled.append(payload)
-        self._pending_engine_event_ids.clear()
+        self._pending_engine_event_ids.difference_update(
+            item["engine_event_id"] for item in reconciled
+        )
         return tuple(reconciled)
 
     @property
