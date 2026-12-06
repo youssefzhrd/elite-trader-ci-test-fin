@@ -3342,6 +3342,37 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_replay_rejects_skipping_better_priced_available_book_depth(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        context["market_snapshot"]["asks"].append(
+            {"price": "100.10", "quantity": "20"}
+        )
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_open(
+            event_id="skip-depth-entry", position_id="skip-depth-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        worse_fill = self._execution_order_fill("BUY", price="100.10")[0]
+
+        def skip_best_level(payload):
+            payload["entry_price"] = "100.10"
+            payload["entry_fee"] = worse_fill["fee_usdt"]
+            payload["cash_delta"] = "-" + worse_fill["fee_usdt"]
+            payload["execution_order_fills"] = [worse_fill]
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "skip-depth-entry", skip_best_level
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "skipped available better-priced book depth"
+        ):
+            ledger.verify_integrity()
     def test_replay_rejects_fill_that_violates_captured_execution_policy(self):
         cases = (
             ("max_spread_bps", "5", "book wider than the configured spread limit"),
