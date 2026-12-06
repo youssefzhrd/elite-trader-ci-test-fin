@@ -1,6 +1,7 @@
 """Read-only operator dashboard projection contract for future desktop/mobile clients."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
 import json
@@ -140,6 +141,8 @@ class OperatorDashboardBuilder:
         self.ledger = ledger
         self.journal = journal
         self.lifecycle_manager = lifecycle_manager
+        if candidate_executor is not None and candidate_executor.journal is not journal:
+            raise ValueError("candidate_executor must use the same DecisionJournal instance")
         self.candidate_executor = candidate_executor
 
     def build(
@@ -163,6 +166,9 @@ class OperatorDashboardBuilder:
 
         ledger_integrity = False
         journal_integrity = False
+        ledger_head = "0" * 64
+        journal_head = "0" * 64
+        reconciliation_required = self.candidate_executor is not None
         accounting = {
             "account_id": self.ledger.account_id,
             "initial_balance": "0", "cash": "0", "equity": None,
@@ -170,17 +176,36 @@ class OperatorDashboardBuilder:
             "total_pnl": None, "total_fees": "0", "open_position_count": 0,
             "open_positions": [], "missing_mark_symbols": [], "accounting_complete": False,
         }
+        events = ()
         try:
-            ledger_integrity = bool(self.ledger.verify_integrity())
-            accounting = self.ledger.snapshot(mark_prices or {})
+            # Each SQLite database is held at one consistent read point for its
+            # integrity audit, projections, event head, and reconciliation status.
+            # The two independent databases are not a cross-database atomic commit.
+            with ExitStack() as stack:
+                stack.enter_context(self.ledger.read_transaction())
+                stack.enter_context(self.journal.read_transaction())
+                ledger_integrity = bool(self.ledger.verify_integrity())
+                accounting = self.ledger.snapshot(mark_prices or {})
+                ledger_head = self.ledger.event_head_hash
+
+                journal_integrity = bool(self.journal.verify_integrity())
+                event_count = self.journal.event_count
+                events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
+                journal_head = self.journal.event_head_hash
+
+                if self.candidate_executor is None:
+                    reconciliation_required = False
+                else:
+                    try:
+                        reconciliation_required = self.candidate_executor.reconciliation_required
+                        if ledger_integrity and journal_integrity:
+                            self.candidate_executor.verify_cross_store_integrity(self.ledger)
+                    except Exception:
+                        reconciliation_required = True
         except Exception:
             ledger_integrity = False
-        try:
-            journal_integrity = bool(self.journal.verify_integrity())
-            event_count = self.journal.event_count
-            events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
-        except Exception:
             journal_integrity = False
+            reconciliation_required = self.candidate_executor is not None
             events = ()
 
         positions = tuple(
@@ -250,10 +275,6 @@ class OperatorDashboardBuilder:
                     validation_status=evaluation.validation_status,
                 ))
 
-        reconciliation_required = (
-            self.candidate_executor.reconciliation_required
-            if self.candidate_executor is not None else False
-        )
         market_map = {item.symbol: item for item in markets}
         candidates: list[DashboardCandidate] = []
         if pipeline_result is not None:
@@ -335,8 +356,8 @@ class OperatorDashboardBuilder:
         )
         snapshot_source = {
             "generated_at_ms": generated_at_ms,
-            "ledger_head": self.ledger.events()[-1]["event_hash"] if ledger_integrity and self.ledger.events() else "0" * 64,
-            "journal_head": events[-1].event_hash if events else "0" * 64,
+            "ledger_head": ledger_head if ledger_integrity else "0" * 64,
+            "journal_head": journal_head if journal_integrity else "0" * 64,
             "pipeline_cycle_id": None if pipeline_result is None else pipeline_result.scan_cycle_id,
             "performance_report_id": None if performance_report is None else performance_report.report_id,
         }
