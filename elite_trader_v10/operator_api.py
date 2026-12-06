@@ -79,10 +79,11 @@ def _safe_health_value(key: str, value: Any) -> Any:
     if key == "age_seconds":
         if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
             raise DashboardSerializationError("dashboard health age must be numeric")
-        safe = _safe_scalar(value)
-        if safe < 0:
+        if isinstance(value, Decimal) and not value.is_finite():
+            raise DashboardSerializationError("dashboard health age must be finite")
+        if value < 0:
             raise DashboardSerializationError("dashboard health age cannot be negative")
-        return safe
+        return _safe_scalar(value)
     if key in ("consecutive_failures", "error_count"):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise DashboardSerializationError("dashboard health counters must be non-negative integers")
