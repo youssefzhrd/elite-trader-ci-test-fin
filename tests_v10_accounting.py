@@ -2970,6 +2970,45 @@ class AccountingLedgerTests(unittest.TestCase):
             LedgerIntegrityError, "UTC day became unknown during replay"
         ):
             ledger.verify_integrity()
+    def test_risk_state_daily_baseline_cannot_change_without_timestamps(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-baseline-first", state=state
+        ))
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-baseline-second", state=state
+        ))
+
+        changed = dict(state)
+        changed["daily_start_equity"] = "90"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "daily baseline cannot change within a UTC day"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-baseline-changed", state=changed
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def change_daily_baseline(payload):
+            payload["state"]["daily_start_equity"] = "90"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-baseline-second", change_daily_baseline
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "daily baseline cannot change within a UTC day"
+        ):
+            ledger.verify_integrity()
     def test_same_timestamp_risk_snapshots_cannot_improve_across_instances(self):
         ledger = self.make_ledger("100")
         timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
