@@ -1315,3 +1315,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The preceding implementation-only run `47593367517` also passed, but it preceded the test commit and therefore is not the final evidence; the final result is run `47593370067`.
 - Latest tested code/test commit: `8e8bdf50aca207e972a6f74b43738655a9007e27`. PR #4 remains open/draft/unmerged.
 - Next audit: inspect all remaining engine-to-journal paths for exceptions or ambiguous terminal states, especially journal append failures after a committed ledger event and duplicate/retry behavior. Then define an operator-resolution contract only if it can be enforced by a real authenticated host; do not add a boolean-only override.
+
+
+## Verify ledger event identity before terminal handoff result — 2026-12-06
+- Continued the engine-to-journal audit and found another event-ID collision path: if the accounting ledger already contained the requested engine event ID for a different position, `PaperTradingEngine.open_position()` correctly returned `EVENT_ID_CONFLICT`, but the handoff layer treated the returned rejection as final and wrote a result event. That cleared the pending request even though the ledger event did not belong to this request.
+- After every normal engine return, the executor now reads the durable ledger event for that engine event ID. If one exists, it must be a `POSITION_OPENED` event matching the request's position ID, symbol and side before it can resolve the handoff. A mismatch or ledger read failure remains indeterminate and keeps the pending gate closed.
+- A positive matching ledger event is treated as authoritative evidence of acceptance. An engine response claiming success without a durable ledger event is also kept indeterminate. A normal rejected engine response with no ledger event can still be recorded as rejected.
+- Added `test_ledger_event_id_collision_does_not_clear_handoff`, which pre-populates the ledger with the same event ID for a different position, attempts the handoff, and verifies that no terminal result is written and reconciliation remains required.
+- Implementation commit: `4a378fb5a2779ef5fcd5c6f2f7680a0453faf567`; regression test commit: `5fb59b2c6ead8f0a280fe6988e379531a340fb20`.
+- CI run `47593488658` passed on Python 3.12 and Python 3.15, both with **508 tests** and all 25/25 concurrency stress iterations. The new ledger-collision regression was confirmed present in both logs. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593488658
+- Latest fully tested code/test commit: `5fb59b2c6ead8f0a280fe6988e379531a340fb20`. PR #4 remains open/draft/unmerged.
+- Next: inspect idempotent retries and duplicate event IDs across both stores. Ensure an already-recorded journal result cannot mask a conflicting ledger event, and ensure a retry with the same engine ID but different request identity cannot be reported as success.
