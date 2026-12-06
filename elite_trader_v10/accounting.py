@@ -1651,7 +1651,11 @@ class AccountingLedger:
         occurred_at: Optional[str] = None,
         operator_approved: bool = False,
     ) -> bool:
-        """Append a durable risk snapshot; approval is recorded for emergency-latch resets."""
+        """Append a durable risk snapshot and record a trusted caller approval assertion.
+
+        The marker supports ledger replay; it is not cryptographic authentication or an
+        identity claim. Remote approval must be authenticated before reaching this API.
+        """
         if not isinstance(state, Mapping):
             raise LedgerValidationError("risk state must be a mapping")
         if not isinstance(operator_approved, bool):
