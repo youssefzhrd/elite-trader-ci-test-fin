@@ -122,6 +122,8 @@ Passing CI validates only these isolated unit tests. It does not establish profi
 - Events are canonicalized, sequenced, hash-chained, and protected by SQLite update/delete triggers. Corrections are appended as new events that reference prior event IDs; they never rewrite earlier decisions.
 - Event IDs are idempotent: exact retries return the original event; reusing an ID with changed immutable content raises a conflict. Batch append is transactional.
 - Journal startup and explicit audits verify sequence continuity, event metadata, canonical payloads, previous-hash links, and event hashes.
+- Decision-journal schema v2 assigns each SQLite database a stable `journal_instance_id`, distinct from the configured logical `journal_id`. First-open creation is serialized; v1 databases migrate transactionally without rewriting their event hash chain. Missing or malformed v2 instance identity fails closed.
+- Durable paper handoff requests bind to the exact journal instance as well as the accounting `account_id`. Pending recovery and completed-result verification reject a request whose recorded journal instance differs from the database currently being read.
 - Decimal values are serialized as exact strings. Binary floating-point payload values are rejected. Dataclasses, mappings, and nested sequences are normalized into canonical JSON.
 - The journal is an audit record, not the accounting ledger. It does not execute orders, approve risk, or mutate paper positions. Its availability must become a fail-closed dependency before candidate-to-risk orchestration is enabled.
 - Run tests with `python -m unittest -v tests_v10_journal`.
