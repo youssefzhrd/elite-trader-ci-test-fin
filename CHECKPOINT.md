@@ -1349,3 +1349,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Final CI run `47593739062` passed on Python 3.12 and Python 3.15, both with **513 tests** and all 25/25 concurrency stress iterations. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593739062
 - Latest fully tested code/test commit: `3fb89f97cec6bb15bd75ad00d58fd194b7a0d7ef`. PR #4 remains open/draft/unmerged.
 - Next: cross-validate all already-terminal journal handoff results against the accounting ledger before allowing new paper execution. A hash-valid terminal rejection must not silently coexist with a later ledger position under the same event ID, and a terminal acceptance must continue to have its matching ledger event.
+
+
+## Global cross-store verification of terminal handoff results — 2026-12-06
+- Extended the audit beyond retries of the same event ID. A completed journal result could previously remain inconsistent with a later/mismatched accounting-ledger event while a different candidate proceeded, because only the currently retried event was checked.
+- Added `_verify_completed_results_against_ledger()` and invoke it before new execution (when there are no unresolved requests) and during reconciliation. It verifies ledger integrity and cross-checks every terminal `paper-result:<engine_event_id>`: accepted results must have a matching `POSITION_OPENED` event; rejected results must not have any ledger event under that engine ID. Any mismatch blocks new execution.
+- Added regressions proving that an unrelated accepted result without ledger proof and an unrelated rejected result that conflicts with an existing ledger position both block subsequent candidate execution.
+- CI run `47593831885` passed on Python 3.12 and Python 3.15, both with **515 tests** and all 25/25 concurrency stress iterations. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593831885
+- Implementation commit: `fa391babc153deb0d886796e2d3a57528e527371`; regression-test commit: `cdfa652061f3f752e92a3756806ab12e2268ac6d`.
+- Latest fully tested code/test commit: `cdfa652061f3f752e92a3756806ab12e2268ac6d`. PR #4 remains open/draft/unmerged.
+- Next: review how pending requests and terminal results behave when journal and ledger are individually healthy but belong to different account/database identities. Confirm the handoff layer cannot accidentally reconcile a journal request against the wrong paper account.
