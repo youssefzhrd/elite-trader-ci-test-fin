@@ -241,6 +241,58 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             PaperCandidateExecutor(self.journal)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_mismatched_result_engine_identity_fails_closed(self):
+        event_id = "result-identity-mismatch"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": "identity-candidate",
+                "position_id": "identity-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {
+                "engine_event_id": "different-engine-event",
+                "candidate_id": "identity-candidate",
+                "accepted": False,
+                "reason": "NO_LEDGER_EVENT",
+            },
+            int(self.cycle.created_at.timestamp() * 1000) + 1,
+        ))
+        with self.assertRaisesRegex(PaperHandoffError, "invalid engine event identity"):
+            PaperCandidateExecutor(self.journal)
+
+    def test_result_for_different_candidate_fails_closed(self):
+        event_id = "result-candidate-mismatch"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": "original-candidate",
+                "position_id": "identity-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": "different-candidate",
+                "accepted": False,
+                "reason": "NO_LEDGER_EVENT",
+            },
+            int(self.cycle.created_at.timestamp() * 1000) + 1,
+        ))
+        with self.assertRaisesRegex(PaperHandoffError, "request candidate identity"):
+            PaperCandidateExecutor(self.journal)
+
     def test_existing_executor_refreshes_external_pending_requests(self):
         event_id = "external-pending-event"
         self.journal.append(JournalAppend(
