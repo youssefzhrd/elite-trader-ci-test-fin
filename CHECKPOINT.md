@@ -1141,3 +1141,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Public GitHub-hosted runner validation: run `47590224868` completed successfully on both Python 3.12 and Python 3.15. Both jobs completed source archive download, runtime/test compilation, the full isolated paper-core unittest suite, and all 25/25 repeated concurrent-entry stress iterations. This demonstrates the public runner works; the prior failures belonged to the wrong private repository/workflow environment.
 - The public repository remains an isolated paper-core CI mirror, not the complete Windows/iPhone Elite Trader application. Paper-only and no-live-orders constraints remain mandatory.
 - Next: continue from this public checkpoint's next product task: design/implement a read-only local operator API boundary and responsive client contract. Keep network listeners disabled until authentication, pairing, authorization, and transport tests are implemented. Continue feature-branch-only; no direct main commits, merge, deployment, or live orders.
+
+
+## Read-only operator API boundary — 2026-12-06
+- Added a transport-neutral `DashboardAPIResponse` and `handle_dashboard_request()` in `elite_trader_v10/operator_api.py`. The only successful route is `GET /v1/dashboard`; unknown paths return 404 and non-GET methods return 405 with `Allow: GET`.
+- Responses include `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, and an explicit JSON content type. Response headers are immutable.
+- The adapter deliberately opens no listener and implements no authentication. A future host must enforce pairing, authentication, authorization, origin policy, and secure transport before calling it. It exposes no mutation or execution route.
+- Added regression tests for GET serialization, forbidden POST, unknown routes, and immutable headers.
+- Implementation commit: `2fd6a8e55c91305de38938fbd56e02836aaabe45`.
+- Regression-test commit: `e7c184144f9f67a34dca674e7c7d733059d7a0bf`.
+- CI run for the latest test commit had not yet appeared at checkpoint time; verify it before treating this change as validated.
+- Next: inspect the API adapter for route canonicalization and future host integration constraints, then define the authenticated transport contract without enabling a listener. Keep the product paper-only and feature-branch-only.
