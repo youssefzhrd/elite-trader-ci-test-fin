@@ -1307,6 +1307,51 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                 self.adapter.get_24h_ticker("BTCUSDT")
         self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
 
+    def test_http_rate_limits_are_not_retried_by_the_adapter(self):
+        class RateLimitError(RuntimeError):
+            def __init__(self, status_code):
+                super().__init__(f"HTTP {status_code} rate limited")
+                self.status_code = status_code
+                self.headers = {"Retry-After": "2"}
+
+        for status_code in (418, 429):
+            calls = []
+
+            def fail(symbol=None, status_code=status_code):
+                calls.append(symbol)
+                raise RateLimitError(status_code)
+
+            self.client.futures_mark_price = fail
+            with self.subTest(status_code=status_code), self.assertRaises(RateLimitError):
+                self.adapter.get_mark_price("BTCUSDT")
+            self.assertEqual(calls, ["BTCUSDT"])
+            state = self.health.snapshot("BTCUSDT")["channels"]["mark_price"]
+            self.assertEqual(state["consecutive_failures"], 1)
+
+    def test_rate_limit_refresh_does_not_fall_back_to_stale_funding_cache(self):
+        stale_cache = {"BTCUSDT": {"funding_interval_hours": 4}}
+        self.adapter._funding_info_cache = stale_cache.copy()
+        self.adapter._funding_info_loaded_at = datetime.now(timezone.utc) - timedelta(seconds=901)
+        calls = []
+
+        class RateLimitError(RuntimeError):
+            status_code = 429
+            headers = {"Retry-After": "3"}
+
+        def fail_funding_info():
+            calls.append("funding_info")
+            raise RateLimitError("HTTP 429 rate limited")
+
+        funding_calls = []
+        self.client.futures_funding_info = fail_funding_info
+        self.client.futures_funding_rate = lambda **kwargs: funding_calls.append(kwargs) or []
+        with self.assertRaises(RateLimitError):
+            self.adapter.get_funding_rate("BTCUSDT")
+        self.assertEqual(calls, ["funding_info"])
+        self.assertEqual(funding_calls, [])
+        self.assertEqual(self.adapter._funding_info_cache, stale_cache)
+        state = self.health.snapshot("BTCUSDT")["channels"]["funding_info"]
+        self.assertEqual(state["consecutive_failures"], 1)
     def test_market_data_failure_is_recorded_and_propagated(self):
         self.client.fail_mark = True
         with self.assertRaises(RuntimeError):
