@@ -6,7 +6,7 @@ from pathlib import Path
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.handoff import PaperCandidateExecutor
-from elite_trader_v10.journal import DecisionJournal
+from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.pipeline import DecisionPipeline
@@ -112,6 +112,86 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.assertIsNotNone(snapshot.positions[0].stop_risk_usdt)
         self.assertTrue(snapshot.health.accounting_complete)
 
+    def test_dashboard_snapshot_keeps_ledger_projection_and_head_in_one_read_view(self):
+        other_ledger = AccountingLedger(self.root / "ledger.sqlite3", "dashboard-account", "100")
+        self.addCleanup(other_ledger.close)
+        builder = OperatorDashboardBuilder(self.ledger, self.journal)
+        original_snapshot = self.ledger.snapshot
+        injected = []
+
+        def snapshot_then_commit_writer(mark_prices=None):
+            result = original_snapshot(mark_prices)
+            if not injected:
+                injected.append(True)
+                other_ledger.record_position_open(
+                    event_id="dashboard-concurrent-open",
+                    position_id="dashboard-concurrent-position",
+                    symbol="BTCUSDT", side="LONG", qty="0.1",
+                    entry_price="100", entry_fee="0", stop_price="98",
+                    occurred_at="2026-12-06T00:00:00+00:00",
+                )
+            return result
+
+        self.ledger.snapshot = snapshot_then_commit_writer
+        first = builder.build(
+            mark_prices={"BTCUSDT": "101"},
+            pipeline_result=self.pipeline_result,
+            generated_at_ms=1800000000100,
+        )
+        self.ledger.snapshot = original_snapshot
+        second = builder.build(
+            mark_prices={"BTCUSDT": "101"},
+            pipeline_result=self.pipeline_result,
+            generated_at_ms=1800000000100,
+        )
+        self.assertEqual(injected, [True])
+        self.assertEqual(first.open_position_count, 0)
+        self.assertEqual(second.open_position_count, 1)
+        self.assertNotEqual(first.snapshot_id, second.snapshot_id)
+
+    def test_terminal_cross_store_conflict_disables_dashboard_paper_controls(self):
+        event_id = "dashboard-terminal-cross-store-conflict"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id,
+                "account_id": self.ledger.account_id,
+                "journal_instance_id": self.journal.journal_instance_id,
+                "candidate_id": "dashboard-conflict-candidate",
+                "position_id": "dashboard-conflict-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": "dashboard-conflict-candidate",
+                "position_id": "dashboard-conflict-position",
+                "accepted": False,
+                "reason": "REJECTED",
+            },
+        ))
+        self.ledger.record_position_open(
+            event_id=event_id,
+            position_id="dashboard-conflict-position",
+            symbol="BTCUSDT", side="LONG", qty="0.1",
+            entry_price="100", entry_fee="0", stop_price="98",
+            occurred_at="2026-12-06T00:00:00+00:00",
+        )
+        executor = PaperCandidateExecutor(self.journal)
+        snapshot = OperatorDashboardBuilder(
+            self.ledger, self.journal, candidate_executor=executor
+        ).build(
+            mark_prices={"BTCUSDT": "101"},
+            pipeline_result=self.pipeline_result,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000101,
+        )
+        self.assertTrue(snapshot.health.reconciliation_required)
+        self.assertFalse(snapshot.health.paper_execution_enabled)
+        self.assertFalse(any(item.can_submit_paper for item in snapshot.candidates))
     def test_retired_strategy_candidate_is_not_offered_for_paper_submission(self):
         selected = next(
             x for x in self.pipeline_result.candidate_batch.records
