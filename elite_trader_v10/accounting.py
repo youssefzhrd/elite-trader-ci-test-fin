@@ -1738,10 +1738,6 @@ class AccountingLedger:
                         latest_state.get("utc_day") if isinstance(latest_state, dict) else None
                     )
                     incoming_day_raw = payload["state"].get("utc_day")
-                    if previous_day_raw is not None and incoming_day_raw is None:
-                        raise LedgerValidationError(
-                            "risk-state UTC day cannot become unknown after being established"
-                        )
                     previous_raw = (
                         latest_state.get("last_update_at")
                         if isinstance(latest_state, dict) else None
@@ -1751,6 +1747,8 @@ class AccountingLedger:
                         raise LedgerValidationError(
                             "risk-state update timestamp cannot become unknown after being established"
                         )
+                    incoming_time: Optional[datetime] = None
+                    previous_time: Optional[datetime] = None
                     if incoming_raw is not None:
                         if not isinstance(incoming_raw, str):
                             raise LedgerValidationError(
@@ -1787,16 +1785,15 @@ class AccountingLedger:
                                 raise LedgerValidationError(
                                     "risk-state last_update_at cannot move backwards"
                                 )
-                        else:
-                            previous_time = None
-                        _validate_risk_state_transition(
-                            latest_state, payload["state"],
-                            error_type=LedgerValidationError,
-                            operator_approved=operator_approved,
-                            same_timestamp=(
-                                previous_time is not None and incoming_time == previous_time
-                            ),
-                        )
+                    _validate_risk_state_transition(
+                        latest_state, payload["state"],
+                        error_type=LedgerValidationError,
+                        operator_approved=operator_approved,
+                        same_timestamp=(
+                            previous_time is not None and incoming_time is not None
+                            and incoming_time == previous_time
+                        ),
+                    )
 
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
@@ -3017,12 +3014,7 @@ class AccountingLedger:
                             state, risk_policy_config, LedgerIntegrityError
                         )
                     raw_day = state.get("utc_day")
-                    if (previous_risk_state is not None
-                            and previous_risk_state.get("utc_day") is not None
-                            and raw_day is None):
-                        raise LedgerIntegrityError(
-                            "Risk-state UTC day became unknown during replay"
-                        )
+
                     if raw_day is not None:
                         try:
                             date.fromisoformat(str(raw_day))
@@ -3053,13 +3045,14 @@ class AccountingLedger:
                         raise LedgerIntegrityError(
                             "Risk-state timestamps moved backwards during replay"
                         )
-                    if parsed_last_update is not None and previous_risk_state is not None:
+                    if previous_risk_state is not None:
                         _validate_risk_state_transition(
                             previous_risk_state, state,
                             error_type=LedgerIntegrityError,
                             operator_approved=operator_approved,
                             same_timestamp=(
                                 previous_risk_state_update_at is not None
+                                and parsed_last_update is not None
                                 and parsed_last_update == previous_risk_state_update_at
                             ),
                         )
