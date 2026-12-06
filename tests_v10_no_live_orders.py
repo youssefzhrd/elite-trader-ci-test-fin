@@ -230,6 +230,45 @@ client.__getattribute__('create_order')
         self.assertTrue(any("dynamic order-method lookup futures_create_order" in item for item in violations))
         self.assertTrue(any("dynamic order-method lookup create_order" in item for item in violations))
 
+    def test_market_data_adapter_uses_only_approved_public_client_methods(self):
+        source_path = ROOT / "elite_trader_v10" / "market_data.py"
+        tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+
+        def is_self_client(node):
+            return (
+                isinstance(node, ast.Attribute)
+                and node.attr == "client"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "self"
+            )
+
+        referenced = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and is_self_client(node.value):
+                referenced.add(node.attr)
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and is_self_client(node.args[0])
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+            ):
+                referenced.add(node.args[1].value)
+
+        approved = {
+            "futures_exchange_info",
+            "futures_mark_price",
+            "futures_order_book",
+            "futures_klines",
+            "futures_funding_info",
+            "futures_funding_rate",
+            "futures_open_interest",
+            "futures_ticker",
+            "close_connection",
+        }
+        self.assertEqual(referenced, approved)
     def test_guard_rejects_network_listener_modules_and_calls(self):
         source = """
 from http.server import HTTPServer
