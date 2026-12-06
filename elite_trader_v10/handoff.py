@@ -115,6 +115,32 @@ class PaperCandidateExecutor:
     def _find_pending_requests(self) -> set[str]:
         return self._pending_requests_from_events(self._all_events())
 
+    def _verify_completed_results_against_ledger(self, engine: PaperTradingEngine) -> None:
+        events = self._all_events()
+        self._pending_requests_from_events(events)
+        requests = {
+            event.payload["engine_event_id"]: event.payload
+            for event in events
+            if event.event_type == "PAPER_EXECUTION_REQUEST"
+        }
+        for event in events:
+            if event.event_type != "PAPER_EXECUTION_RESULT" or not event.event_id.startswith("paper-result:"):
+                continue
+            engine_event_id = event.event_id[len("paper-result:"): ]
+            request = requests[engine_event_id]
+            ledger_event = engine.ledger.get_event(engine_event_id)
+            if event.payload["accepted"]:
+                if ledger_event is None:
+                    raise PaperHandoffError(
+                        "accepted journal result has no matching accounting ledger event"
+                    )
+                self._validate_reconciled_open(request, ledger_event)
+            elif ledger_event is not None:
+                raise PaperHandoffError(
+                    "rejected journal result conflicts with an accounting ledger event"
+                )
+
+
     @classmethod
     def _guard_no_pending_requests(cls, events) -> None:
         pending = cls._pending_requests_from_events(events)
@@ -208,7 +234,10 @@ class PaperCandidateExecutor:
         # executor was constructed. Never rely on the startup-only cache.
         try:
             self.journal.verify_integrity()
+            engine.ledger.verify_integrity()
             self._pending_engine_event_ids = self._find_pending_requests()
+            if not self._pending_engine_event_ids:
+                self._verify_completed_results_against_ledger(engine)
         except PaperHandoffError as exc:
             raise PaperHandoffJournalError(str(exc)) from exc
         except Exception as exc:
@@ -506,6 +535,7 @@ class PaperCandidateExecutor:
             raise TypeError("engine must be the independent PaperTradingEngine")
         self.journal.verify_integrity()
         engine.ledger.verify_integrity()
+        self._verify_completed_results_against_ledger(engine)
         # Refresh the durable request/result view in case another executor
         # reconciled a request while this instance remained alive.
         self._pending_engine_event_ids = self._find_pending_requests()
