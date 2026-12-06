@@ -293,7 +293,7 @@ class MarketDataHealth:
     def _key(channel: str, symbol: Optional[str]) -> tuple[str, str]:
         if not isinstance(channel, str) or channel not in MarketDataHealth.DEFAULT_MAX_AGE_SECONDS:
             raise ValueError(f"unsupported market-data channel: {channel}")
-        return channel, _normalize_symbol(symbol) if symbol else "*"
+        return channel, "*" if symbol is None else _normalize_symbol(symbol)
 
     def record_success(
         self,
