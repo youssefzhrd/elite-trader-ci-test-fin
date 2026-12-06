@@ -3256,8 +3256,10 @@ class AccountingLedgerTests(unittest.TestCase):
         first_fingerprint = self._context_fingerprint(first_context)
         ledger.record_position_open(
             event_id="book-side-open-a", position_id="book-side-position-a",
-            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
-            entry_fee="0", stop_price="98",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
             execution_context=first_context,
             execution_context_fingerprint=first_fingerprint,
         )
@@ -3269,8 +3271,10 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.record_position_open(
                 event_id="book-side-open-b", position_id="book-side-position-b",
-                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
-                entry_fee="0", stop_price="98",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+                entry_fee="0.050025", stop_price="98",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_order_fills=self._execution_order_fill("BUY"),
                 execution_context=changed_policy,
                 execution_context_fingerprint=changed_fingerprint,
             )
@@ -3278,8 +3282,10 @@ class AccountingLedgerTests(unittest.TestCase):
         # execution side is allowed once, rather than globally blacklisting it.
         ledger.record_position_open(
             event_id="book-side-open-short", position_id="book-side-position-short",
-            symbol="BTCUSDT", side="SHORT", qty="1", entry_price="100",
-            entry_fee="0", stop_price="102",
+            symbol="BTCUSDT", side="SHORT", qty="1", entry_price="99.95",
+            entry_fee="0.049975", stop_price="102",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
             execution_context=first_context,
             execution_context_fingerprint=first_fingerprint,
         )
@@ -3301,7 +3307,9 @@ class AccountingLedgerTests(unittest.TestCase):
                     event_id=f"concurrent-book-open-{suffix}",
                     position_id=f"concurrent-book-position-{suffix}",
                     symbol="BTCUSDT", side="LONG", qty="1",
-                    entry_price="100", entry_fee="0", stop_price="98",
+                    entry_price="100.05", entry_fee="0.050025", stop_price="98",
+                    occurred_at="2026-12-06T16:00:00.100000Z",
+                    execution_order_fills=self._execution_order_fill("BUY"),
                     execution_context=context,
                     execution_context_fingerprint=fingerprint,
                 )
