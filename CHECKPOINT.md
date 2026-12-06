@@ -1133,3 +1133,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Serialization is explicit and allowlisted. Unknown market-health keys, API keys, secrets, passwords, and tokens are not serialized; unsupported value types and non-finite numbers fail closed.
 - Added tests for schema sections/version, JSON round-trip, secret-field exclusion, non-finite values, and type validation.
 - This is not yet an HTTP server or finished Windows/iPhone UI. The next product layer is a read-only local API boundary and responsive frontend, followed by packaging/security/device tests.
+
+## Repository correction and public-runner verification — 2026-12-06
+- Corrected the working target to the intended PUBLIC repository `youssefzhrd/elite-trader-ci-test-fin`. The private SHA-256 repository `youssefzhrd/elite-trader` is not the source of truth for this isolated paper-core work; do not continue engineering there or copy its unreviewed changes into this repository.
+- Preserved `main` unchanged. Created feature branch `elite-trader-v10-public-continuation` from public `main` (`144998c65185f27300cf7833279b158702120eab`).
+- Updated `.github/workflows/v10-paper-core-tests.yml` so pushes to this feature branch use the existing GitHub-hosted `ubuntu-latest` public runner matrix. No self-hosted runner is configured.
+- Public GitHub-hosted runner validation: run `47590224868` completed successfully on both Python 3.12 and Python 3.15. Both jobs completed source archive download, runtime/test compilation, the full isolated paper-core unittest suite, and all 25/25 repeated concurrent-entry stress iterations. This demonstrates the public runner works; the prior failures belonged to the wrong private repository/workflow environment.
+- The public repository remains an isolated paper-core CI mirror, not the complete Windows/iPhone Elite Trader application. Paper-only and no-live-orders constraints remain mandatory.
+- Next: continue from this public checkpoint's next product task: design/implement a read-only local operator API boundary and responsive client contract. Keep network listeners disabled until authentication, pairing, authorization, and transport tests are implemented. Continue feature-branch-only; no direct main commits, merge, deployment, or live orders.
