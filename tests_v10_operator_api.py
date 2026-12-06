@@ -68,6 +68,40 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         with self.assertRaises(DashboardSerializationError):
             snapshot_to_json(snapshot)
 
+    def test_secret_like_health_source_and_malformed_health_values_are_rejected(self):
+        invalid_health = (
+            {"source": "api_key=DO_NOT_LEAK_SECRET"},
+            {"status": "token=DO_NOT_LEAK"},
+            {"last_success_at": "password=DO_NOT_LEAK"},
+            {"age_seconds": -1},
+            {"consecutive_failures": True},
+            {"stale": "false"},
+        )
+        for health in invalid_health:
+            with self.subTest(health=health):
+                snapshot = self.base.builder.build(
+                    market_data_health=health, generated_at_ms=1800000000103
+                )
+                with self.assertRaises(DashboardSerializationError):
+                    snapshot_to_json(snapshot)
+
+    def test_read_only_api_hides_internal_serialization_errors(self):
+        snapshot = self.base.builder.build(
+            market_data_health={"source": "api_key=DO_NOT_LEAK_SECRET"},
+            generated_at_ms=1800000000104,
+        )
+        grant = DashboardAccessGrant(
+            "paired-device", "session", frozenset({"dashboard:read"}),
+            1800000000000, 1800000005000,
+        )
+        response = handle_dashboard_request(
+            "GET", "/v1/dashboard", snapshot,
+            access_grant=grant, now_ms=1800000000200,
+        )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(json.loads(response.body), {"error": "internal_error"})
+        self.assertNotIn("DO_NOT_LEAK", response.body)
+        self.assertEqual(response.headers["Cache-Control"], "no-store, max-age=0")
     def test_wrong_snapshot_type_is_rejected(self):
         with self.assertRaises(TypeError):
             snapshot_to_dict({"snapshot_id": "not-a-snapshot"})
