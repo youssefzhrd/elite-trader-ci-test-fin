@@ -1790,8 +1790,9 @@ class AccountingLedger:
                         error_type=LedgerValidationError,
                         operator_approved=operator_approved,
                         same_timestamp=(
-                            previous_time is not None and incoming_time is not None
-                            and incoming_time == previous_time
+                            (previous_time is None and incoming_time is None)
+                            or (previous_time is not None and incoming_time is not None
+                                and incoming_time == previous_time)
                         ),
                     )
 
@@ -3051,9 +3052,10 @@ class AccountingLedger:
                             error_type=LedgerIntegrityError,
                             operator_approved=operator_approved,
                             same_timestamp=(
-                                previous_risk_state_update_at is not None
-                                and parsed_last_update is not None
-                                and parsed_last_update == previous_risk_state_update_at
+                                (previous_risk_state_update_at is None and parsed_last_update is None)
+                                or (previous_risk_state_update_at is not None
+                                    and parsed_last_update is not None
+                                    and parsed_last_update == previous_risk_state_update_at)
                             ),
                         )
                     if parsed_last_update is not None:
