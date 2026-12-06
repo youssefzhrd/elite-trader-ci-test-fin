@@ -3167,6 +3167,19 @@ class AccountingLedger:
                         used_execution_book_sides.add(book_side_key)
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
+                    _normalize_risk_decision_context(
+                        payload.get("risk_decision_context"),
+                        symbol=str(payload["symbol"]), side=position_side,
+                        stop_price=stop_price, requested_qty=requested_quantity,
+                        filled_qty=quantity,
+                        requested_notional=(
+                            _decimal(raw_requested_notional, "requested_notional")
+                            if raw_requested_notional is not None else None
+                        ),
+                        entry_price=entry_price, entry_fee=fee,
+                        execution_context=execution_context,
+                        error_type=LedgerIntegrityError,
+                    )
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
                         raise LedgerIntegrityError("Position-open cash delta does not reconcile")
                     if quantity <= 0 or entry_price <= 0 or fee < 0:
