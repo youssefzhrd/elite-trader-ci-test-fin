@@ -235,6 +235,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.journal.append(JournalAppend(
             "paper-request:wrong-id", "PAPER_EXECUTION_REQUEST",
             {"engine_event_id": "different-engine-id", "candidate_id": "bad-request"},
+            "account_id": "handoff-account",
             int(self.cycle.created_at.timestamp() * 1000),
         ))
         with self.assertRaisesRegex(PaperHandoffError, "invalid engine event identity"):
@@ -245,11 +246,13 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         event_id = "unrelated-accepted-without-ledger"
         self.journal.append(JournalAppend(
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+            "account_id": "handoff-account",
         ))
         self.journal.append(JournalAppend(
             f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
-            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "accepted": True, "reason": "OPENED"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "old-candidate", "position_id": "old-position", "accepted": True, "reason": "OPENED"},
+            "account_id": "handoff-account",
         ))
         executor = PaperCandidateExecutor(self.journal)
         with self.assertRaisesRegex(PaperHandoffJournalError, "accepted journal result has no matching accounting ledger event"):
@@ -264,11 +267,13 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         event_id = "unrelated-rejected-with-ledger"
         self.journal.append(JournalAppend(
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+            "account_id": "handoff-account",
         ))
         self.journal.append(JournalAppend(
             f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
-            {"engine_event_id": event_id, "candidate_id": "old-candidate", "position_id": "old-position", "accepted": False, "reason": "REJECTED"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "old-candidate", "position_id": "old-position", "accepted": False, "reason": "REJECTED"},
+            "account_id": "handoff-account",
         ))
         self.ledger.record_position_open(
             event_id=event_id, position_id="old-position", symbol="BTCUSDT",
@@ -287,11 +292,13 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         event_id = "non-boolean-result-outcome"
         self.journal.append(JournalAppend(
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "symbol": "BTCUSDT", "side": "LONG"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "candidate-a", "position_id": "position-a", "symbol": "BTCUSDT", "side": "LONG"},
+            "account_id": "handoff-account",
         ))
         self.journal.append(JournalAppend(
             f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
-            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "accepted": "true", "reason": "OK"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "candidate-a", "position_id": "position-a", "accepted": "true", "reason": "OK"},
+            "account_id": "handoff-account",
         ))
         with self.assertRaisesRegex(PaperHandoffError, "boolean outcome"):
             PaperCandidateExecutor(self.journal)
@@ -300,11 +307,13 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         event_id = "result-position-mismatch"
         self.journal.append(JournalAppend(
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "symbol": "BTCUSDT", "side": "LONG"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "candidate-a", "position_id": "position-a", "symbol": "BTCUSDT", "side": "LONG"},
+            "account_id": "handoff-account",
         ))
         self.journal.append(JournalAppend(
             f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
-            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-b", "accepted": False, "reason": "REJECTED"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "candidate-a", "position_id": "position-b", "accepted": False, "reason": "REJECTED"},
+            "account_id": "handoff-account",
         ))
         with self.assertRaisesRegex(PaperHandoffError, "position identity"):
             PaperCandidateExecutor(self.journal)
@@ -313,7 +322,8 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         event_id = "incomplete-request-identity"
         self.journal.append(JournalAppend(
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "side": "LONG"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "candidate-a", "position_id": "position-a", "side": "LONG"},
+            "account_id": "handoff-account",
         ))
         with self.assertRaisesRegex(PaperHandoffError, "symbol identity"):
             PaperCandidateExecutor(self.journal)
@@ -323,6 +333,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": "identity-candidate",
                 "position_id": "identity-position",
                 "symbol": "BTCUSDT",
@@ -349,6 +360,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": "original-candidate",
                 "position_id": "identity-position",
                 "symbol": "BTCUSDT",
@@ -360,6 +372,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": "different-candidate",
                 "accepted": False,
                 "reason": "NO_LEDGER_EVENT",
@@ -384,6 +397,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
                     "PAPER_EXECUTION_REQUEST",
                     {
                         "engine_event_id": event_id,
+                        "account_id": "handoff-account",
                         "candidate_id": "external-candidate",
                         "position_id": "external-position",
                         "symbol": "BTCUSDT",
@@ -412,7 +426,8 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         event_id = "external-pending-event"
         self.journal.append(JournalAppend(
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": event_id, "candidate_id": "other-process", "position_id": "other-position", "symbol": "BTCUSDT", "side": "LONG"},
+            {"engine_event_id": event_id, "account_id": "handoff-account", "candidate_id": "other-process", "position_id": "other-position", "symbol": "BTCUSDT", "side": "LONG"},
+            "account_id": "handoff-account",
             int(self.cycle.created_at.timestamp() * 1000),
         ))
 
@@ -434,6 +449,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": self.candidate_id,
                 "position_id": position_id,
                 "symbol": "BTCUSDT",
@@ -558,6 +574,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": "external-candidate",
                 "position_id": "external-position",
                 "symbol": "BTCUSDT",
@@ -572,6 +589,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": "external-candidate",
                 "position_id": "external-position",
                 "symbol": "BTCUSDT",
@@ -588,6 +606,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": "external-candidate",
                 "position_id": "external-position",
                 "accepted": False,
@@ -606,6 +625,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
             {
                 "engine_event_id": event_id,
+                "account_id": "handoff-account",
                 "candidate_id": "expected-candidate",
                 "position_id": "expected-position",
                 "symbol": "BTCUSDT",
@@ -638,7 +658,8 @@ class PaperCandidateExecutorTests(unittest.TestCase):
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": "orphan-engine-event", "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+            {"engine_event_id": "orphan-engine-event", "account_id": "handoff-account", "candidate_id": "old-candidate", "position_id": "old-position", "symbol": "BTCUSDT", "side": "LONG"},
+            "account_id": "handoff-account",
             int(self.cycle.created_at.timestamp() * 1000),
         ))
         executor = PaperCandidateExecutor(self.journal)
