@@ -1205,6 +1205,17 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.is_fresh("funding", "BTCUSDT"))
         self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
 
+    def test_funding_info_prefers_current_python_binance_v1_method(self):
+        calls = []
+        self.client.futures_v1_get_funding_info = lambda: calls.append("v1") or [{
+            "symbol": "BTCUSDT", "fundingIntervalHours": 4,
+            "adjustedFundingRateCap": "0.1",
+            "adjustedFundingRateFloor": "-0.1",
+        }]
+        self.client.futures_funding_info = lambda: calls.append("legacy") or []
+        result = self.adapter.get_funding_info()
+        self.assertEqual(calls, ["v1"])
+        self.assertEqual(result["BTCUSDT"]["funding_interval_hours"], 4)
     def test_funding_info_adjusts_settled_event_freshness_by_symbol(self):
         info_calls = 0
         def funding_info_response():
