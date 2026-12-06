@@ -1111,6 +1111,37 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(writer.snapshot({})["open_position_count"], 0)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_integrity_verification_uses_one_read_view_during_cross_connection_write(self):
+        ledger = self.make_ledger("100")
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        committed = []
+
+        def append_between_integrity_queries(statement):
+            normalized = statement.lstrip().upper()
+            if (
+                not committed
+                and normalized.startswith("SELECT VALUE FROM META")
+            ):
+                committed.append(writer.record_position_open(
+                    event_id="integrity-race-open",
+                    position_id="integrity-race-position",
+                    symbol="BTCUSDT",
+                    side="LONG",
+                    qty="1",
+                    entry_price="100",
+                    entry_fee="0.1",
+                ))
+
+        ledger._conn.set_trace_callback(append_between_integrity_queries)
+        result = ledger.verify_integrity()
+        ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(committed, [True])
+        self.assertTrue(result)
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 1)
+        self.assertTrue(writer.verify_integrity())
+
     def test_missing_mark_never_reports_complete_equity(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
