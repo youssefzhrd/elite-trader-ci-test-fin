@@ -243,6 +243,22 @@ class DecisionJournal:
                     self._conn.execute("ROLLBACK")
                 raise
     @contextmanager
+    def read_transaction(self):
+        """Hold one consistent SQLite read view across multiple journal queries."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    @contextmanager
     def _write_transaction(self):
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -396,6 +412,15 @@ class DecisionJournal:
                 seen_ids.add(str(row["event_id"]))
                 expected_sequence += 1
             return True
+
+    @property
+    def event_head_hash(self) -> str:
+        """Return the latest event hash from the caller's current read snapshot."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT event_hash FROM decision_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            return str(row["event_hash"]) if row is not None else ZERO_HASH
 
     @property
     def event_count(self) -> int:
