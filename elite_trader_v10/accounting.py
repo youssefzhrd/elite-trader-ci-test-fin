@@ -72,6 +72,8 @@ def _validate_risk_state_transition(
 
     previous_day_raw = previous.get("utc_day")
     incoming_day_raw = incoming.get("utc_day")
+    if previous_day_raw is not None and incoming_day_raw is None:
+        raise error_type("risk-state UTC day cannot become unknown after being established")
     if previous_day_raw is not None and incoming_day_raw is not None:
         try:
             previous_day = date.fromisoformat(str(previous_day_raw))
@@ -1732,6 +1734,14 @@ class AccountingLedger:
                 if latest_row is not None:
                     latest_payload = json.loads(latest_row["payload_json"])
                     latest_state = latest_payload.get("state", {})
+                    previous_day_raw = (
+                        latest_state.get("utc_day") if isinstance(latest_state, dict) else None
+                    )
+                    incoming_day_raw = payload["state"].get("utc_day")
+                    if previous_day_raw is not None and incoming_day_raw is None:
+                        raise LedgerValidationError(
+                            "risk-state UTC day cannot become unknown after being established"
+                        )
                     previous_raw = (
                         latest_state.get("last_update_at")
                         if isinstance(latest_state, dict) else None
@@ -3007,6 +3017,12 @@ class AccountingLedger:
                             state, risk_policy_config, LedgerIntegrityError
                         )
                     raw_day = state.get("utc_day")
+                    if (previous_risk_state is not None
+                            and previous_risk_state.get("utc_day") is not None
+                            and raw_day is None):
+                        raise LedgerIntegrityError(
+                            "Risk-state UTC day became unknown during replay"
+                        )
                     if raw_day is not None:
                         try:
                             date.fromisoformat(str(raw_day))
