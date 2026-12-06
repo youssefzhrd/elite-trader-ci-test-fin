@@ -131,16 +131,35 @@ class PaperCandidateExecutor:
             reconciliation_required=reconciliation_required,
         )
 
-    def _existing_result(self, event_id: str, candidate_id: str) -> Optional[PaperCandidateHandoffResult]:
+    def _existing_result(
+        self, event_id: str, candidate_id: str, position_id: str,
+        engine: PaperTradingEngine,
+    ) -> Optional[PaperCandidateHandoffResult]:
         result_event_id = f"paper-result:{event_id}"
         for event in self._all_events():
             if event.event_id != result_event_id:
                 continue
             payload = event.payload
-            if payload.get("candidate_id") not in (None, candidate_id):
-                raise PaperHandoffError("engine event ID already belongs to a different candidate")
+            request = self._request_payload_for(event_id)
+            if (
+                request.get("candidate_id") != candidate_id
+                or request.get("position_id") != position_id
+            ):
+                raise PaperHandoffError(
+                    "engine event ID already belongs to a different candidate or position identity"
+                )
             accepted = payload.get("accepted") is True
-            reason = str(payload.get("reason") or payload.get("status") or "ALREADY_JOURNALED")
+            ledger_event = engine.ledger.get_event(event_id)
+            if accepted:
+                if ledger_event is None:
+                    raise PaperHandoffError(
+                        "accepted journal result has no matching accounting ledger event"
+                    )
+                self._validate_reconciled_open(request, ledger_event)
+            elif ledger_event is not None:
+                raise PaperHandoffError(
+                    "rejected journal result conflicts with an existing accounting ledger event"
+                )
             return self._result(
                 candidate_id, accepted, "ALREADY_JOURNALED", None,
                 "ALREADY_JOURNALED", (event.event_id,),
@@ -187,7 +206,7 @@ class PaperCandidateExecutor:
                 "PENDING_RECONCILIATION", (), True,
             )
         try:
-            existing_result = self._existing_result(event_id, candidate_id)
+            existing_result = self._existing_result(event_id, candidate_id, position_id, engine)
         except Exception as exc:
             raise PaperHandoffJournalError(
                 "decision journal is unavailable; paper engine was not called"
