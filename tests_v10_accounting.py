@@ -3290,6 +3290,47 @@ class AccountingLedgerTests(unittest.TestCase):
         ):
             ledger.verify_integrity()
 
+    def test_replay_rejects_reuse_of_one_close_book_side_across_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        for position_id in ("replay-close-side-a", "replay-close-side-b"):
+            ledger.record_position_open(
+                event_id=f"{position_id}-open", position_id=position_id,
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", stop_price="98",
+            )
+        first_context = self._book_execution_context("BTCUSDT")
+        second_context = self._book_execution_context(
+            "BTCUSDT", captured_at="2026-12-06T16:00:01.000000Z"
+        )
+        second_context["config"]["max_book_age_ms"] = 3000
+        first_fingerprint = self._context_fingerprint(first_context)
+        second_fingerprint = self._context_fingerprint(second_context)
+        ledger.record_position_close(
+            event_id="replay-close-side-a-close", position_id="replay-close-side-a",
+            qty="1", exit_price="99.95", exit_fee="0",
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        ledger.record_position_close(
+            event_id="replay-close-side-b-close", position_id="replay-close-side-b",
+            qty="1", exit_price="99.95", exit_fee="0",
+            execution_context=second_context,
+            execution_context_fingerprint=second_fingerprint,
+        )
+        self.assertTrue(ledger.verify_integrity())
+
+        def reuse_first_book(payload):
+            payload["execution_context"] = first_context
+            payload["execution_context_fingerprint"] = first_fingerprint
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-close-side-b-close", reuse_first_book
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Captured order-book side was reused"
+        ):
+            ledger.verify_integrity()
     def test_close_write_rejects_reusing_book_side_when_policy_changes(self):
         ledger = self.make_ledger("1000")
         for position_id in ("book-close-side-a", "book-close-side-b"):
