@@ -185,13 +185,24 @@ class DashboardAccessGrant:
     def permits_dashboard_read(self, now_ms: int) -> bool:
         if isinstance(now_ms, bool) or not isinstance(now_ms, int):
             raise TypeError("now_ms must be an integer millisecond timestamp")
-        if not isinstance(self.device_id, str) or not self.device_id.strip():
-            return False
-        if not isinstance(self.session_id, str) or not self.session_id.strip():
-            return False
+        for identifier in (self.device_id, self.session_id):
+            if (
+                not isinstance(identifier, str)
+                or not identifier.strip()
+                or len(identifier) > 128
+                or any(ord(character) < 32 or ord(character) == 127 for character in identifier)
+            ):
+                return False
         if not isinstance(self.scopes, frozenset):
             return False
-        if any(not isinstance(scope, str) or not scope for scope in self.scopes):
+        if any(
+            not isinstance(scope, str)
+            or not scope
+            or len(scope) > 64
+            or scope != scope.strip()
+            or any(ord(character) < 33 or ord(character) == 127 for character in scope)
+            for scope in self.scopes
+        ):
             return False
         if isinstance(self.issued_at_ms, bool) or not isinstance(self.issued_at_ms, int):
             return False
@@ -199,7 +210,7 @@ class DashboardAccessGrant:
             return False
         if not isinstance(self.revoked, bool) or self.revoked:
             return False
-        if self.expires_at_ms <= self.issued_at_ms:
+        if self.issued_at_ms < 0 or self.expires_at_ms <= self.issued_at_ms:
             return False
         if not self.issued_at_ms <= now_ms < self.expires_at_ms:
             return False
