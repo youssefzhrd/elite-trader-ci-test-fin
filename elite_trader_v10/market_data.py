@@ -446,7 +446,7 @@ class MarketDataHealth:
 
     def status(self, symbol: str, now: Optional[datetime] = None) -> str:
         current = _utc(now)
-        normalized = str(symbol).upper()
+        normalized = _normalize_symbol(symbol)
         with self._lock:
             states = [
                 self._is_fresh_locked(channel, normalized, current)
@@ -464,7 +464,7 @@ class MarketDataHealth:
 
     def snapshot(self, symbol: str, now: Optional[datetime] = None) -> dict[str, Any]:
         current = _utc(now)
-        normalized = str(symbol).upper()
+        normalized = _normalize_symbol(symbol)
         with self._lock:
             channel_freshness = {
                 channel: self._is_fresh_locked(channel, normalized, current)
