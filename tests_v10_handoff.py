@@ -259,7 +259,10 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             executor.reconcile_pending(self.engine)
 
         self.assertTrue(executor.reconciliation_required)
-        self.assertIsNone(self.journal.read()[-1].event_id == f"paper-result:{event_id}" and self.journal.read()[-1])
+        self.assertNotIn(
+            f"paper-result:{event_id}",
+            [event.event_id for event in self.journal.read()],
+        )
         self.assertTrue(self.journal.verify_integrity())
         self.assertTrue(self.ledger.verify_integrity())
 
