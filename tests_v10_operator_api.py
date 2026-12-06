@@ -140,6 +140,7 @@ class DashboardReadOnlyRouteTests(unittest.TestCase):
     def test_wrong_scope_expired_future_or_revoked_grants_are_rejected(self):
         invalid_grants = (
             DashboardAccessGrant("device", "session", frozenset({"dashboard:write"}), 1, 10),
+            DashboardAccessGrant("device", "session", frozenset({"dashboard:read", "trading:write"}), 1, 10),
             DashboardAccessGrant("device", "session", frozenset({"dashboard:read"}), 1, 10),
             DashboardAccessGrant("device", "session", frozenset({"dashboard:read"}), 20, 30),
             DashboardAccessGrant("device", "session", frozenset({"dashboard:read"}), 1, 30, revoked=True),
