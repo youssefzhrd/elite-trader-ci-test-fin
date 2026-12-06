@@ -2,8 +2,15 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import unittest
+import threading
+import sys
+import types
+from unittest.mock import patch
 
-from elite_trader_v10.market_data import BinanceUsdMMarketData, MarketDataHealth
+from elite_trader_v10.market_data import (
+    BinanceUsdMMarketData, MarketDataHealth, _bounded_public_response,
+    _public_requests_params,
+)
 from elite_trader_v10.execution import PaperExecutionSimulator
 
 
@@ -129,6 +136,41 @@ class MarketDataHealthTests(unittest.TestCase):
         self.assertEqual(state["consecutive_failures"], 1)
         self.assertEqual(state["last_error"], "transient error")
 
+    def test_readiness_and_snapshot_each_use_one_health_lock_scope(self):
+        class CountingLock:
+            def __init__(self):
+                self.inner = threading.RLock()
+                self.acquisitions = 0
+
+            def __enter__(self):
+                self.inner.acquire()
+                self.acquisitions += 1
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                self.inner.release()
+
+        health = MarketDataHealth()
+        for channel in health.ENTRY_REQUIRED:
+            health.record_success(channel, "BTCUSDT", self.now)
+        lock = CountingLock()
+        health._lock = lock
+        self.assertTrue(health.can_open_new_entries("BTCUSDT", self.now))
+        self.assertEqual(lock.acquisitions, 1)
+        lock.acquisitions = 0
+        health.is_fresh = lambda *args, **kwargs: self.fail(
+            "snapshot must derive channel freshness under its own lock"
+        )
+        snapshot = health.snapshot("BTCUSDT", self.now)
+        self.assertEqual(lock.acquisitions, 1)
+        self.assertEqual(
+            snapshot["can_open_new_entries"],
+            all(snapshot["channels"][channel]["fresh"] for channel in health.ENTRY_REQUIRED),
+        )
+        self.assertEqual(
+            snapshot["can_manage_position"],
+            all(snapshot["channels"][channel]["fresh"] for channel in health.POSITION_REQUIRED),
+        )
     def test_health_success_batch_is_atomic_on_timestamp_regression(self):
         health = MarketDataHealth()
         newer = self.now
@@ -184,6 +226,56 @@ class MarketDataHealthTests(unittest.TestCase):
                 "mark_price", "BTCUSDT", datetime(2026, 12, 5, 12, 0)
             )
 
+    def test_freshness_limits_reject_booleans_strings_and_invalid_channels(self):
+        for limits in (
+            {"mark_price": True},
+            {"mark_price": "5"},
+            {"mark_price": float("inf")},
+            {"mark_price": Decimal("NaN")},
+            {"unknown_channel": 5},
+            [],
+        ):
+            with self.subTest(limits=limits), self.assertRaises(ValueError):
+                MarketDataHealth(limits)
+
+    def test_health_rejects_invalid_symbols_and_unhashable_channels(self):
+        health = MarketDataHealth()
+        with self.assertRaises(ValueError):
+            health.record_success("mark_price", "BTC/USDT", at=self.now)
+        with self.assertRaises(ValueError):
+            health.record_success("mark_price", "", at=self.now)
+        with self.assertRaises(ValueError):
+            health.record_failure("mark_price", RuntimeError("invalid symbol"), False)
+        with self.assertRaises(ValueError):
+            health.record_failure([], RuntimeError("invalid channel"))
+        with self.assertRaises(ValueError):
+            health.snapshot("BTC/USDT", self.now)
+    def test_success_batch_validates_channel_and_per_call_freshness_limit(self):
+        health = MarketDataHealth()
+        with self.assertRaisesRegex(ValueError, "unsupported market-data channel"):
+            health.record_success_batch("unknown", {"BTCUSDT": self.now}, at=self.now)
+        for limit in (True, "5", 0, -1, float("nan"), float("inf")):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                health.record_success_batch(
+                    "mark_price", {"BTCUSDT": self.now}, at=self.now,
+                    max_age_seconds=limit,
+                )
+        self.assertFalse(health.is_fresh("mark_price", "BTCUSDT", self.now))
+
+    def test_health_failure_summaries_redact_credentials_and_control_characters(self):
+        health = MarketDataHealth()
+        health.record_failure(
+            "mark_price",
+            "HTTP 401 api_key=DO_NOT_LEAK secret:TOPSECRET token=HIDDEN Bearer abcdefghijklmnop\nnext-line\x01\u202eend",
+            "BTCUSDT",
+        )
+        summary = health.snapshot("BTCUSDT", self.now)["channels"]["mark_price"]["last_error"]
+        for secret in ("DO_NOT_LEAK", "TOPSECRET", "HIDDEN", "abcdefghijklmnop"):
+            self.assertNotIn(secret, summary)
+        self.assertIn("[REDACTED]", summary)
+        self.assertNotIn("\n", summary)
+        self.assertNotIn("\x01", summary)
+        self.assertNotIn("\u202e", summary)
     def test_invalid_freshness_limits_are_rejected(self):
         with self.assertRaises(ValueError):
             MarketDataHealth({"mark_price": 0})
@@ -288,6 +380,46 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                     self.health.is_fresh("symbol_rules", "BTCUSDT", self.now)
                 )
 
+    def test_symbol_arguments_reject_injection_unicode_and_oversized_values(self):
+        calls = []
+        self.client.futures_order_book = lambda **kwargs: calls.append(kwargs)
+        invalid_symbols = ("BTC/USDT", "BTC USDT", "BTCUSDT\\nX", "BTC💥USDT", "ßTCUSDT", "A" * 33)
+        for symbol in invalid_symbols:
+            with self.subTest(symbol=symbol), self.assertRaises(ValueError):
+                self.adapter.get_order_book(symbol)
+        self.assertEqual(calls, [])
+
+    def test_bulk_response_collections_are_bounded_before_item_parsing(self):
+        oversized = [{} for _ in range(2001)]
+        self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms, "symbols": oversized
+        }
+        with self.assertRaisesRegex(ValueError, "symbol count exceeds"):
+            self.adapter.get_all_symbol_rules()
+        self.client.futures_mark_price = lambda: oversized
+        with self.assertRaisesRegex(ValueError, "mark-price response exceeds"):
+            self.adapter.get_mark_prices()
+        self.client.futures_funding_info = lambda: oversized
+        with self.assertRaisesRegex(ValueError, "funding-info response exceeds"):
+            self.adapter.get_funding_info()
+        self.client.futures_ticker = lambda: oversized
+        with self.assertRaisesRegex(ValueError, "ticker response exceeds"):
+            self.adapter.get_24h_ticker()
+
+    def test_funding_history_response_cannot_exceed_requested_limit(self):
+        self.client.futures_funding_info = lambda: []
+        self.client.futures_funding_rate = lambda symbol, limit: [
+            {"symbol": symbol}, {"symbol": symbol}
+        ]
+        with self.assertRaisesRegex(ValueError, "funding-history response exceeds requested limit"):
+            self.adapter.get_funding_history("BTCUSDT", limit=1)
+    def test_expected_symbol_universe_is_bounded_without_materializing_iterables(self):
+        calls = []
+        self.client.futures_mark_price = lambda: calls.append("called") or []
+        too_many = (f"SYM{index:04d}USDT" for index in range(2001))
+        with self.assertRaisesRegex(ValueError, "cannot exceed 2000 entries"):
+            self.adapter.get_mark_prices(expected_symbols=too_many)
+        self.assertEqual(calls, [])
     def test_expected_symbol_universe_rejects_duplicates_and_invalid_values(self):
         for expected in (["BTCUSDT", "btcusdt"], [], ["BTCUSDT", ""]):
             with self.subTest(expected=expected):
@@ -1075,6 +1207,17 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         self.assertTrue(self.health.is_fresh("funding", "BTCUSDT"))
         self.assertTrue(self.health.is_fresh("open_interest", "BTCUSDT", self.now))
 
+    def test_funding_info_prefers_current_python_binance_v1_method(self):
+        calls = []
+        self.client.futures_v1_get_funding_info = lambda: calls.append("v1") or [{
+            "symbol": "BTCUSDT", "fundingIntervalHours": 4,
+            "adjustedFundingRateCap": "0.1",
+            "adjustedFundingRateFloor": "-0.1",
+        }]
+        self.client.futures_funding_info = lambda: calls.append("legacy") or []
+        result = self.adapter.get_funding_info()
+        self.assertEqual(calls, ["v1"])
+        self.assertEqual(result["BTCUSDT"]["funding_interval_hours"], 4)
     def test_funding_info_adjusts_settled_event_freshness_by_symbol(self):
         info_calls = 0
         def funding_info_response():
@@ -1263,6 +1406,129 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                 self.adapter.get_24h_ticker("BTCUSDT")
         self.assertFalse(self.health.is_fresh("ticker_24h", "BTCUSDT", self.now))
 
+    def test_concurrent_funding_refresh_serializes_failure_before_success_publication(self):
+        self.health = MarketDataHealth()
+        self.adapter = BinanceUsdMMarketData(self.client, self.health)
+        first_entered = threading.Event()
+        second_attempting = threading.Event()
+        second_entered = threading.Event()
+        release_first = threading.Event()
+        guard = threading.Lock()
+        calls = 0
+        active = 0
+        maximum_active = 0
+        errors = []
+
+        class RateLimitError(RuntimeError):
+            status_code = 429
+            headers = {"Retry-After": "1"}
+
+        def funding_info():
+            nonlocal calls, active, maximum_active
+            with guard:
+                calls += 1
+                call_number = calls
+                active += 1
+                maximum_active = max(maximum_active, active)
+            try:
+                if call_number == 1:
+                    first_entered.set()
+                    release_first.wait(3)
+                    raise RateLimitError("HTTP 429 rate limited")
+                second_entered.set()
+                return [{
+                    "symbol": "BTCUSDT", "fundingIntervalHours": 6,
+                    "adjustedFundingRateCap": "0.1",
+                    "adjustedFundingRateFloor": "-0.1",
+                }]
+            finally:
+                with guard:
+                    active -= 1
+
+        self.client.futures_funding_info = funding_info
+
+        def first_worker():
+            try:
+                self.adapter.get_funding_info()
+            except Exception as exc:
+                errors.append(exc)
+
+        def second_worker():
+            second_attempting.set()
+            try:
+                self.adapter.get_funding_info()
+            except Exception as exc:
+                errors.append(exc)
+
+        first = threading.Thread(target=first_worker)
+        first.start()
+        self.assertTrue(first_entered.wait(2))
+        second = threading.Thread(target=second_worker)
+        second.start()
+        self.assertTrue(second_attempting.wait(2))
+        self.assertFalse(second_entered.wait(0.2))
+        release_first.set()
+        first.join(3)
+        second.join(3)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(calls, 2)
+        self.assertEqual(maximum_active, 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], RateLimitError)
+        self.assertEqual(
+            self.adapter._funding_info_cache["BTCUSDT"]["funding_interval_hours"],
+            6,
+        )
+        state = self.health.snapshot("BTCUSDT")["channels"]["funding_info"]
+        self.assertEqual(state["consecutive_failures"], 0)
+    def test_http_rate_limits_are_not_retried_by_the_adapter(self):
+        class RateLimitError(RuntimeError):
+            def __init__(self, status_code):
+                super().__init__(f"HTTP {status_code} rate limited")
+                self.status_code = status_code
+                self.headers = {"Retry-After": "2"}
+
+        for status_code in (418, 429):
+            self.health = MarketDataHealth()
+            self.adapter = BinanceUsdMMarketData(self.client, self.health)
+            calls = []
+
+            def fail(symbol=None, status_code=status_code):
+                calls.append(symbol)
+                raise RateLimitError(status_code)
+
+            self.client.futures_mark_price = fail
+            with self.subTest(status_code=status_code), self.assertRaises(RateLimitError):
+                self.adapter.get_mark_price("BTCUSDT")
+            self.assertEqual(calls, ["BTCUSDT"])
+            state = self.health.snapshot("BTCUSDT")["channels"]["mark_price"]
+            self.assertEqual(state["consecutive_failures"], 1)
+
+    def test_rate_limit_refresh_does_not_fall_back_to_stale_funding_cache(self):
+        stale_cache = {"BTCUSDT": {"funding_interval_hours": 4}}
+        self.adapter._funding_info_cache = stale_cache.copy()
+        self.adapter._funding_info_loaded_at = datetime.now(timezone.utc) - timedelta(seconds=901)
+        calls = []
+
+        class RateLimitError(RuntimeError):
+            status_code = 429
+            headers = {"Retry-After": "3"}
+
+        def fail_funding_info():
+            calls.append("funding_info")
+            raise RateLimitError("HTTP 429 rate limited")
+
+        funding_calls = []
+        self.client.futures_funding_info = fail_funding_info
+        self.client.futures_funding_rate = lambda **kwargs: funding_calls.append(kwargs) or []
+        with self.assertRaises(RateLimitError):
+            self.adapter.get_funding_rate("BTCUSDT")
+        self.assertEqual(calls, ["funding_info"])
+        self.assertEqual(funding_calls, [])
+        self.assertEqual(self.adapter._funding_info_cache, stale_cache)
+        state = self.health.snapshot("BTCUSDT")["channels"]["funding_info"]
+        self.assertEqual(state["consecutive_failures"], 1)
     def test_market_data_failure_is_recorded_and_propagated(self):
         self.client.fail_mark = True
         with self.assertRaises(RuntimeError):
@@ -1275,6 +1541,107 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.adapter.get_order_book("BTCUSDT", limit=17)
 
+
+class PublicHttpTransportPolicyTests(unittest.TestCase):
+    class Raw:
+        def __init__(self, body):
+            self.body = body
+            self.read_args = None
+
+        def read(self, amount, decode_content=False):
+            self.read_args = (amount, decode_content)
+            return self.body[:amount]
+
+    class Response:
+        def __init__(self, body=b"{}", status=200, headers=None):
+            self.status_code = status
+            self.headers = headers or {}
+            self.raw = PublicHttpTransportPolicyTests.Raw(body)
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    def test_default_adapter_constructs_unauthenticated_client_and_closes_it(self):
+        captured = {}
+
+        class StubClient:
+            def __init__(self, api_key=None, api_secret=None, requests_params=None):
+                captured["api_key"] = api_key
+                captured["api_secret"] = api_secret
+                captured["requests_params"] = requests_params
+                captured["closed"] = False
+
+            def close_connection(self):
+                captured["closed"] = True
+
+        package = types.ModuleType("binance")
+        package.__path__ = []
+        client_module = types.ModuleType("binance.client")
+        client_module.Client = StubClient
+        with patch.dict(sys.modules, {"binance": package, "binance.client": client_module}):
+            adapter = BinanceUsdMMarketData()
+        self.assertIsNone(captured["api_key"])
+        self.assertIsNone(captured["api_secret"])
+        params = captured["requests_params"]
+        self.assertEqual(params["timeout"], (5, 10))
+        self.assertFalse(params["allow_redirects"])
+        self.assertTrue(params["verify"])
+        self.assertTrue(params["stream"])
+        self.assertIs(params["hooks"]["response"], _bounded_public_response)
+        adapter.close()
+        self.assertTrue(captured["closed"])
+    def test_default_client_policy_disables_redirects_and_bounds_timeouts(self):
+        params = _public_requests_params()
+        self.assertEqual(params["timeout"], (5, 10))
+        self.assertFalse(params["allow_redirects"])
+        self.assertTrue(params["verify"])
+        self.assertTrue(params["stream"])
+        self.assertIs(params["hooks"]["response"], _bounded_public_response)
+
+    def test_response_hook_caches_only_a_bounded_decoded_body(self):
+        response = self.Response(b"{\"ok\":true}")
+        with patch("elite_trader_v10.market_data.MAX_PUBLIC_RESPONSE_BYTES", 32):
+            returned = _bounded_public_response(response)
+        self.assertIs(returned, response)
+        self.assertEqual(response._content, b"{\"ok\":true}")
+        self.assertTrue(response._content_consumed)
+        self.assertEqual(response.raw.read_args, (33, True))
+        self.assertTrue(response.closed)
+
+    def test_redirect_responses_are_rejected_without_reading_body(self):
+        response = self.Response(b"redirect", status=302)
+        with self.assertRaisesRegex(ValueError, "redirects are not permitted"):
+            _bounded_public_response(response)
+        self.assertTrue(response.closed)
+        self.assertIsNone(response.raw.read_args)
+
+    def test_declared_oversized_response_is_rejected_before_body_read(self):
+        response = self.Response(b"ignored", headers={"Content-Length": "5"})
+        with patch("elite_trader_v10.market_data.MAX_PUBLIC_RESPONSE_BYTES", 4):
+            with self.assertRaisesRegex(ValueError, "exceeds the size limit"):
+                _bounded_public_response(response)
+        self.assertTrue(response.closed)
+        self.assertIsNone(response.raw.read_args)
+
+    def test_chunked_or_missing_length_body_is_still_hard_bounded(self):
+        response = self.Response(b"12345")
+        with patch("elite_trader_v10.market_data.MAX_PUBLIC_RESPONSE_BYTES", 4):
+            with self.assertRaisesRegex(ValueError, "exceeds the size limit"):
+                _bounded_public_response(response)
+        self.assertTrue(response.closed)
+        self.assertEqual(response.raw.read_args, (5, True))
+
+    def test_invalid_content_length_and_missing_stream_fail_closed(self):
+        invalid_length = self.Response(headers={"Content-Length": "not-a-number"})
+        with self.assertRaisesRegex(ValueError, "length is invalid"):
+            _bounded_public_response(invalid_length)
+        self.assertTrue(invalid_length.closed)
+        missing_stream = self.Response()
+        missing_stream.raw = None
+        with self.assertRaisesRegex(ValueError, "stream is unavailable"):
+            _bounded_public_response(missing_stream)
+        self.assertTrue(missing_stream.closed)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

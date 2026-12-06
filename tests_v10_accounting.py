@@ -79,6 +79,25 @@ class AccountingLedgerTests(unittest.TestCase):
             json.dumps(context, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
 
+    def test_concurrent_initialization_of_same_new_account_is_serialized(self):
+        path = os.path.join(self.temp.name, "concurrent-account-init.sqlite3")
+        worker_count = 8
+        barrier = threading.Barrier(worker_count)
+
+        def open_and_verify():
+            barrier.wait(timeout=5)
+            ledger = AccountingLedger(path, "concurrent-paper-account", "250")
+            try:
+                self.assertTrue(ledger.verify_integrity())
+                snapshot = ledger.snapshot({})
+                return snapshot["cash"], snapshot["initial_balance"]
+            finally:
+                ledger.close()
+
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            results = tuple(pool.map(lambda _: open_and_verify(), range(worker_count)))
+        self.assertEqual(results, (("250", "250"),) * worker_count)
+
     def test_executable_quantities_are_persisted_and_replayed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
@@ -1049,6 +1068,79 @@ class AccountingLedgerTests(unittest.TestCase):
             sqlite_decimal("0"),
         )
         self.assertEqual(str(event_pnl), "14.785")
+
+    def test_snapshot_uses_one_read_view_during_cross_connection_close(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="snapshot-race-open",
+            position_id="snapshot-race-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.1",
+        )
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        committed = []
+
+        def close_between_snapshot_queries(statement):
+            if (
+                not committed
+                and statement.lstrip().upper().startswith("SELECT")
+                and "FROM POSITIONS WHERE STATUS = 'OPEN'" in statement.upper()
+            ):
+                committed.append(writer.record_position_close(
+                    event_id="snapshot-race-close",
+                    position_id="snapshot-race-position",
+                    qty="1",
+                    exit_price="110",
+                    exit_fee="0.055",
+                ))
+
+        ledger._conn.set_trace_callback(close_between_snapshot_queries)
+        snapshot = ledger.snapshot({"BTCUSDT": "110"})
+        ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(committed, [True])
+        # The writer committed after the snapshot's account-state read. Both
+        # fields must nevertheless describe the same pre-close database view.
+        self.assertEqual(snapshot["cash"], "99.9")
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(len(snapshot["open_positions"]), 1)
+        self.assertEqual(writer.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_integrity_verification_uses_one_read_view_during_cross_connection_write(self):
+        ledger = self.make_ledger("100")
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        committed = []
+
+        def append_between_integrity_queries(statement):
+            normalized = statement.lstrip().upper()
+            if (
+                not committed
+                and normalized.startswith("SELECT VALUE FROM META")
+            ):
+                committed.append(writer.record_position_open(
+                    event_id="integrity-race-open",
+                    position_id="integrity-race-position",
+                    symbol="BTCUSDT",
+                    side="LONG",
+                    qty="1",
+                    entry_price="100",
+                    entry_fee="0.1",
+                ))
+
+        ledger._conn.set_trace_callback(append_between_integrity_queries)
+        result = ledger.verify_integrity()
+        ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(committed, [True])
+        self.assertTrue(result)
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 1)
+        self.assertTrue(writer.verify_integrity())
 
     def test_missing_mark_never_reports_complete_equity(self):
         ledger = self.make_ledger("100")
@@ -2839,6 +2931,121 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.latest_risk_state(), newest_state)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_risk_state_utc_day_cannot_become_unknown_without_timestamps(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-day-known-first", state=state
+        ))
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-day-known-second", state=state
+        ))
+
+        unknown_day = dict(state)
+        unknown_day["utc_day"] = None
+        with self.assertRaisesRegex(
+            LedgerValidationError, "UTC day cannot become unknown"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-day-becomes-unknown", state=unknown_day
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def remove_day(payload):
+            payload["state"]["utc_day"] = None
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-day-known-second", remove_day
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "UTC day cannot become unknown after being established"
+        ):
+            ledger.verify_integrity()
+    def test_risk_state_daily_baseline_cannot_change_without_timestamps(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-baseline-first", state=state
+        ))
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-baseline-second", state=state
+        ))
+
+        changed = dict(state)
+        changed["daily_start_equity"] = "90"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "daily baseline cannot change within a UTC day"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-baseline-changed", state=changed
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def change_daily_baseline(payload):
+            payload["state"]["daily_start_equity"] = "90"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-baseline-second", change_daily_baseline
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "daily baseline cannot change within a UTC day"
+        ):
+            ledger.verify_integrity()
+    def test_risk_state_without_timestamps_cannot_improve_equity(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        ledger.record_risk_state(event_id="risk-no-time-first", state=state)
+        ledger.record_risk_state(event_id="risk-no-time-second", state=state)
+
+        improved = dict(state)
+        improved["current_equity"] = "101"
+        improved["peak_equity"] = "101"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "same-timestamp risk-state equity cannot improve"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-no-time-improvement", state=improved
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def improve_equity(payload):
+            payload["state"]["current_equity"] = "101"
+            payload["state"]["peak_equity"] = "101"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-no-time-second", improve_equity
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "same-timestamp risk-state equity cannot improve"
+        ):
+            ledger.verify_integrity()
     def test_same_timestamp_risk_snapshots_cannot_improve_across_instances(self):
         ledger = self.make_ledger("100")
         timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)

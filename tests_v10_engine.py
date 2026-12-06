@@ -26,7 +26,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = os.path.join(self.temp.name, "paper-engine.sqlite3")
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
         self.execution = PaperExecutionSimulator(
             ExecutionConfig(
                 taker_fee_rate="0.0005",
@@ -656,7 +656,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("0.6"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now + timedelta(milliseconds=500),
+            fetched_at=self.now - timedelta(milliseconds=50),
         )
         class RefreshedRules:
             def get_all_symbol_rules(self):
@@ -4383,7 +4383,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         persisted = ledger.latest_risk_state()
         self.assertEqual(
             persisted["last_update_at"],
-            "2026-12-05T12:00:01.000000Z",
+            newest.isoformat(timespec="microseconds").replace("+00:00", "Z"),
         )
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)

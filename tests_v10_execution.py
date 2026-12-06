@@ -14,7 +14,7 @@ from elite_trader_v10.execution import (
 
 class PaperExecutionTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
 
     def make_book(self, bids=None, asks=None, captured_at=None):
         return OrderBookSnapshot(

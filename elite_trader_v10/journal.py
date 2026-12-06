@@ -10,10 +10,13 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
+import time
+import uuid
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
-JOURNAL_SCHEMA_VERSION = "1"
+JOURNAL_SCHEMA_VERSION = "2"
+_PREVIOUS_JOURNAL_SCHEMA_VERSION = "1"
 ZERO_HASH = "0" * 64
 VALID_EVENT_TYPES = frozenset({
     "SCAN_CYCLE", "MARKET_CONTEXT", "REGIME_ASSESSMENT",
@@ -128,16 +131,30 @@ class DecisionJournal:
             self.db_path, timeout=10.0, isolation_level=None, check_same_thread=False
         )
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA busy_timeout = 10000")
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA synchronous = FULL")
         try:
+            self._conn.execute("PRAGMA busy_timeout = 10000")
+            self._enable_wal()
+            self._conn.execute("PRAGMA synchronous = FULL")
             self._create_schema()
             self._ensure_journal()
             self.verify_integrity()
         except Exception:
             self._conn.close()
             raise
+
+    def _enable_wal(self) -> None:
+        # SQLite may return SQLITE_BUSY immediately when two fresh connections
+        # negotiate WAL mode concurrently, even with busy_timeout configured.
+        # Retry only that transient lock condition, with a bounded deadline.
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
 
     def _create_schema(self) -> None:
         with self._lock:
@@ -174,27 +191,72 @@ class DecisionJournal:
         return str(row["value"]) if row else None
 
     def _ensure_journal(self) -> None:
+        # Serialize first-open identity creation and schema migration across processes.
         with self._lock:
-            stored = self._meta("journal_id")
-            if stored is None:
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                stored = self._meta("journal_id")
+                if stored is None:
                     self._conn.execute(
                         "INSERT INTO journal_meta(key, value) VALUES('journal_id', ?)",
                         (self.journal_id,),
                     )
                     self._conn.execute(
+                        "INSERT INTO journal_meta(key, value) VALUES('journal_instance_id', ?)",
+                        (uuid.uuid4().hex,),
+                    )
+                    self._conn.execute(
                         "INSERT INTO journal_meta(key, value) VALUES('schema_version', ?)",
                         (JOURNAL_SCHEMA_VERSION,),
                     )
-                    self._conn.execute("COMMIT")
-                except Exception:
+                elif stored != self.journal_id:
+                    raise JournalIntegrityError("journal_id does not match existing database")
+                else:
+                    schema_version = self._meta("schema_version")
+                    if schema_version == _PREVIOUS_JOURNAL_SCHEMA_VERSION:
+                        # v1 journals had no per-database instance identity. Add it
+                        # transactionally without changing the event hash chain.
+                        if self._meta("journal_instance_id") is None:
+                            self._conn.execute(
+                                "INSERT INTO journal_meta(key, value) VALUES('journal_instance_id', ?)",
+                                (uuid.uuid4().hex,),
+                            )
+                        self._conn.execute(
+                            "UPDATE journal_meta SET value = ? WHERE key = 'schema_version'",
+                            (JOURNAL_SCHEMA_VERSION,),
+                        )
+                    elif schema_version != JOURNAL_SCHEMA_VERSION:
+                        raise JournalIntegrityError("unsupported decision journal schema version")
+                    elif self._meta("journal_instance_id") is None:
+                        raise JournalIntegrityError("journal instance identity is missing")
+                instance_id = self._meta("journal_instance_id")
+                if not isinstance(instance_id, str) or len(instance_id) != 32:
+                    raise JournalIntegrityError("journal instance identity is invalid")
+                try:
+                    int(instance_id, 16)
+                except ValueError as exc:
+                    raise JournalIntegrityError("journal instance identity is invalid") from exc
+                self._conn.execute("COMMIT")
+                self.journal_instance_id = instance_id
+            except Exception:
+                if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")
-                    raise
-            elif stored != self.journal_id:
-                raise JournalIntegrityError("journal_id does not match existing database")
-            elif self._meta("schema_version") != JOURNAL_SCHEMA_VERSION:
-                raise JournalIntegrityError("unsupported decision journal schema version")
+                raise
+    @contextmanager
+    def read_transaction(self):
+        """Hold one consistent SQLite read view across multiple journal queries."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     @contextmanager
     def _write_transaction(self):
@@ -233,6 +295,19 @@ class DecisionJournal:
         return self.append_batch((item,))[0]
 
     def append_batch(self, items: Iterable[JournalAppend]) -> tuple[JournalEvent, ...]:
+        return self.append_batch_guarded(items)
+
+    def append_batch_guarded(
+        self,
+        items: Iterable[JournalAppend],
+        guard: Optional[Callable[[tuple[JournalEvent, ...]], None]] = None,
+    ) -> tuple[JournalEvent, ...]:
+        """Atomically check the current journal view and append one batch.
+
+        The guard runs under the same SQLite write reservation as the append.
+        It must be fast, deterministic, and side-effect free; raising aborts
+        the entire operation. The SQLite connection is never exposed.
+        """
         entries = tuple(items)
         if not entries:
             raise JournalValidationError("append_batch requires at least one event")
@@ -241,6 +316,11 @@ class DecisionJournal:
             raise JournalValidationError("event IDs must be unique within an append batch")
         appended: list[JournalEvent] = []
         with self._write_transaction():
+            if guard is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM decision_events ORDER BY sequence"
+                ).fetchall()
+                guard(tuple(self._row_to_event(row) for row in rows))
             for item, (event_id, event_type, payload_json, occurred_at_ms) in zip(entries, normalized):
                 existing = self._conn.execute(
                     "SELECT * FROM decision_events WHERE event_id = ?", (event_id,)
@@ -274,7 +354,6 @@ class DecisionJournal:
                 ).fetchone()
                 appended.append(self._row_to_event(row))
         return tuple(appended)
-
     @staticmethod
     def _row_to_event(row: sqlite3.Row) -> JournalEvent:
         return JournalEvent(
@@ -333,6 +412,15 @@ class DecisionJournal:
                 seen_ids.add(str(row["event_id"]))
                 expected_sequence += 1
             return True
+
+    @property
+    def event_head_hash(self) -> str:
+        """Return the latest event hash from the caller's current read snapshot."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT event_hash FROM decision_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            return str(row["event_hash"]) if row is not None else ZERO_HASH
 
     @property
     def event_count(self) -> int:

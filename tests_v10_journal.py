@@ -1,5 +1,6 @@
 """Tests for the append-only hash-chained decision journal."""
 import tempfile
+import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -21,6 +22,91 @@ class DecisionJournalTests(unittest.TestCase):
         self.journal.close()
         self.temp.cleanup()
 
+    def test_guarded_append_serializes_cross_connection_pending_handoff_reservations(self):
+        first = DecisionJournal(self.path)
+        second = DecisionJournal(self.path)
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        barrier = __import__("threading").Barrier(2)
+        outcomes = []
+        outcomes_lock = __import__("threading").Lock()
+
+        def reserve(journal, event_id):
+            item = JournalAppend(
+                f"paper-request:{event_id}",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": event_id, "candidate_id": event_id},
+            )
+            barrier.wait(timeout=5)
+
+            def reject_if_pending(events):
+                requests = {
+                    event.payload.get("engine_event_id")
+                    for event in events
+                    if event.event_type == "PAPER_EXECUTION_REQUEST"
+                }
+                results = {
+                    event.payload.get("engine_event_id")
+                    for event in events
+                    if event.event_type == "PAPER_EXECUTION_RESULT"
+                }
+                if requests - results:
+                    raise JournalConflictError("pending handoff")
+
+            try:
+                journal.append_batch_guarded((item,), guard=reject_if_pending)
+                outcome = "reserved"
+            except JournalConflictError:
+                outcome = "blocked"
+            with outcomes_lock:
+                outcomes.append(outcome)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(reserve, first, "parallel-a"),
+                pool.submit(reserve, second, "parallel-b"),
+            ]
+            for future in futures:
+                future.result(timeout=10)
+        self.assertCountEqual(outcomes, ["reserved", "blocked"])
+        requests = [
+            event for event in first.read()
+            if event.event_type == "PAPER_EXECUTION_REQUEST"
+        ]
+        self.assertEqual(len(requests), 1)
+        self.assertTrue(first.verify_integrity())
+    def test_concurrent_initialization_of_same_new_database_is_serialized(self):
+        path = Path(self.temp.name) / "concurrent-init.sqlite3"
+        barrier = __import__("threading").Barrier(2)
+
+        def open_and_verify():
+            barrier.wait(timeout=5)
+            journal = DecisionJournal(path)
+            try:
+                return journal.verify_integrity(), journal.event_count, journal.journal_instance_id
+            finally:
+                journal.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = tuple(pool.map(lambda _: open_and_verify(), range(2)))
+        self.assertEqual(results[0][:2], (True, 0))
+        self.assertEqual(results[1][:2], (True, 0))
+        self.assertEqual(results[0][2], results[1][2])
+
+    def test_read_transaction_keeps_event_count_and_head_on_one_snapshot(self):
+        self.journal.append(JournalAppend("before-read", "SCAN_CYCLE", {"cycle": "before"}, 100))
+        writer = DecisionJournal(self.path)
+        self.addCleanup(writer.close)
+        with self.journal.read_transaction():
+            count_before = self.journal.event_count
+            head_before = self.journal.event_head_hash
+            writer.append(JournalAppend("during-read", "SCAN_CYCLE", {"cycle": "during"}, 200))
+            events_during = self.journal.read(after_sequence=0, limit=10000)
+            self.assertEqual(len(events_during), count_before)
+            self.assertEqual(self.journal.event_count, count_before)
+            self.assertEqual(self.journal.event_head_hash, head_before)
+        self.assertEqual(self.journal.event_count, count_before + 1)
+        self.assertNotEqual(self.journal.event_head_hash, head_before)
     def test_append_and_verify_hash_chain(self):
         first = self.journal.append(JournalAppend(
             "scan-1", "SCAN_CYCLE", {"cycle": "c1", "equity": Decimal("100.25")}, 1000
@@ -104,6 +190,40 @@ class DecisionJournalTests(unittest.TestCase):
         self.journal.close()
         self.journal = DecisionJournal(self.path)
         self.assertEqual(self.journal.event_count, 1)
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_journal_instance_identity_is_stable_across_reopen(self):
+        instance_id = self.journal.journal_instance_id
+        self.journal.append(JournalAppend("persist-instance", "SCAN_CYCLE", {"cycle": "x"}, 100))
+        self.journal.close()
+        self.journal = DecisionJournal(self.path)
+        self.assertEqual(self.journal.journal_instance_id, instance_id)
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_independent_journal_databases_have_distinct_instance_identity(self):
+        other = DecisionJournal(Path(self.temp.name) / "other.sqlite3")
+        self.addCleanup(other.close)
+        self.assertNotEqual(self.journal.journal_instance_id, other.journal_instance_id)
+
+    def test_schema_v1_migration_adds_instance_identity_without_rewriting_history(self):
+        original = self.journal.append(JournalAppend("legacy-v1-event", "SCAN_CYCLE", {"cycle": "legacy"}, 100))
+        self.journal.close()
+        conn = sqlite3.connect(self.path)
+        try:
+            conn.execute("DELETE FROM journal_meta WHERE key = 'journal_instance_id'")
+            conn.execute(
+                "UPDATE journal_meta SET value = '1' WHERE key = 'schema_version'"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        self.journal = DecisionJournal(self.path)
+        self.assertEqual(self.journal.journal_instance_id.__len__(), 32)
+        self.assertEqual(self.journal._meta("schema_version"), "2")
+        migrated = self.journal.read()
+        self.assertEqual(len(migrated), 1)
+        self.assertEqual(migrated[0].event_hash, original.event_hash)
         self.assertTrue(self.journal.verify_integrity())
 
     def test_wrong_journal_identity_fails_closed(self):

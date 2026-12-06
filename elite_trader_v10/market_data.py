@@ -9,9 +9,63 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import threading
 import math
+import re
 from typing import Any, Iterable, Mapping, Optional
 
 from .execution import MAX_MARK_BOOK_SKEW_MS, OrderBookSnapshot, SymbolTradingRules
+
+MAX_PUBLIC_RESPONSE_BYTES = 16 * 1024 * 1024
+PUBLIC_CONNECT_TIMEOUT_SECONDS = 5
+PUBLIC_READ_TIMEOUT_SECONDS = 10
+
+
+def _bounded_public_response(response: Any, *args: Any, **kwargs: Any) -> Any:
+    """Bound decoded response bytes before python-binance parses JSON."""
+    status = getattr(response, "status_code", None)
+    if isinstance(status, bool) or not isinstance(status, int):
+        response.close()
+        raise ValueError("public market-data response has an invalid status")
+    if 300 <= status < 400:
+        response.close()
+        raise ValueError("public market-data redirects are not permitted")
+    headers = getattr(response, "headers", {})
+    raw_length = headers.get("Content-Length") if hasattr(headers, "get") else None
+    if raw_length is not None:
+        try:
+            declared_length = int(raw_length)
+        except (TypeError, ValueError, OverflowError) as exc:
+            response.close()
+            raise ValueError("public market-data response length is invalid") from exc
+        if declared_length < 0 or declared_length > MAX_PUBLIC_RESPONSE_BYTES:
+            response.close()
+            raise ValueError("public market-data response exceeds the size limit")
+    raw = getattr(response, "raw", None)
+    if raw is None or not callable(getattr(raw, "read", None)):
+        response.close()
+        raise ValueError("public market-data response stream is unavailable")
+    try:
+        body = raw.read(MAX_PUBLIC_RESPONSE_BYTES + 1, decode_content=True)
+    except Exception:
+        response.close()
+        raise
+    if not isinstance(body, bytes) or len(body) > MAX_PUBLIC_RESPONSE_BYTES:
+        response.close()
+        raise ValueError("public market-data response exceeds the size limit")
+    response._content = body
+    response._content_consumed = True
+    response.close()
+    return response
+
+
+def _public_requests_params() -> dict[str, Any]:
+    """Transport policy for the default unauthenticated public-data client."""
+    return {
+        "timeout": (PUBLIC_CONNECT_TIMEOUT_SECONDS, PUBLIC_READ_TIMEOUT_SECONDS),
+        "allow_redirects": False,
+        "verify": True,
+        "stream": True,
+        "hooks": {"response": _bounded_public_response},
+    }
 
 
 def _decimal(value: Any, field: str) -> Decimal:
@@ -23,11 +77,55 @@ def _decimal(value: Any, field: str) -> Decimal:
         raise ValueError(f"{field} must be finite")
     return result
 
+MAX_EXPECTED_SYMBOLS = 2000
+MAX_SYMBOL_LENGTH = 32
+
+
+_SENSITIVE_ERROR_ASSIGNMENT = re.compile(
+    r"(?i)\b(api[_-]?key|secret|password|(?:access|refresh)?[_-]?token|authorization)\b\s*[:=]\s*[^\s,;]+"
+)
+_SENSITIVE_ERROR_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}")
+
+
+def _positive_finite_seconds(value: Any, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise ValueError(f"{field} must be a finite positive number")
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a finite positive number") from exc
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError(f"{field} must be a finite positive number")
+    return result
+
+
+def _safe_error_summary(error: Any) -> str:
+    try:
+        summary = str(error)
+    except Exception:
+        return "market-data request failed"
+    summary = "".join(
+        character if character.isprintable() else " "
+        for character in summary
+    )
+    summary = _SENSITIVE_ERROR_ASSIGNMENT.sub(
+        lambda match: f"{match.group(1)}=[REDACTED]", summary
+    )
+    summary = _SENSITIVE_ERROR_BEARER.sub("Bearer [REDACTED]", summary)
+    summary = summary[:240].strip()
+    return summary or "market-data request failed"
+
 def _normalize_symbol(value: Any) -> str:
-    """Validate and normalize a single USD-M symbol argument."""
+    """Validate and normalize a single ASCII USD-M symbol argument."""
     if not isinstance(value, str) or not value.strip():
         raise ValueError("symbol must be a non-empty string")
-    return value.strip().upper()
+    raw_symbol = value.strip()
+    if not raw_symbol.isascii():
+        raise ValueError("symbol must contain only ASCII letters and digits and be at most 32 characters")
+    symbol = raw_symbol.upper()
+    if len(symbol) > MAX_SYMBOL_LENGTH or not symbol.isalnum():
+        raise ValueError("symbol must contain only ASCII letters and digits and be at most 32 characters")
+    return symbol
 
 
 def _normalize_response_symbol(value: Any, field: str) -> str:
@@ -71,25 +169,28 @@ def _exchange_timestamp(value: Any, field: str) -> datetime:
 
 
 def _expected_symbol_set(values: Optional[Iterable[str]]) -> Optional[set[str]]:
-    """Normalize a caller-supplied symbol universe used to verify bulk coverage."""
+    """Normalize a bounded caller-supplied symbol universe used for bulk coverage."""
     if values is None:
         return None
     if isinstance(values, (str, bytes)):
         raise ValueError("expected_symbols must be an iterable of symbol strings")
     try:
-        supplied = list(values)
+        iterator = iter(values)
     except TypeError as exc:
         raise ValueError("expected_symbols must be an iterable of symbol strings") from exc
-    if not supplied:
-        raise ValueError("expected_symbols must not be empty")
     normalized: set[str] = set()
-    for value in supplied:
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError("expected_symbols must contain non-empty strings")
-        symbol = value.strip().upper()
+    for index, value in enumerate(iterator):
+        if index >= MAX_EXPECTED_SYMBOLS:
+            raise ValueError(f"expected_symbols cannot exceed {MAX_EXPECTED_SYMBOLS} entries")
+        try:
+            symbol = _normalize_symbol(value)
+        except ValueError as exc:
+            raise ValueError("expected_symbols must contain valid non-empty USD-M symbols") from exc
         if symbol in normalized:
             raise ValueError(f"duplicate expected symbol: {symbol}")
         normalized.add(symbol)
+    if not normalized:
+        raise ValueError("expected_symbols must not be empty")
     return normalized
 
 _SUPPORTED_KLINE_INTERVALS = {
@@ -176,20 +277,23 @@ class MarketDataHealth:
 
     def __init__(self, max_age_seconds: Optional[Mapping[str, float]] = None) -> None:
         self._max_age = dict(self.DEFAULT_MAX_AGE_SECONDS)
-        if max_age_seconds:
+        if max_age_seconds is not None:
+            if not isinstance(max_age_seconds, Mapping):
+                raise ValueError("max_age_seconds must be a channel-to-number mapping")
             for channel, seconds in max_age_seconds.items():
-                value = float(seconds)
-                if channel not in self._max_age or not math.isfinite(value) or value <= 0:
-                    raise ValueError(f"invalid freshness limit for {channel}")
-                self._max_age[channel] = value
+                if not isinstance(channel, str) or channel not in self._max_age:
+                    raise ValueError(f"invalid freshness channel: {channel}")
+                self._max_age[channel] = _positive_finite_seconds(
+                    seconds, f"freshness limit for {channel}"
+                )
         self._states: dict[tuple[str, str], dict[str, Any]] = {}
         self._lock = threading.RLock()
 
     @staticmethod
     def _key(channel: str, symbol: Optional[str]) -> tuple[str, str]:
-        if channel not in MarketDataHealth.DEFAULT_MAX_AGE_SECONDS:
+        if not isinstance(channel, str) or channel not in MarketDataHealth.DEFAULT_MAX_AGE_SECONDS:
             raise ValueError(f"unsupported market-data channel: {channel}")
-        return channel, str(symbol).upper() if symbol else "*"
+        return channel, "*" if symbol is None else _normalize_symbol(symbol)
 
     def record_success(
         self,
@@ -214,15 +318,15 @@ class MarketDataHealth:
         max_age_seconds: Optional[float] = None,
     ) -> bool:
         """Atomically accept a batch only if none of its timestamps regress."""
+        self._key(channel, None)
         if not isinstance(data_timestamps, Mapping) or not data_timestamps:
             raise ValueError("data_timestamps must be a non-empty mapping")
         now = _utc(at)
         freshness_limit = (
             self._max_age[channel]
-            if max_age_seconds is None else float(max_age_seconds)
+            if max_age_seconds is None
+            else _positive_finite_seconds(max_age_seconds, "max_age_seconds")
         )
-        if not math.isfinite(freshness_limit) or freshness_limit <= 0:
-            raise ValueError("max_age_seconds must be finite and positive")
         normalized: dict[tuple[str, str], Optional[datetime]] = {}
         for symbol, raw_data_at in data_timestamps.items():
             key = self._key(channel, symbol)
@@ -279,7 +383,32 @@ class MarketDataHealth:
             )
             state["failures"] += 1
             state["consecutive_failures"] += 1
-            state["last_error"] = str(error)[:240]
+            state["last_error"] = _safe_error_summary(error)
+
+    def _freshness_state_locked(
+        self, channel: str, symbol: Optional[str]
+    ) -> Optional[dict[str, Any]]:
+        key = (channel, str(symbol).upper() if symbol else "*")
+        exact = self._states.get(key)
+        if exact is not None and exact.get("last_success") is not None:
+            return exact
+        fallback = self._states.get((channel, "*"))
+        return fallback if fallback is not None else exact
+
+    def _is_fresh_locked(
+        self, channel: str, symbol: Optional[str], current: datetime
+    ) -> bool:
+        state = self._freshness_state_locked(channel, symbol)
+        last = (state.get("last_data_at") or state.get("last_success")) if state else None
+        if last is None:
+            return False
+        freshness_limit = (
+            state.get("freshness_limit")
+            if state and state.get("freshness_limit") is not None
+            else self._max_age[channel]
+        )
+        age = (current - last).total_seconds()
+        return 0 <= age <= freshness_limit
 
     def is_fresh(
         self,
@@ -287,66 +416,79 @@ class MarketDataHealth:
         symbol: Optional[str] = None,
         now: Optional[datetime] = None,
     ) -> bool:
+        current = _utc(now)
         key = self._key(channel, symbol)
         with self._lock:
-            state = self._states.get(key)
-            if not state or state.get("last_success") is None:
-                state = self._states.get((channel, "*"))
-            last = (state.get("last_data_at") or state.get("last_success")) if state else None
-            freshness_limit = (
-                state.get("freshness_limit") if state and state.get("freshness_limit") is not None
-                else self._max_age[channel]
-            )
-        if last is None:
-            return False
-        age = (_utc(now) - last).total_seconds()
-        return 0 <= age <= freshness_limit
+            return self._is_fresh_locked(channel, key[1] if key[1] != "*" else None, current)
 
     def can_open_new_entries(self, symbol: str, now: Optional[datetime] = None) -> bool:
-        return all(self.is_fresh(channel, symbol, now) for channel in self.ENTRY_REQUIRED)
-
-    def can_manage_position(self, symbol: str, now: Optional[datetime] = None) -> bool:
-        return all(self.is_fresh(channel, symbol, now) for channel in self.POSITION_REQUIRED)
-
-    def status(self, symbol: str, now: Optional[datetime] = None) -> str:
-        states = [
-            self.is_fresh(channel, symbol, now)
-            for channel in self.ENTRY_REQUIRED
-        ]
+        current = _utc(now)
+        normalized = _normalize_symbol(symbol)
         with self._lock:
-            recent_failures = any(
-                (
-                    self._states.get((channel, str(symbol).upper()))
-                    or self._states.get((channel, "*"))
-                    or {}
-                ).get("consecutive_failures", 0) > 0
+            return all(
+                self._is_fresh_locked(channel, normalized, current)
                 for channel in self.ENTRY_REQUIRED
             )
-        if all(states) and not recent_failures:
-            return "OK"
-        if any(states):
-            return "DEGRADED"
-        return "DISCONNECTED"
+
+    def can_manage_position(self, symbol: str, now: Optional[datetime] = None) -> bool:
+        current = _utc(now)
+        normalized = _normalize_symbol(symbol)
+        with self._lock:
+            return all(
+                self._is_fresh_locked(channel, normalized, current)
+                for channel in self.POSITION_REQUIRED
+            )
+
+    def _recent_failure_locked(self, channel: str, symbol: str) -> bool:
+        exact = self._states.get((channel, symbol))
+        selected = exact if exact is not None else self._states.get((channel, "*"))
+        return bool(selected and selected.get("consecutive_failures", 0) > 0)
+
+    def status(self, symbol: str, now: Optional[datetime] = None) -> str:
+        current = _utc(now)
+        normalized = _normalize_symbol(symbol)
+        with self._lock:
+            states = [
+                self._is_fresh_locked(channel, normalized, current)
+                for channel in self.ENTRY_REQUIRED
+            ]
+            recent_failures = any(
+                self._recent_failure_locked(channel, normalized)
+                for channel in self.ENTRY_REQUIRED
+            )
+            if all(states) and not recent_failures:
+                return "OK"
+            if any(states):
+                return "DEGRADED"
+            return "DISCONNECTED"
 
     def snapshot(self, symbol: str, now: Optional[datetime] = None) -> dict[str, Any]:
         current = _utc(now)
-        result: dict[str, Any] = {
-            "symbol": str(symbol).upper(),
-            "status": self.status(symbol, current),
-            "can_open_new_entries": self.can_open_new_entries(symbol, current),
-            "can_manage_position": self.can_manage_position(symbol, current),
-            "channels": {},
-        }
+        normalized = _normalize_symbol(symbol)
         with self._lock:
-            states = {}
+            channel_freshness = {
+                channel: self._is_fresh_locked(channel, normalized, current)
+                for channel in self.DEFAULT_MAX_AGE_SECONDS
+            }
+            recent_failures = any(
+                self._recent_failure_locked(channel, normalized)
+                for channel in self.ENTRY_REQUIRED
+            )
+            entry_states = [channel_freshness[channel] for channel in self.ENTRY_REQUIRED]
+            if all(entry_states) and not recent_failures:
+                status = "OK"
+            elif any(entry_states):
+                status = "DEGRADED"
+            else:
+                status = "DISCONNECTED"
+
+            channels: dict[str, Any] = {}
             for channel in self.DEFAULT_MAX_AGE_SECONDS:
-                exact = self._states.get((channel, str(symbol).upper()))
+                exact = self._states.get((channel, normalized))
                 fallback = self._states.get((channel, "*"))
                 if exact is not None and exact.get("last_success") is not None:
                     selected = exact
                 elif exact is not None and fallback is not None:
-                    # Freshness falls back to bulk state when the symbol has only failures;
-                    # retain that success timestamp while still exposing symbol failures.
                     selected = dict(fallback)
                     selected["failures"] = (
                         fallback.get("failures", 0) + exact.get("failures", 0)
@@ -355,24 +497,31 @@ class MarketDataHealth:
                     selected["last_error"] = exact.get("last_error") or fallback.get("last_error")
                 else:
                     selected = exact if exact is not None else fallback
-                states[channel] = dict(selected or {})
-        for channel, state in states.items():
-            last = state.get("last_success")
-            data_at = state.get("last_data_at")
-            freshness_timestamp = data_at or last
-            age = (current - freshness_timestamp).total_seconds() if freshness_timestamp else None
-            result["channels"][channel] = {
-                "last_success": last.isoformat() if last else None,
-                "last_data_at": data_at.isoformat() if data_at else None,
-                "age_seconds": age,
-                "freshness_limit_seconds": state.get("freshness_limit", self._max_age[channel]),
-                "fresh": self.is_fresh(channel, symbol, current),
-                "failures": state.get("failures", 0),
-                "consecutive_failures": state.get("consecutive_failures", 0),
-                "last_error": state.get("last_error"),
-            }
-        return result
+                state = dict(selected or {})
+                last = state.get("last_success")
+                data_at = state.get("last_data_at")
+                freshness_timestamp = data_at or last
+                age = (current - freshness_timestamp).total_seconds() if freshness_timestamp else None
+                channels[channel] = {
+                    "last_success": last.isoformat() if last else None,
+                    "last_data_at": data_at.isoformat() if data_at else None,
+                    "age_seconds": age,
+                    "freshness_limit_seconds": state.get("freshness_limit", self._max_age[channel]),
+                    "fresh": channel_freshness[channel],
+                    "failures": state.get("failures", 0),
+                    "consecutive_failures": state.get("consecutive_failures", 0),
+                    "last_error": state.get("last_error"),
+                }
 
+            return {
+                "symbol": normalized,
+                "status": status,
+                "can_open_new_entries": all(entry_states),
+                "can_manage_position": all(
+                    channel_freshness[channel] for channel in self.POSITION_REQUIRED
+                ),
+                "channels": channels,
+            }
 
 class BinanceUsdMMarketData:
     """Thin public-data adapter around python-binance's USD-M Futures client."""
@@ -387,12 +536,17 @@ class BinanceUsdMMarketData:
                 from binance.client import Client
             except ImportError as exc:
                 raise RuntimeError("python-binance is required for Binance market data") from exc
-            client = Client(requests_params={"timeout": 10})
+            client = Client(
+                api_key=None,
+                api_secret=None,
+                requests_params=_public_requests_params(),
+            )
         self.client = client
         self.health = health or MarketDataHealth()
         self._funding_info_cache: dict[str, dict[str, Any]] = {}
         self._funding_info_loaded_at: Optional[datetime] = None
         self._funding_info_lock = threading.RLock()
+        self._funding_info_refresh_lock = threading.Lock()
         self._funding_info_cache_ttl_seconds = 900.0
 
     def get_all_symbol_rules(
@@ -414,6 +568,8 @@ class BinanceUsdMMarketData:
             raw_symbols = response.get("symbols")
             if not isinstance(raw_symbols, list) or not raw_symbols:
                 raise ValueError("exchange-info symbols must be a non-empty list")
+            if len(raw_symbols) > MAX_EXPECTED_SYMBOLS:
+                raise ValueError("exchange-info symbol count exceeds the supported maximum")
 
             rules: dict[str, SymbolTradingRules] = {}
             seen_symbols: set[str] = set()
@@ -545,6 +701,8 @@ class BinanceUsdMMarketData:
                 response = [response]
             if not isinstance(response, (list, tuple)):
                 raise ValueError("bulk mark-price response must be a list of objects")
+            if len(response) > MAX_EXPECTED_SYMBOLS:
+                raise ValueError("bulk mark-price response exceeds the supported symbol count")
             result: dict[str, Decimal] = {}
             seen_symbols: set[str] = set()
             parsed_timestamps: dict[str, datetime] = {}
@@ -794,56 +952,70 @@ class BinanceUsdMMarketData:
             raise
 
     def get_funding_info(self) -> dict[str, dict[str, Any]]:
-        """Fetch funding interval/cap adjustments for symbols that have overrides."""
-        try:
-            response = self.client.futures_funding_info()
-            if not isinstance(response, list):
-                raise ValueError("funding-info response must be a list")
-            parsed: dict[str, dict[str, Any]] = {}
-            for item in response:
-                if not isinstance(item, Mapping):
-                    raise ValueError("funding-info item must be an object")
-                symbol = _normalize_response_symbol(
-                    item.get("symbol"), "funding-info response symbol"
+        """Fetch funding interval/cap adjustments under one serialized refresh."""
+        with self._funding_info_refresh_lock:
+            try:
+                funding_info_method = getattr(
+                    self.client, "futures_v1_get_funding_info", None
                 )
-                if symbol in parsed:
-                    raise ValueError("funding-info response contains duplicate symbols")
-                interval_hours = _integer_value(
-                    item.get("fundingIntervalHours"), "funding interval hours"
-                )
-                if not 1 <= interval_hours <= 24:
-                    raise ValueError("funding interval hours must be from 1 to 24")
-                cap = _decimal(
-                    item.get("adjustedFundingRateCap"), "adjusted funding rate cap"
-                )
-                floor = _decimal(
-                    item.get("adjustedFundingRateFloor"), "adjusted funding rate floor"
-                )
-                if cap <= 0 or floor >= 0 or floor >= cap:
-                    raise ValueError("funding-info cap/floor bounds are invalid")
-                if "disclaimer" in item and not isinstance(item["disclaimer"], bool):
-                    raise ValueError("funding-info disclaimer must be boolean")
-                parsed[symbol] = {
-                    "symbol": symbol,
-                    "funding_interval_hours": interval_hours,
-                    "adjusted_funding_rate_cap": cap,
-                    "adjusted_funding_rate_floor": floor,
-                    "disclaimer": item.get("disclaimer", False),
-                }
-            received_at = datetime.now(timezone.utc)
-            with self._funding_info_lock:
-                # Commit health and cache together: a rejected older receive timestamp
-                # must never replace a previously accepted funding-interval snapshot.
-                if not self.health.record_success(
-                    "funding_info", at=received_at, data_at=received_at
-                ):
-                    raise ValueError("out-of-order funding-info receive timestamp")
-                self._funding_info_cache = parsed
-                self._funding_info_loaded_at = received_at
-            return {symbol: dict(value) for symbol, value in parsed.items()}
-        except Exception as exc:
-            self.health.record_failure("funding_info", exc)
-            raise
+                if not callable(funding_info_method):
+                    funding_info_method = getattr(
+                        self.client, "futures_funding_info", None
+                    )
+                if not callable(funding_info_method):
+                    raise RuntimeError(
+                        "python-binance client lacks the public USD-M funding-info method"
+                    )
+                response = funding_info_method()
+                if not isinstance(response, list):
+                    raise ValueError("funding-info response must be a list")
+                if len(response) > MAX_EXPECTED_SYMBOLS:
+                    raise ValueError("funding-info response exceeds the supported symbol count")
+                parsed: dict[str, dict[str, Any]] = {}
+                for item in response:
+                    if not isinstance(item, Mapping):
+                        raise ValueError("funding-info item must be an object")
+                    symbol = _normalize_response_symbol(
+                        item.get("symbol"), "funding-info response symbol"
+                    )
+                    if symbol in parsed:
+                        raise ValueError("funding-info response contains duplicate symbols")
+                    interval_hours = _integer_value(
+                        item.get("fundingIntervalHours"), "funding interval hours"
+                    )
+                    if not 1 <= interval_hours <= 24:
+                        raise ValueError("funding interval hours must be from 1 to 24")
+                    cap = _decimal(
+                        item.get("adjustedFundingRateCap"), "adjusted funding rate cap"
+                    )
+                    floor = _decimal(
+                        item.get("adjustedFundingRateFloor"), "adjusted funding rate floor"
+                    )
+                    if cap <= 0 or floor >= 0 or floor >= cap:
+                        raise ValueError("funding-info cap/floor bounds are invalid")
+                    if "disclaimer" in item and not isinstance(item["disclaimer"], bool):
+                        raise ValueError("funding-info disclaimer must be boolean")
+                    parsed[symbol] = {
+                        "symbol": symbol,
+                        "funding_interval_hours": interval_hours,
+                        "adjusted_funding_rate_cap": cap,
+                        "adjusted_funding_rate_floor": floor,
+                        "disclaimer": item.get("disclaimer", False),
+                    }
+                received_at = datetime.now(timezone.utc)
+                with self._funding_info_lock:
+                    if not self.health.record_success(
+                        "funding_info", at=received_at, data_at=received_at
+                    ):
+                        raise ValueError("out-of-order funding-info receive timestamp")
+                    self._funding_info_cache = parsed
+                    self._funding_info_loaded_at = received_at
+                return {symbol: dict(value) for symbol, value in parsed.items()}
+            except Exception as exc:
+                # Record the failure before releasing the refresh lock. A later
+                # successful refresh then resets consecutive failures in order.
+                self.health.record_failure("funding_info", exc)
+                raise
 
     def _funding_interval_hours_for(self, symbol: str) -> int:
         now = datetime.now(timezone.utc)
@@ -936,6 +1108,8 @@ class BinanceUsdMMarketData:
             response = self.client.futures_funding_rate(**params)
             if not isinstance(response, list):
                 raise ValueError("funding-history response must be a list")
+            if len(response) > limit:
+                raise ValueError("funding-history response exceeds requested limit")
             events: list[dict[str, Any]] = []
             previous_time = None
             for item in response:
@@ -1031,6 +1205,8 @@ class BinanceUsdMMarketData:
             else:
                 if not isinstance(response, (list, tuple)) or not response:
                     raise RuntimeError("Binance returned no 24h ticker data")
+                if len(response) > MAX_EXPECTED_SYMBOLS:
+                    raise ValueError("bulk 24h ticker response exceeds the supported symbol count")
                 items = response
 
             validated: list[tuple[str, datetime]] = []

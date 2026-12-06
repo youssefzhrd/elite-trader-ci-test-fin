@@ -418,7 +418,11 @@ class PaperTradingEngine:
 
     @_engine_serialized
     def reset_emergency_stop(self, *, operator_approved: bool = False) -> dict[str, Any]:
-        """Explicitly reset a recovered emergency latch and persist it immediately."""
+        """Reset a recovered latch through the trusted local approval boundary.
+
+        The boolean approval flag is a caller assertion, not identity proof. This method
+        is intentionally not exposed through the read-only operator API.
+        """
         previous_state = self.risk.state_dict()
         try:
             self.risk.reset_emergency_stop(operator_approved=operator_approved)

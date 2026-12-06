@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import json
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -71,6 +72,8 @@ def _validate_risk_state_transition(
 
     previous_day_raw = previous.get("utc_day")
     incoming_day_raw = incoming.get("utc_day")
+    if previous_day_raw is not None and incoming_day_raw is None:
+        raise error_type("risk-state UTC day cannot become unknown after being established")
     if previous_day_raw is not None and incoming_day_raw is not None:
         try:
             previous_day = date.fromisoformat(str(previous_day_raw))
@@ -659,17 +662,46 @@ class AccountingLedger:
             check_same_thread=False,
         )
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.execute("PRAGMA busy_timeout = 10000")
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA synchronous = FULL")
         try:
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA busy_timeout = 10000")
+            self._enable_wal()
+            self._conn.execute("PRAGMA synchronous = FULL")
             self._create_schema()
             self._ensure_account(initial_balance)
             self.verify_integrity()
         except Exception:
             self._conn.close()
             raise
+
+    def _enable_wal(self) -> None:
+        # WAL mode negotiation can report SQLITE_BUSY immediately when multiple
+        # processes first open the same database; retry only this transient lock.
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+
+    @contextmanager
+    def read_transaction(self):
+        """Hold one consistent SQLite read view across multiple ledger queries."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     @contextmanager
     def atomic_write(self):
@@ -778,23 +810,28 @@ class AccountingLedger:
         )
 
     def _ensure_account(self, initial_balance: Any | None) -> None:
+        # Acquire the write reservation before reading account identity. Without
+        # this, two first-open connections can both observe an empty database
+        # and race to create the same account metadata and initialization event.
         with self._lock:
-            stored_account = self._meta("account_id")
-            if stored_account is None:
-                existing_events = self._conn.execute(
-                    "SELECT COUNT(*) AS n FROM ledger_events"
-                ).fetchone()["n"]
-                if existing_events:
-                    raise LedgerIntegrityError("Events exist but account metadata is missing")
-                if initial_balance is None:
-                    raise LedgerValidationError(
-                        "initial_balance is required when creating a new ledger"
-                    )
-                balance = _decimal(initial_balance, "initial_balance")
-                if balance <= 0:
-                    raise LedgerValidationError("initial_balance must be positive")
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                stored_account = self._meta("account_id")
+                if stored_account is None:
+                    existing_events = self._conn.execute(
+                        "SELECT COUNT(*) AS n FROM ledger_events"
+                    ).fetchone()["n"]
+                    if existing_events:
+                        raise LedgerIntegrityError(
+                            "Events exist but account metadata is missing"
+                        )
+                    if initial_balance is None:
+                        raise LedgerValidationError(
+                            "initial_balance is required when creating a new ledger"
+                        )
+                    balance = _decimal(initial_balance, "initial_balance")
+                    if balance <= 0:
+                        raise LedgerValidationError("initial_balance must be positive")
                     self._set_meta("account_id", self.account_id)
                     self._set_meta("initial_balance", _fmt(balance))
                     self._set_meta("schema_version", _SCHEMA_VERSION)
@@ -815,48 +852,55 @@ class AccountingLedger:
                         occurred_at=None,
                     )
                     self._conn.execute("COMMIT")
-                except Exception:
-                    self._conn.execute("ROLLBACK")
-                    raise
-                return
+                    return
 
-            if stored_account != self.account_id:
-                raise LedgerIntegrityError(
-                    f"Ledger belongs to account {stored_account!r}, not {self.account_id!r}"
-                )
-            stored_version = self._meta("schema_version")
-            if stored_version == "1":
-                columns = {
-                    str(row["name"])
-                    for row in self._conn.execute("PRAGMA table_info(positions)").fetchall()
-                }
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
-                    if "stop_price" not in columns:
-                        self._conn.execute("ALTER TABLE positions ADD COLUMN stop_price TEXT")
-                    if "stop_reason" not in columns:
-                        self._conn.execute("ALTER TABLE positions ADD COLUMN stop_reason TEXT")
-                    self._set_meta("schema_version", _SCHEMA_VERSION)
-                    self._conn.execute("COMMIT")
-                except Exception:
-                    self._conn.execute("ROLLBACK")
-                    raise
-            elif stored_version != _SCHEMA_VERSION:
-                raise LedgerIntegrityError("Unsupported accounting-ledger schema version")
-            stored_balance = _decimal(self._meta("initial_balance"), "stored initial_balance")
-            if initial_balance is not None:
-                requested = _decimal(initial_balance, "initial_balance")
-                if requested != stored_balance:
-                    raise LedgerValidationError(
-                        "Configured initial balance differs from the existing ledger; "
-                        "use an explicit migration, never silently reset the account"
+                if stored_account != self.account_id:
+                    raise LedgerIntegrityError(
+                        f"Ledger belongs to account {stored_account!r}, not {self.account_id!r}"
                     )
-            state = self._conn.execute(
-                "SELECT account_id FROM account_state WHERE account_id = ?",
-                (self.account_id,),
-            ).fetchone()
-            if state is None:
-                raise LedgerIntegrityError("Account projection is missing")
+                stored_version = self._meta("schema_version")
+                if stored_version == "1":
+                    columns = {
+                        str(row["name"])
+                        for row in self._conn.execute(
+                            "PRAGMA table_info(positions)"
+                        ).fetchall()
+                    }
+                    if "stop_price" not in columns:
+                        self._conn.execute(
+                            "ALTER TABLE positions ADD COLUMN stop_price TEXT"
+                        )
+                    if "stop_reason" not in columns:
+                        self._conn.execute(
+                            "ALTER TABLE positions ADD COLUMN stop_reason TEXT"
+                        )
+                    self._set_meta("schema_version", _SCHEMA_VERSION)
+                elif stored_version != _SCHEMA_VERSION:
+                    raise LedgerIntegrityError(
+                        "Unsupported accounting-ledger schema version"
+                    )
+
+                stored_balance = _decimal(
+                    self._meta("initial_balance"), "stored initial_balance"
+                )
+                if initial_balance is not None:
+                    requested = _decimal(initial_balance, "initial_balance")
+                    if requested != stored_balance:
+                        raise LedgerValidationError(
+                            "Configured initial balance differs from the existing ledger; "
+                            "use an explicit migration, never silently reset the account"
+                        )
+                state = self._conn.execute(
+                    "SELECT account_id FROM account_state WHERE account_id = ?",
+                    (self.account_id,),
+                ).fetchone()
+                if state is None:
+                    raise LedgerIntegrityError("Account projection is missing")
+                self._conn.execute("COMMIT")
+            except Exception:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     def _event_exists(self, event_id: str) -> bool:
         return self._conn.execute(
@@ -1607,7 +1651,11 @@ class AccountingLedger:
         occurred_at: Optional[str] = None,
         operator_approved: bool = False,
     ) -> bool:
-        """Append a durable risk snapshot; approval is recorded for emergency-latch resets."""
+        """Append a durable risk snapshot and record a trusted caller approval assertion.
+
+        The marker supports ledger replay; it is not cryptographic authentication or an
+        identity claim. Remote approval must be authenticated before reaching this API.
+        """
         if not isinstance(state, Mapping):
             raise LedgerValidationError("risk state must be a mapping")
         if not isinstance(operator_approved, bool):
@@ -1690,6 +1738,10 @@ class AccountingLedger:
                 if latest_row is not None:
                     latest_payload = json.loads(latest_row["payload_json"])
                     latest_state = latest_payload.get("state", {})
+                    previous_day_raw = (
+                        latest_state.get("utc_day") if isinstance(latest_state, dict) else None
+                    )
+                    incoming_day_raw = payload["state"].get("utc_day")
                     previous_raw = (
                         latest_state.get("last_update_at")
                         if isinstance(latest_state, dict) else None
@@ -1699,6 +1751,8 @@ class AccountingLedger:
                         raise LedgerValidationError(
                             "risk-state update timestamp cannot become unknown after being established"
                         )
+                    incoming_time: Optional[datetime] = None
+                    previous_time: Optional[datetime] = None
                     if incoming_raw is not None:
                         if not isinstance(incoming_raw, str):
                             raise LedgerValidationError(
@@ -1735,16 +1789,16 @@ class AccountingLedger:
                                 raise LedgerValidationError(
                                     "risk-state last_update_at cannot move backwards"
                                 )
-                        else:
-                            previous_time = None
-                        _validate_risk_state_transition(
-                            latest_state, payload["state"],
-                            error_type=LedgerValidationError,
-                            operator_approved=operator_approved,
-                            same_timestamp=(
-                                previous_time is not None and incoming_time == previous_time
-                            ),
-                        )
+                    _validate_risk_state_transition(
+                        latest_state, payload["state"],
+                        error_type=LedgerValidationError,
+                        operator_approved=operator_approved,
+                        same_timestamp=(
+                            (previous_time is None and incoming_time is None)
+                            or (previous_time is not None and incoming_time is not None
+                                and incoming_time == previous_time)
+                        ),
+                    )
 
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
@@ -2297,13 +2351,26 @@ class AccountingLedger:
                 raise LedgerValidationError(f"mark price for {symbol} must be positive")
 
         with self._lock:
-            state = self._conn.execute(
-                "SELECT * FROM account_state WHERE account_id = ?",
-                (self.account_id,),
-            ).fetchone()
-            rows = self._conn.execute(
-                "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
-            ).fetchall()
+            # The account summary and open-position projection must come from
+            # one SQLite read snapshot. In autocommit mode, a second process
+            # could commit between these SELECTs and produce a mixed-time view.
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                state = self._conn.execute(
+                    "SELECT * FROM account_state WHERE account_id = ?",
+                    (self.account_id,),
+                ).fetchone()
+                rows = self._conn.execute(
+                    "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
+                ).fetchall()
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
         initial = _decimal(state["initial_balance"], "initial_balance")
         cash = _decimal(state["cash"], "cash")
@@ -2441,6 +2508,15 @@ class AccountingLedger:
             "event_hash": str(row["event_hash"]),
         }
 
+    @property
+    def event_head_hash(self) -> str:
+        """Return the latest event hash from the caller's current read snapshot."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            return str(row["event_hash"]) if row is not None else _ZERO_HASH
+
     def events(self) -> list[dict[str, Any]]:
         """Return a read-only copy of the ordered event stream."""
         with self._lock:
@@ -2525,7 +2601,23 @@ class AccountingLedger:
         return remaining if side == "LONG" else -remaining
 
     def verify_integrity(self) -> bool:
-        """Verify the hash chain and replay both account and position projections."""
+        """Verify events and projections against one consistent SQLite read view."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                result = self._verify_integrity_locked()
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+                return result
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    def _verify_integrity_locked(self) -> bool:
+        """Replay the event chain and compare every projection within the caller's read view."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM ledger_events ORDER BY sequence"
@@ -2927,6 +3019,7 @@ class AccountingLedger:
                             state, risk_policy_config, LedgerIntegrityError
                         )
                     raw_day = state.get("utc_day")
+
                     if raw_day is not None:
                         try:
                             date.fromisoformat(str(raw_day))
@@ -2957,14 +3050,16 @@ class AccountingLedger:
                         raise LedgerIntegrityError(
                             "Risk-state timestamps moved backwards during replay"
                         )
-                    if parsed_last_update is not None and previous_risk_state is not None:
+                    if previous_risk_state is not None:
                         _validate_risk_state_transition(
                             previous_risk_state, state,
                             error_type=LedgerIntegrityError,
                             operator_approved=operator_approved,
                             same_timestamp=(
-                                previous_risk_state_update_at is not None
-                                and parsed_last_update == previous_risk_state_update_at
+                                (previous_risk_state_update_at is None and parsed_last_update is None)
+                                or (previous_risk_state_update_at is not None
+                                    and parsed_last_update is not None
+                                    and parsed_last_update == previous_risk_state_update_at)
                             ),
                         )
                     if parsed_last_update is not None:
