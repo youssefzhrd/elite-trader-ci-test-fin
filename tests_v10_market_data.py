@@ -301,6 +301,30 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
                 self.adapter.get_order_book(symbol)
         self.assertEqual(calls, [])
 
+    def test_bulk_response_collections_are_bounded_before_item_parsing(self):
+        oversized = [{} for _ in range(2001)]
+        self.client.futures_exchange_info = lambda: {
+            "serverTime": self.client.now_ms, "symbols": oversized
+        }
+        with self.assertRaisesRegex(ValueError, "symbol count exceeds"):
+            self.adapter.get_all_symbol_rules()
+        self.client.futures_mark_price = lambda: oversized
+        with self.assertRaisesRegex(ValueError, "mark-price response exceeds"):
+            self.adapter.get_mark_prices()
+        self.client.futures_funding_info = lambda: oversized
+        with self.assertRaisesRegex(ValueError, "funding-info response exceeds"):
+            self.adapter.get_funding_info()
+        self.client.futures_ticker = lambda: oversized
+        with self.assertRaisesRegex(ValueError, "ticker response exceeds"):
+            self.adapter.get_24h_ticker()
+
+    def test_funding_history_response_cannot_exceed_requested_limit(self):
+        self.client.futures_funding_info = lambda: []
+        self.client.futures_funding_rate = lambda symbol, limit: [
+            {"symbol": symbol}, {"symbol": symbol}
+        ]
+        with self.assertRaisesRegex(ValueError, "funding-history response exceeds requested limit"):
+            self.adapter.get_funding_history("BTCUSDT", limit=1)
     def test_expected_symbol_universe_is_bounded_without_materializing_iterables(self):
         calls = []
         self.client.futures_mark_price = lambda: calls.append("called") or []
