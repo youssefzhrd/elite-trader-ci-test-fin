@@ -9,7 +9,7 @@ from types import MappingProxyType
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.execution import ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator
-from elite_trader_v10.handoff import PaperCandidateExecutor, PaperHandoffJournalError
+from elite_trader_v10.handoff import PaperCandidateExecutor, PaperHandoffError, PaperHandoffJournalError
 from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.strategies import StrategyEvaluator, StrategyRegistry
@@ -230,6 +230,38 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(second.journal_status, "ALREADY_JOURNALED")
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
+
+    def test_reconciliation_rejects_ledger_event_id_collision(self):
+        event_id = "cross-store-event-collision"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": "expected-candidate",
+                "position_id": "expected-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        self.ledger.record_position_open(
+            event_id=event_id,
+            position_id="different-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.1",
+            entry_price="100",
+        )
+        executor = PaperCandidateExecutor(self.journal)
+        self.assertTrue(executor.reconciliation_required)
+
+        with self.assertRaisesRegex(PaperHandoffError, "position_id"):
+            executor.reconcile_pending(self.engine)
+
+        self.assertTrue(executor.reconciliation_required)
+        self.assertIsNone(self.journal.read()[-1].event_id == f"paper-result:{event_id}" and self.journal.read()[-1])
+        self.assertTrue(self.journal.verify_integrity())
+        self.assertTrue(self.ledger.verify_integrity())
 
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
