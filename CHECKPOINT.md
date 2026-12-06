@@ -1,6 +1,6 @@
 # Elite Trader v10 — Session Checkpoint
 
-Checkpoint refreshed: 2026-12-05
+Checkpoint refreshed: 2026-12-06
 
 ## Non-negotiable collaboration instruction
 **Do not ask the user to say “next” or “continue.”** Work continuously through the agreed roadmap:
@@ -15,7 +15,7 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Source of truth and safety
 - Public repository only: https://github.com/youssefzhrd/elite-trader-ci-test-fin
-- Branch: `main`
+- Active engineering branch: `elite-trader-v10-public-continuation` (PR #4 targeting `main`; keep the PR draft and do not merge).
 - SHA-1 repository; do not switch to the SHA-256 test repository or private `elite-trader` repository.
 - This is an isolated v10 paper-core CI mirror, not the complete Elite Trader application.
 - Paper execution only. Public market data only. No API keys and no real orders.
@@ -1150,5 +1150,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Added regression tests for GET serialization, forbidden POST, unknown routes, and immutable headers.
 - Implementation commit: `2fd6a8e55c91305de38938fbd56e02836aaabe45`.
 - Regression-test commit: `e7c184144f9f67a34dca674e7c7d733059d7a0bf`.
-- CI run for the latest test commit had not yet appeared at checkpoint time; verify it before treating this change as validated.
+- Initial API-route CI status was subsequently superseded by the current continuation entry below; use the newest run listed there.
 - Next: inspect the API adapter for route canonicalization and future host integration constraints, then define the authenticated transport contract without enabling a listener. Keep the product paper-only and feature-branch-only.
+
+
+## Continuation checkpoint — explicit dashboard access gate — 2026-12-06
+- Corrected this checkpoint's source-of-truth branch: all active work is on `elite-trader-v10-public-continuation`, not `main`. Public repository remains `youssefzhrd/elite-trader-ci-test-fin`; PR #4 remains open and draft. Main is unchanged.
+- Confirmed CI for the initial dashboard API implementation and regression tests: runs `47590472891` and `47590482928` both completed successfully on Python 3.12 and 3.15. Each job completed compilation, the isolated paper-core unit suite, and 25/25 concurrency stress iterations.
+- API implementation commit: `2fd6a8e55c91305de38938fbd56e02836aaabe45`; initial API route tests: `e7c184144f9f67a34dca674e7c7d733059d7a0bf`; checkpoint commit at that point: `28fc96e8f093e133fbad60796e67e280ee7be87b`.
+- Added an explicit fail-closed `access_granted` gate to `handle_dashboard_request()`. It defaults to false and returns 401 without serializing the dashboard snapshot. A future host must authenticate and authorize the paired device and enforce origin policy and secure transport before passing true. The boolean is only a host authorization decision, not an authentication mechanism.
+- Added tests for unauthorized access, explicit boolean grant, query-string rejection, trailing slash, duplicate slash, and percent-encoded route lookalikes. Exact canonical path matching remains intentional; noncanonical paths return 404. No listener or network transport has been added.
+- Access-gate implementation commit: `f9cf8abfb8bcc4000a264168add24f70ccabde4e`; regression-test commit: `d7ae066142d6f4b7561422345fa92f43a6e1c706`.
+- CI run `47590767609` was queued for the implementation commit when this checkpoint was written. The test commit's CI run had not yet appeared. Recheck the newest branch HEAD and both Python jobs before treating this access-gate change as validated.
+- Package audit found no existing authentication, pairing, session, or transport-security module in this isolated public mirror. Do not invent a fake cryptographic security layer or open a listener. Next task: specify and test a host-facing authorization contract with explicit device identity, read-only scope, session expiry/revocation expectations, and fail-closed behavior; only implement cryptographic pairing/session primitives after selecting and validating a concrete design. Preserve paper-only and feature-branch-only rules.
