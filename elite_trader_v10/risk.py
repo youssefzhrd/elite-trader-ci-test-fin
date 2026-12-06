@@ -236,7 +236,11 @@ class RiskGovernor:
             )
 
     def reset_emergency_stop(self, *, operator_approved: bool = False) -> None:
-        """Require explicit operator approval and recovery above the latch threshold."""
+        """Require a trusted in-process approval assertion and recovery above threshold.
+
+        `operator_approved` is not authentication or proof of operator identity. A future
+        remote host must validate an authenticated approval before calling this method.
+        """
         with self._lock:
             if operator_approved is not True:
                 raise PermissionError("Emergency-stop reset requires explicit operator approval")
