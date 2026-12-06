@@ -85,9 +85,11 @@ class AccountingLedgerTests(unittest.TestCase):
             "asks": [{"price": "100.05", "quantity": "20"}],
         }
         return context
-    def _execution_order_fill(self, side, quantity="1"):
+    def _execution_order_fill(self, side, quantity="1", price=None):
         qty = Decimal(quantity)
-        price = Decimal("100.05") if side == "BUY" else Decimal("99.95")
+        price = Decimal(price) if price is not None else (
+            Decimal("100.05") if side == "BUY" else Decimal("99.95")
+        )
         notional = price * qty
         fee = notional * Decimal("0.0005")
         return [{
