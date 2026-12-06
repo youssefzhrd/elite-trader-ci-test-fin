@@ -3213,7 +3213,7 @@ class AccountingLedger:
                         entry_price=entry_price, entry_fee=fee,
                         execution_context=execution_context,
                         trusted_risk_config=risk_policy_config,
-                        trusted_risk_state=risk_state,
+                        trusted_risk_state=previous_risk_state,
                         error_type=LedgerIntegrityError,
                     )
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
