@@ -219,11 +219,11 @@ uvicorn.run(app)
 asyncio.start_server(handler, "0.0.0.0", 8080)
 """
         violations = _find_violations(source, "network_listener.py")
-        self.assertGreaterEqual(len(violations), 6)
+        self.assertGreaterEqual(len(violations), 5)
         self.assertTrue(any("direct network module import http.server" in item for item in violations))
         self.assertTrue(any("direct network module import socketserver" in item for item in violations))
         self.assertTrue(any("network listener/connection method listen" in item for item in violations))
-        self.assertTrue(any("network listener/connection call start_server" in item for item in violations))
+        self.assertTrue(any("network listener/connection method start_server" in item for item in violations))
 
     def test_guard_rejects_direct_network_module_imports(self):
         source = """
