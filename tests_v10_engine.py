@@ -4383,7 +4383,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         persisted = ledger.latest_risk_state()
         self.assertEqual(
             persisted["last_update_at"],
-            "2026-12-05T12:00:01.000000Z",
+            newest.isoformat(timespec="microseconds").replace("+00:00", "Z"),
         )
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
