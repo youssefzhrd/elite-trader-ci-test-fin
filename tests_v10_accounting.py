@@ -79,6 +79,24 @@ class AccountingLedgerTests(unittest.TestCase):
             json.dumps(context, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
 
+    def test_concurrent_initialization_of_same_new_account_is_serialized(self):
+        path = os.path.join(self.temp.name, "concurrent-account-init.sqlite3")
+        barrier = threading.Barrier(2)
+
+        def open_and_verify():
+            barrier.wait(timeout=5)
+            ledger = AccountingLedger(path, "concurrent-paper-account", "250")
+            try:
+                self.assertTrue(ledger.verify_integrity())
+                snapshot = ledger.snapshot({})
+                return snapshot["cash"], snapshot["initial_balance"]
+            finally:
+                ledger.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = tuple(pool.map(lambda _: open_and_verify(), range(2)))
+        self.assertEqual(results, (("250", "250"), ("250", "250")))
+
     def test_executable_quantities_are_persisted_and_replayed(self):
         ledger = self.make_ledger("100")
         ledger.record_position_open(
