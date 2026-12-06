@@ -389,6 +389,37 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(retry.journal_status, "ALREADY_JOURNALED")
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_exception_after_ledger_commit_is_reconciled_as_accepted(self):
+        original_open = self.engine.open_position
+
+        def commit_then_raise(**kwargs):
+            result = original_open(**kwargs)
+            self.assertTrue(result.accepted)
+            raise RuntimeError("simulated crash after ledger commit")
+
+        self.engine.open_position = commit_then_raise
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="commit-then-raise", position_id="commit-then-raise-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "PAPER_ENGINE_OUTCOME_INDETERMINATE")
+        self.assertTrue(result.reconciliation_required)
+        self.assertEqual(result.journal_status, "RECONCILIATION_REQUIRED")
+        event_ids = [event.event_id for event in self.journal.read()]
+        self.assertIn("paper-request:commit-then-raise", event_ids)
+        self.assertNotIn("paper-result:commit-then-raise", event_ids)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
+
+        self.engine.open_position = original_open
+        reconciled = self.executor.reconcile_pending(self.engine)
+        self.assertEqual(reconciled[0]["status"], "LEDGER_EVENT_FOUND")
+        self.assertTrue(reconciled[0]["accepted"])
+        self.assertFalse(self.executor.reconciliation_required)
+        results = [event for event in self.journal.read() if event.event_id == "paper-result:commit-then-raise"]
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0].payload["accepted"])
     def test_reconciliation_status_refreshes_external_pending_request(self):
         self.assertFalse(self.executor.reconciliation_required)
         event_id = "external-status-refresh"
