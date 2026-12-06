@@ -2357,6 +2357,39 @@ class PaperTradingEngineTests(unittest.TestCase):
                 self.execution,
             )
 
+    def test_new_entry_cannot_reuse_same_captured_book_side(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor(RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.10",
+            max_portfolio_stop_risk_pct="0.50",
+            max_daily_loss_pct="0.50",
+            emergency_drawdown_pct="0.90",
+            max_leverage="10",
+            min_notional="5",
+            max_daily_trades=0,
+            max_same_symbol=0,
+            correlation_limit=0,
+        ))
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        captured_book = self.make_book()
+        first = engine.open_position(
+            event_id="same-book-entry-first",
+            position_id="same-book-position-first",
+            book=captured_book, side="LONG", stop_price="98",
+            market_data_fresh=True, requested_notional="100", at=self.now,
+        )
+        self.assertTrue(first.accepted, first.reason)
+        second = engine.open_position(
+            event_id="same-book-entry-second",
+            position_id="same-book-position-second",
+            book=captured_book, side="LONG", stop_price="98",
+            market_data_fresh=True, requested_notional="100", at=self.now,
+        )
+        self.assertFalse(second.accepted)
+        self.assertIn("captured order-book side was already used", second.reason)
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
     def test_engine_sizes_executes_and_records_a_fee_aware_entry(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
