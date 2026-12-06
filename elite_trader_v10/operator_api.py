@@ -234,7 +234,7 @@ def snapshot_to_dict(snapshot: OperatorDashboardSnapshot) -> dict[str, Any]:
             {
                 "candidate_id": _safe_text(item.candidate_id, "candidate_id", optional=True),
                 "evaluation_id": _safe_text(item.evaluation_id, "evaluation_id"),
-                "symbol": item.symbol,
+                "symbol": _safe_text(item.symbol, "symbol", max_length=32),
                 "timeframe": _safe_text(item.timeframe, "timeframe", max_length=16),
                 "strategy_id": _safe_text(item.strategy_id, "strategy_id"),
                 "strategy_family": _safe_text(item.strategy_family, "strategy_family", max_length=64),
