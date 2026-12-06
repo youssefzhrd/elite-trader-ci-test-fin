@@ -214,7 +214,7 @@ class DashboardAccessGrant:
             return False
         if not self.issued_at_ms <= now_ms < self.expires_at_ms:
             return False
-        return "dashboard:read" in self.scopes
+        return self.scopes == frozenset({"dashboard:read"})
 
 
 @dataclass(frozen=True)
