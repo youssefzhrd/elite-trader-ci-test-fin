@@ -65,7 +65,20 @@ class PaperCandidateExecutor:
         for event in self._all_events():
             payload = event.payload
             if event.event_type == "PAPER_EXECUTION_REQUEST":
-                requests.add(str(payload.get("engine_event_id", "")))
+                engine_event_id = payload.get("engine_event_id")
+                if (
+                    not isinstance(engine_event_id, str)
+                    or not engine_event_id.strip()
+                    or event.event_id != f"paper-request:{engine_event_id}"
+                ):
+                    raise PaperHandoffError(
+                        "durable handoff request has an invalid engine event identity"
+                    )
+                if engine_event_id in requests:
+                    raise PaperHandoffError(
+                        "multiple durable handoff requests reuse one engine event ID"
+                    )
+                requests.add(engine_event_id)
             elif event.event_type == "PAPER_EXECUTION_RESULT":
                 engine_event_id = str(payload.get("engine_event_id", ""))
                 if event.event_id == f"paper-result:{engine_event_id}":
