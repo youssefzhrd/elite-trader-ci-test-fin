@@ -16,6 +16,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from pathlib import Path
 from typing import Any, Mapping, Optional
+from .risk import OpenPositionRisk, RiskConfig, RiskGovernor
 
 
 _ZERO_HASH = "0" * 64
@@ -807,6 +808,159 @@ def _utc_iso(value: Optional[str] = None) -> str:
         raise LedgerValidationError("occurred_at must include an explicit timezone")
     return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
+
+def _normalize_risk_decision_context(
+    value: Any,
+    *,
+    symbol: str,
+    side: str,
+    stop_price: Optional[Decimal],
+    requested_qty: Decimal,
+    requested_notional: Optional[Decimal],
+    entry_price: Decimal,
+    entry_fee: Decimal,
+    execution_context: Optional[Mapping[str, Any]],
+    error_type: type[Exception] = LedgerValidationError,
+) -> Optional[dict[str, Any]]:
+    """Recompute and verify the exact risk decision that authorized an entry."""
+    model_version = execution_context.get("model_version") if isinstance(execution_context, Mapping) else None
+    if value is None:
+        if model_version == "paper-depth-v3":
+            raise error_type("paper-depth-v3 entry requires risk decision evidence")
+        return None
+    if not isinstance(value, dict) or set(value) != {"version", "config", "state", "inputs", "decision"}:
+        raise error_type("risk decision evidence has an invalid shape")
+    if value.get("version") != "risk-decision-v1":
+        raise error_type("risk decision evidence version is unsupported")
+    if model_version == "paper-depth-v3" and execution_context.get("market_snapshot") is None:
+        raise error_type("risk decision evidence requires a captured market snapshot")
+    if stop_price is None:
+        raise error_type("risk decision evidence requires an initial protective stop")
+
+    config_data = value.get("config")
+    expected_config_keys = {
+        "initial_balance", "risk_per_trade_pct", "max_portfolio_stop_risk_pct",
+        "max_daily_loss_pct", "emergency_drawdown_pct", "max_leverage",
+        "min_notional", "max_daily_trades", "max_same_symbol", "correlation_limit",
+    }
+    state_data = value.get("state")
+    expected_state_keys = {
+        "current_equity", "peak_equity", "daily_start_equity", "utc_day",
+        "last_update_at", "emergency_stop_latched", "daily_loss_paused",
+    }
+    inputs = value.get("inputs")
+    expected_input_keys = {
+        "equity", "open_positions", "requested_notional",
+        "estimated_entry_fee_rate", "estimated_exit_fee_rate",
+        "daily_trade_count", "same_symbol_open_count", "correlated_open_count", "at",
+    }
+    stored_decision = value.get("decision")
+    expected_decision_keys = {
+        "approved", "reason", "symbol", "side", "notional_usdt", "quantity",
+        "stop_risk_usdt", "estimated_cost_usdt", "total_risk_usdt", "leverage",
+        "per_trade_budget_usdt", "portfolio_remaining_risk_usdt", "capped",
+    }
+    if not isinstance(config_data, dict) or set(config_data) != expected_config_keys:
+        raise error_type("risk decision configuration is incomplete or contains unknown fields")
+    if not isinstance(state_data, dict) or set(state_data) != expected_state_keys:
+        raise error_type("risk decision state is incomplete or contains unknown fields")
+    if not isinstance(inputs, dict) or set(inputs) != expected_input_keys:
+        raise error_type("risk decision inputs are incomplete or contain unknown fields")
+    if not isinstance(stored_decision, dict) or set(stored_decision) != expected_decision_keys:
+        raise error_type("risk decision output is incomplete or contains unknown fields")
+
+    try:
+        config = RiskConfig(**config_data)
+        governor = RiskGovernor(config)
+        governor.restore_state(state_data)
+        raw_open_positions = inputs["open_positions"]
+        if not isinstance(raw_open_positions, list) or len(raw_open_positions) > 10000:
+            raise ValueError("open-position risk inputs are invalid")
+        open_positions: list[OpenPositionRisk] = []
+        for item in raw_open_positions:
+            if not isinstance(item, dict) or set(item) != {"symbol", "risk_usdt", "notional_usdt"}:
+                raise ValueError("open-position risk input has an invalid shape")
+            open_positions.append(OpenPositionRisk(**item))
+        raw_at = inputs["at"]
+        if not isinstance(raw_at, str):
+            raise ValueError("risk decision timestamp is missing")
+        decision_at = datetime.fromisoformat(raw_at.replace("Z", "+00:00"))
+        if decision_at.tzinfo is None or decision_at.utcoffset() is None:
+            raise ValueError("risk decision timestamp must be timezone-aware")
+        input_equity = _decimal(inputs["equity"], "risk decision equity")
+        if input_equity != governor.current_equity:
+            raise ValueError("risk decision equity does not match its persisted state")
+        input_requested_notional = (
+            None if inputs["requested_notional"] is None
+            else _decimal(inputs["requested_notional"], "risk requested notional")
+        )
+        if input_requested_notional != requested_notional:
+            raise ValueError("risk requested notional does not match the position event")
+        entry_fee_rate = _decimal(inputs["estimated_entry_fee_rate"], "risk entry fee rate")
+        exit_fee_rate = _decimal(inputs["estimated_exit_fee_rate"], "risk exit fee rate")
+        if execution_context is None or "market_snapshot" not in execution_context:
+            raise ValueError("risk decision is missing its captured market reference")
+        snapshot = execution_context["market_snapshot"]
+        reference_entry = _decimal(
+            snapshot["asks"][0]["price"] if side == "LONG" else snapshot["bids"][0]["price"],
+            "risk reference entry price",
+        )
+        decision = governor.approve_entry(
+            symbol=symbol, side=side, entry_price=reference_entry, stop_price=stop_price,
+            equity=input_equity, open_positions=open_positions,
+            requested_notional=input_requested_notional,
+            estimated_entry_fee_rate=entry_fee_rate,
+            estimated_exit_fee_rate=exit_fee_rate,
+            daily_trade_count=inputs["daily_trade_count"],
+            same_symbol_open_count=inputs["same_symbol_open_count"],
+            correlated_open_count=inputs["correlated_open_count"],
+            at=decision_at,
+        )
+    except (TypeError, ValueError, KeyError) as exc:
+        raise error_type(f"risk decision evidence cannot be reproduced: {exc}") from exc
+
+    if not decision.approved:
+        raise error_type("recorded position was not approved by its persisted risk decision")
+    if decision.symbol != symbol or decision.side != side:
+        raise error_type("recomputed risk decision identity does not match the position")
+    if decision.quantity != requested_qty:
+        raise error_type("risk-approved quantity does not match requested execution quantity")
+    if abs(decision.notional_usdt - requested_qty * reference_entry) > Decimal("1e-18"):
+        raise error_type("risk-approved notional does not reconcile to reference price and quantity")
+
+    decimal_decision_fields = (
+        "notional_usdt", "quantity", "stop_risk_usdt", "estimated_cost_usdt",
+        "total_risk_usdt", "leverage", "per_trade_budget_usdt",
+        "portfolio_remaining_risk_usdt",
+    )
+    if stored_decision.get("approved") is not True or stored_decision.get("capped") is not decision.capped:
+        raise error_type("stored risk decision approval flags do not match recomputation")
+    if stored_decision.get("reason") != decision.reason:
+        raise error_type("stored risk decision reason does not match recomputation")
+    if stored_decision.get("symbol") != decision.symbol or stored_decision.get("side") != decision.side:
+        raise error_type("stored risk decision identity does not match recomputation")
+    for field in decimal_decision_fields:
+        if _decimal(stored_decision.get(field), f"risk decision {field}") != getattr(decision, field):
+            raise error_type(f"stored risk decision {field} does not match recomputation")
+
+    existing_notional = sum((item.notional_usdt for item in open_positions), Decimal("0"))
+    actual_notional = entry_price * requested_qty if requested_qty > 0 else Decimal("0")
+    max_portfolio_notional = input_equity * config.max_leverage
+    tolerance = Decimal("0.00000001")
+    if existing_notional + actual_notional - max_portfolio_notional > tolerance:
+        raise error_type("actual entry fill exceeds the risk-approved portfolio leverage cap")
+    if side == "LONG":
+        actual_stop_loss = max(Decimal("0"), entry_price - stop_price) * requested_qty
+    else:
+        actual_stop_loss = max(Decimal("0"), stop_price - entry_price) * requested_qty
+    estimated_exit_fee = stop_price * requested_qty * exit_fee_rate
+    actual_total_risk = actual_stop_loss + entry_fee + estimated_exit_fee
+    if (
+        actual_total_risk - decision.per_trade_budget_usdt > tolerance
+        or actual_total_risk - decision.portfolio_remaining_risk_usdt > tolerance
+    ):
+        raise error_type("actual entry fill exceeds the persisted risk decision budget")
+    return value
 
 class AccountingLedger:
     """A single-account append-only ledger with idempotent events and replay checks.
