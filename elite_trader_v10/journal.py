@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 JOURNAL_SCHEMA_VERSION = "1"
 ZERO_HASH = "0" * 64
@@ -253,6 +253,19 @@ class DecisionJournal:
         return self.append_batch((item,))[0]
 
     def append_batch(self, items: Iterable[JournalAppend]) -> tuple[JournalEvent, ...]:
+        return self.append_batch_guarded(items)
+
+    def append_batch_guarded(
+        self,
+        items: Iterable[JournalAppend],
+        guard: Optional[Callable[[tuple[JournalEvent, ...]], None]] = None,
+    ) -> tuple[JournalEvent, ...]:
+        """Atomically check the current journal view and append one batch.
+
+        The guard runs under the same SQLite write reservation as the append.
+        It must be fast, deterministic, and side-effect free; raising aborts
+        the entire operation. The SQLite connection is never exposed.
+        """
         entries = tuple(items)
         if not entries:
             raise JournalValidationError("append_batch requires at least one event")
@@ -261,6 +274,11 @@ class DecisionJournal:
             raise JournalValidationError("event IDs must be unique within an append batch")
         appended: list[JournalEvent] = []
         with self._write_transaction():
+            if guard is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM decision_events ORDER BY sequence"
+                ).fetchall()
+                guard(tuple(self._row_to_event(row) for row in rows))
             for item, (event_id, event_type, payload_json, occurred_at_ms) in zip(entries, normalized):
                 existing = self._conn.execute(
                     "SELECT * FROM decision_events WHERE event_id = ?", (event_id,)
@@ -294,7 +312,6 @@ class DecisionJournal:
                 ).fetchone()
                 appended.append(self._row_to_event(row))
         return tuple(appended)
-
     @staticmethod
     def _row_to_event(row: sqlite3.Row) -> JournalEvent:
         return JournalEvent(
