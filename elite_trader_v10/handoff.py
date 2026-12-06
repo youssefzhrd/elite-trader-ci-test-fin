@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Mapping, Optional
 
+from .accounting import AccountingLedger
 from .execution import OrderBookSnapshot
 from .journal import DecisionJournal, JournalAppend
 from .lifecycle import StrategyLifecycleManager
@@ -121,12 +122,12 @@ class PaperCandidateExecutor:
                 "handoff request belongs to a different decision journal identity"
             )
     @staticmethod
-    def _validate_request_account_identity(request: Mapping[str, Any], engine: PaperTradingEngine) -> None:
-        if request.get("account_id") != engine.ledger.account_id:
+    def _validate_request_account_identity(request: Mapping[str, Any], ledger: AccountingLedger) -> None:
+        if request.get("account_id") != ledger.account_id:
             raise PaperHandoffError(
                 "handoff request belongs to a different accounting account identity"
             )
-    def _verify_completed_results_against_ledger(self, engine: PaperTradingEngine) -> None:
+    def _verify_completed_results_against_ledger(self, ledger: AccountingLedger) -> None:
         events = self._all_events()
         self._pending_requests_from_events(events)
         requests = {
@@ -139,9 +140,9 @@ class PaperCandidateExecutor:
                 continue
             engine_event_id = event.event_id[len("paper-result:"): ]
             request = requests[engine_event_id]
-            self._validate_request_account_identity(request, engine)
+            self._validate_request_account_identity(request, ledger)
             self._validate_request_journal_identity(request)
-            ledger_event = engine.ledger.get_event(engine_event_id)
+            ledger_event = ledger.get_event(engine_event_id)
             if event.payload["accepted"]:
                 if ledger_event is None:
                     raise PaperHandoffError(
@@ -153,6 +154,12 @@ class PaperCandidateExecutor:
                     "rejected journal result conflicts with an accounting ledger event"
                 )
 
+
+    def verify_cross_store_integrity(self, ledger: AccountingLedger) -> None:
+        """Validate terminal handoff results against the supplied ledger read view."""
+        if not isinstance(ledger, AccountingLedger):
+            raise TypeError("AccountingLedger is required")
+        self._verify_completed_results_against_ledger(ledger)
 
     @classmethod
     def _guard_no_pending_requests(cls, events) -> None:
@@ -250,7 +257,7 @@ class PaperCandidateExecutor:
             engine.ledger.verify_integrity()
             self._pending_engine_event_ids = self._find_pending_requests()
             if not self._pending_engine_event_ids:
-                self._verify_completed_results_against_ledger(engine)
+                self._verify_completed_results_against_ledger(engine.ledger)
         except PaperHandoffError as exc:
             raise PaperHandoffJournalError(str(exc)) from exc
         except Exception as exc:
