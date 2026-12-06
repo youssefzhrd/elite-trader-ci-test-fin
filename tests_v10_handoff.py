@@ -267,6 +267,42 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             [event.event_id for event in foreign_journal.read()],
         )
 
+    def test_completed_result_from_different_journal_instance_blocks_new_execution(self):
+        foreign_journal = DecisionJournal(self.root / "foreign-terminal-journal.sqlite3")
+        self.addCleanup(foreign_journal.close)
+        self.assertNotEqual(foreign_journal.journal_instance_id, self.journal.journal_instance_id)
+        event_id = "foreign-terminal-journal-instance"
+        foreign_journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id,
+                "account_id": "handoff-account",
+                "journal_instance_id": self.journal.journal_instance_id,
+                "candidate_id": "foreign-terminal-candidate",
+                "position_id": "foreign-terminal-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+        ))
+        foreign_journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": "foreign-terminal-candidate",
+                "position_id": "foreign-terminal-position",
+                "accepted": False,
+                "reason": "REJECTED",
+            },
+        ))
+        executor = PaperCandidateExecutor(foreign_journal)
+        with self.assertRaisesRegex(PaperHandoffJournalError, "different decision journal identity"):
+            executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="new-after-foreign-terminal-result",
+                position_id="new-after-foreign-terminal-position",
+                allow_unvalidated_paper=True,
+            )
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
     def test_pending_handoff_cannot_reconcile_against_different_account(self):
         event_id = "wrong-account-handoff"
         self.journal.append(JournalAppend(
