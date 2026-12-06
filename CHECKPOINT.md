@@ -1232,3 +1232,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Implementation commit: `82f068b78c1de5ca0519a86627be228eeeb5cfe2`; regression test commit: `9ff8b1920b2de2350d7b60d1040758f6ddede04a`.
 - Final verification: GitHub Actions run `47591603161` succeeded on Python 3.12 and Python 3.15. Both passed all 495 tests, including the new cross-process snapshot-consistency regression, and all 25/25 concurrent-entry stress iterations. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47591603161
 - Continue auditing replay and recovery semantics, especially idempotency and the relationship between engine state and durable ledger/journal commits. Preserve PR #4 draft/unmerged, public feature branch only, paper-only, no listener, and no changes to `main`.
+
+
+## Accounting first-open identity race — 2026-12-06
+- Continued the restart/concurrency audit and found that `AccountingLedger._ensure_account()` still read `account_id` metadata before acquiring `BEGIN IMMEDIATE`. Two connections could both observe a new database as uninitialized, then race to create the same account metadata, projection, and initialization event. The existing two-thread test was not deterministic enough to expose the read-before-lock window.
+- Moved the write reservation to the start of account initialization and now validate/re-read account identity, schema version, initial balance, and account projection under the same transaction. New-account creation and schema migration both commit or roll back atomically; exception handling only rolls back an active transaction.
+- Strengthened the fresh-account concurrency regression from two to eight simultaneous connections released by a barrier. All eight must open the same new account, pass integrity verification, and observe the identical initial cash/balance.
+- Implementation commit: `ba041542abc58b86621279057bd211d17a6359aa`; strengthened test commit: `e50bc668549d23167237291b4c29790388921dc0`.
+- Final code+test CI run `47591721440` passed Python 3.12 and Python 3.15, with 495 tests per interpreter and all 25/25 concurrent-entry stress iterations. The eight-way account initialization regression passed on both. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47591721440
+- Continue reviewing durable state and replay/restore paths. Keep PR #4 draft/unmerged, public feature branch only, paper-only, no listener, and do not touch `main`.
