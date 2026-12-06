@@ -11,10 +11,12 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
+import uuid
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Mapping, Optional
 
-JOURNAL_SCHEMA_VERSION = "1"
+JOURNAL_SCHEMA_VERSION = "2"
+_PREVIOUS_JOURNAL_SCHEMA_VERSION = "1"
 ZERO_HASH = "0" * 64
 VALID_EVENT_TYPES = frozenset({
     "SCAN_CYCLE", "MARKET_CONTEXT", "REGIME_ASSESSMENT",
@@ -189,10 +191,7 @@ class DecisionJournal:
         return str(row["value"]) if row else None
 
     def _ensure_journal(self) -> None:
-        # Re-read identity only after acquiring SQLite's write reservation. Two
-        # processes may open a brand-new journal concurrently; checking before
-        # BEGIN IMMEDIATE lets both observe an empty database and race to insert
-        # the same metadata rows.
+        # Serialize first-open identity creation and schema migration across processes.
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -203,19 +202,46 @@ class DecisionJournal:
                         (self.journal_id,),
                     )
                     self._conn.execute(
+                        "INSERT INTO journal_meta(key, value) VALUES('journal_instance_id', ?)",
+                        (uuid.uuid4().hex,),
+                    )
+                    self._conn.execute(
                         "INSERT INTO journal_meta(key, value) VALUES('schema_version', ?)",
                         (JOURNAL_SCHEMA_VERSION,),
                     )
                 elif stored != self.journal_id:
                     raise JournalIntegrityError("journal_id does not match existing database")
-                elif self._meta("schema_version") != JOURNAL_SCHEMA_VERSION:
-                    raise JournalIntegrityError("unsupported decision journal schema version")
+                else:
+                    schema_version = self._meta("schema_version")
+                    if schema_version == _PREVIOUS_JOURNAL_SCHEMA_VERSION:
+                        # v1 journals had no per-database instance identity. Add it
+                        # transactionally without changing the event hash chain.
+                        if self._meta("journal_instance_id") is None:
+                            self._conn.execute(
+                                "INSERT INTO journal_meta(key, value) VALUES('journal_instance_id', ?)",
+                                (uuid.uuid4().hex,),
+                            )
+                        self._conn.execute(
+                            "UPDATE journal_meta SET value = ? WHERE key = 'schema_version'",
+                            (JOURNAL_SCHEMA_VERSION,),
+                        )
+                    elif schema_version != JOURNAL_SCHEMA_VERSION:
+                        raise JournalIntegrityError("unsupported decision journal schema version")
+                    elif self._meta("journal_instance_id") is None:
+                        raise JournalIntegrityError("journal instance identity is missing")
+                instance_id = self._meta("journal_instance_id")
+                if not isinstance(instance_id, str) or len(instance_id) != 32:
+                    raise JournalIntegrityError("journal instance identity is invalid")
+                try:
+                    int(instance_id, 16)
+                except ValueError as exc:
+                    raise JournalIntegrityError("journal instance identity is invalid") from exc
                 self._conn.execute("COMMIT")
+                self.journal_instance_id = instance_id
             except Exception:
                 if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")
                 raise
-
     @contextmanager
     def _write_transaction(self):
         with self._lock:
