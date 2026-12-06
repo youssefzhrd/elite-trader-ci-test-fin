@@ -444,18 +444,30 @@ class PaperCandidateExecutor:
             ledger_event = engine.ledger.get_event(engine_event_id)
             if ledger_event is not None:
                 self._validate_reconciled_open(request, ledger_event)
+            if ledger_event is None:
+                # Absence is not proof that an engine call never started or is
+                # no longer in flight. Keep the request pending until a
+                # positive ledger event or explicit operator resolution exists.
+                reconciled.append({
+                    "engine_event_id": engine_event_id,
+                    "candidate_id": request.get("candidate_id"),
+                    "position_id": request.get("position_id"),
+                    "accepted": False,
+                    "reason": "NO_LEDGER_EVENT_YET",
+                    "status": "RECONCILIATION_INDETERMINATE",
+                    "requires_operator_resolution": True,
+                    "reconciled_from": "verified_accounting_ledger",
+                })
+                continue
             payload = {
                 "engine_event_id": engine_event_id,
                 "candidate_id": request.get("candidate_id"),
                 "position_id": request.get("position_id"),
-                "accepted": ledger_event is not None,
-                "reason": (
-                    "RECOVERED_FROM_ACCOUNTING_LEDGER"
-                    if ledger_event is not None else "NO_LEDGER_EVENT"
-                ),
-                "status": "LEDGER_EVENT_FOUND" if ledger_event is not None else "NO_LEDGER_EVENT",
-                "ledger_event_type": None if ledger_event is None else ledger_event.get("event_type"),
-                "ledger_event": None if ledger_event is None else ledger_event,
+                "accepted": True,
+                "reason": "RECOVERED_FROM_ACCOUNTING_LEDGER",
+                "status": "LEDGER_EVENT_FOUND",
+                "ledger_event_type": ledger_event.get("event_type"),
+                "ledger_event": ledger_event,
                 "reconciled_from": "verified_accounting_ledger",
             }
             self.journal.append(JournalAppend(
