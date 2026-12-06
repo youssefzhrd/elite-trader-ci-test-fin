@@ -236,6 +236,14 @@ class MarketDataHealthTests(unittest.TestCase):
             with self.subTest(limits=limits), self.assertRaises(ValueError):
                 MarketDataHealth(limits)
 
+    def test_health_rejects_invalid_symbols_and_unhashable_channels(self):
+        health = MarketDataHealth()
+        with self.assertRaises(ValueError):
+            health.record_success("mark_price", "BTC/USDT", at=self.now)
+        with self.assertRaises(ValueError):
+            health.record_failure([], RuntimeError("invalid channel"))
+        with self.assertRaises(ValueError):
+            health.snapshot("BTC/USDT", self.now)
     def test_success_batch_validates_channel_and_per_call_freshness_limit(self):
         health = MarketDataHealth()
         with self.assertRaisesRegex(ValueError, "unsupported market-data channel"):
