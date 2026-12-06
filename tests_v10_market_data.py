@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import unittest
 import threading
+import sys
+import types
 from unittest.mock import patch
 
 from elite_trader_v10.market_data import (
@@ -1560,6 +1562,35 @@ class PublicHttpTransportPolicyTests(unittest.TestCase):
         def close(self):
             self.closed = True
 
+    def test_default_adapter_constructs_unauthenticated_client_and_closes_it(self):
+        captured = {}
+
+        class StubClient:
+            def __init__(self, api_key=None, api_secret=None, requests_params=None):
+                captured["api_key"] = api_key
+                captured["api_secret"] = api_secret
+                captured["requests_params"] = requests_params
+                captured["closed"] = False
+
+            def close_connection(self):
+                captured["closed"] = True
+
+        package = types.ModuleType("binance")
+        package.__path__ = []
+        client_module = types.ModuleType("binance.client")
+        client_module.Client = StubClient
+        with patch.dict(sys.modules, {"binance": package, "binance.client": client_module}):
+            adapter = BinanceUsdMMarketData()
+        self.assertIsNone(captured["api_key"])
+        self.assertIsNone(captured["api_secret"])
+        params = captured["requests_params"]
+        self.assertEqual(params["timeout"], (5, 10))
+        self.assertFalse(params["allow_redirects"])
+        self.assertTrue(params["verify"])
+        self.assertTrue(params["stream"])
+        self.assertIs(params["hooks"]["response"], _bounded_public_response)
+        adapter.close()
+        self.assertTrue(captured["closed"])
     def test_default_client_policy_disables_redirects_and_bounds_timeouts(self):
         params = _public_requests_params()
         self.assertEqual(params["timeout"], (5, 10))
