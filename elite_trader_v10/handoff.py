@@ -21,6 +21,10 @@ class PaperHandoffJournalError(PaperHandoffError):
     pass
 
 
+class _PendingHandoffConflict(PaperHandoffError):
+    pass
+
+
 @dataclass(frozen=True)
 class PaperCandidateHandoffResult:
     candidate_id: str
@@ -59,10 +63,11 @@ class PaperCandidateExecutor:
                 break
         return tuple(result)
 
-    def _find_pending_requests(self) -> set[str]:
+    @staticmethod
+    def _pending_requests_from_events(events) -> set[str]:
         requests: dict[str, Mapping[str, Any]] = {}
         results: set[str] = set()
-        events = self._all_events()
+        events = tuple(events)
         for event in events:
             if event.event_type != "PAPER_EXECUTION_REQUEST":
                 continue
@@ -73,45 +78,39 @@ class PaperCandidateExecutor:
                 or not engine_event_id.strip()
                 or event.event_id != f"paper-request:{engine_event_id}"
             ):
-                raise PaperHandoffError(
-                    "durable handoff request has an invalid engine event identity"
-                )
+                raise PaperHandoffError("durable handoff request has an invalid engine event identity")
             if engine_event_id in requests:
-                raise PaperHandoffError(
-                    "multiple durable handoff requests reuse one engine event ID"
-                )
+                raise PaperHandoffError("multiple durable handoff requests reuse one engine event ID")
             requests[engine_event_id] = payload
 
         for event in events:
-            if (
-                event.event_type != "PAPER_EXECUTION_RESULT"
-                or not event.event_id.startswith("paper-result:")
-            ):
+            if event.event_type != "PAPER_EXECUTION_RESULT" or not event.event_id.startswith("paper-result:"):
                 continue
-            engine_event_id = event.event_id[len("paper-result:"):]
+            engine_event_id = event.event_id[len("paper-result:"): ]
             payload = event.payload
             request = requests.get(engine_event_id)
             if not engine_event_id or request is None:
-                raise PaperHandoffError(
-                    "durable handoff result has no matching request identity"
-                )
+                raise PaperHandoffError("durable handoff result has no matching request identity")
             if payload.get("engine_event_id") != engine_event_id:
-                raise PaperHandoffError(
-                    "durable handoff result has an invalid engine event identity"
-                )
+                raise PaperHandoffError("durable handoff result has an invalid engine event identity")
             request_candidate = request.get("candidate_id")
-            result_candidate = payload.get("candidate_id")
             if (
                 not isinstance(request_candidate, str)
                 or not request_candidate.strip()
-                or result_candidate != request_candidate
+                or payload.get("candidate_id") != request_candidate
             ):
-                raise PaperHandoffError(
-                    "durable handoff result does not match its request candidate identity"
-                )
+                raise PaperHandoffError("durable handoff result does not match its request candidate identity")
             results.add(engine_event_id)
         return {value for value in requests if value not in results}
 
+    def _find_pending_requests(self) -> set[str]:
+        return self._pending_requests_from_events(self._all_events())
+
+    @classmethod
+    def _guard_no_pending_requests(cls, events) -> None:
+        pending = cls._pending_requests_from_events(events)
+        if pending:
+            raise _PendingHandoffConflict("another paper execution request is pending reconciliation")
     @staticmethod
     def _result(
         candidate_id: str,
@@ -281,7 +280,13 @@ class PaperCandidateExecutor:
             },
         )
         try:
-            self.journal.append(request)
+            self.journal.append_batch_guarded((request,), guard=self._guard_no_pending_requests)
+        except _PendingHandoffConflict:
+            self._pending_engine_event_ids = self._find_pending_requests()
+            return self._result(
+                candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED", None,
+                "PENDING_RECONCILIATION", (), True,
+            )
         except Exception as exc:
             raise PaperHandoffJournalError(
                 "paper-engine handoff request was not durably journaled; engine was not called"
