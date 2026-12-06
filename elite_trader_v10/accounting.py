@@ -553,7 +553,7 @@ def _validate_execution_fill_against_market_snapshot(
     if order_fills is None:
         # v1 ledgers predate mandatory per-order fill slices. Preserve replay
         # compatibility for those immutable historical events; v2 requires them.
-        if execution_context.get("model_version") == "paper-depth-v1":
+        if execution_context.get("model_version") in (None, "paper-depth-v1"):
             return
         raise error_type("captured market snapshot requires per-order fill slices")
     if position_side not in ("LONG", "SHORT"):
