@@ -1133,3 +1133,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Serialization is explicit and allowlisted. Unknown market-health keys, API keys, secrets, passwords, and tokens are not serialized; unsupported value types and non-finite numbers fail closed.
 - Added tests for schema sections/version, JSON round-trip, secret-field exclusion, non-finite values, and type validation.
 - This is not yet an HTTP server or finished Windows/iPhone UI. The next product layer is a read-only local API boundary and responsive frontend, followed by packaging/security/device tests.
+
+
+## Continuation checkpoint — read-only loopback operator HTTP boundary
+- Feature branch: `feature/read-only-operator-http-api` (branched from main at latest inspected commit `144998c65185f27300cf7833279b158702120eab`).
+- Added `elite_trader_v10/operator_http.py` with a threaded, read-only loopback HTTP server. Endpoints: `GET /healthz` and `GET /dashboard`; all write verbs return 405; dashboard-provider failures return 503; response headers disable caching and MIME sniffing.
+- The server rejects non-loopback bind hosts, exposes only serialized `OperatorDashboardSnapshot` data, and contains no credential or order-submission surface.
+- Added `tests_v10_operator_http.py` covering loopback enforcement, health response, dashboard JSON contract, write rejection, and fail-closed provider errors.
+- Updated package exports in `elite_trader_v10/__init__.py`.
+- Commits: `31af2d1c073d314fa1d60c12ebefc771f34eaada`, `ae3b25c5b0a74736d4aa6ba26dc207b2473ca298`, `f7b8419415cce1f2f7b4e26fad8b16bdeff975d9`.
+- Validation status: local execution is unavailable through the repository connector in this run; CI validation is required before completion. No live-order code, credentials, or safety guards were changed.
+- Next task: use CI to validate the new HTTP boundary, then add authenticated/session-safe device access only if the operator-product requirements justify it; keep the current boundary read-only and paper-only.
