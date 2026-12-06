@@ -1364,6 +1364,7 @@ class AccountingLedger:
         execution_context: Any | None = None,
         execution_context_fingerprint: Any | None = None,
         requested_notional: Any | None = None,
+        risk_decision_context: Any | None = None,
     ) -> bool:
         """Record a new paper position. Returns False for a duplicate event_id."""
         if not isinstance(position_id, str) or not position_id.strip():
@@ -1403,6 +1404,12 @@ class AccountingLedger:
                 raise LedgerValidationError("initial stop must be on the loss side of entry")
 
         timestamp = _utc_iso(occurred_at)
+        risk_decision_context_data = _normalize_risk_decision_context(
+            risk_decision_context, symbol=symbol.strip().upper(), side=side,
+            stop_price=stop, requested_qty=requested, filled_qty=quantity,
+            requested_notional=notional, entry_price=price, entry_fee=fee,
+            execution_context=execution_context_data,
+        )
         _validate_execution_fill_against_market_snapshot(
             execution_context_data, order_fills, side,
             opening=True, occurred_at=timestamp,
@@ -1420,6 +1427,7 @@ class AccountingLedger:
             "execution_context_fingerprint": execution_context,
             "unfilled_qty": _fmt(requested - quantity),
             "requested_notional": _fmt(notional) if notional is not None else None,
+            "risk_decision_context": risk_decision_context_data,
             "entry_price": _fmt(price),
             "entry_fee": _fmt(fee),
             "cash_delta": _fmt(-fee),
@@ -1442,6 +1450,7 @@ class AccountingLedger:
                     normalized_existing.setdefault("execution_context_fingerprint", None)
                     normalized_existing.setdefault("unfilled_qty", "0")
                     normalized_existing.setdefault("requested_notional", None)
+                    normalized_existing.setdefault("risk_decision_context", None)
                     if existing_type == "POSITION_OPENED" and normalized_existing == payload:
                         if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
                             raise LedgerValidationError(
