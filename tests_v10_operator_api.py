@@ -155,7 +155,7 @@ class DashboardReadOnlyRouteTests(unittest.TestCase):
 
     def test_malformed_grant_identifiers_scopes_and_timestamps_are_rejected(self):
         invalid_grants = (
-            DashboardAccessGrant("device\\nforged", "session", frozenset({"dashboard:read"}), 1, 10),
+            DashboardAccessGrant("device" + chr(10) + "forged", "session", frozenset({"dashboard:read"}), 1, 10),
             DashboardAccessGrant("device", "session", set({"dashboard:read"}), 1, 10),
             DashboardAccessGrant("device", "session", frozenset({" dashboard:read"}), 1, 10),
             DashboardAccessGrant("device", "session", frozenset({"dashboard:read"}), -1, 10),
