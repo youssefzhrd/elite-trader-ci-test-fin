@@ -1,6 +1,7 @@
 """Tests for versioned, credential-safe dashboard JSON serialization."""
 import json
 import unittest
+from decimal import Decimal
 
 from elite_trader_v10.operator_api import (
     DashboardAccessGrant,
@@ -39,6 +40,15 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         self.assertFalse(data["health"]["live_trading_enabled"])
         self.assertEqual(json.loads(snapshot_to_json(snapshot)), data)
 
+    def test_health_age_decimal_is_serialized_as_a_finite_decimal_string(self):
+        snapshot = self.base.builder.build(
+            market_data_health={"status": "HEALTHY", "age_seconds": Decimal("1.25")},
+            generated_at_ms=1800000000105,
+        )
+        self.assertEqual(
+            snapshot_to_dict(snapshot)["health"]["market_data_health"]["age_seconds"],
+            "1.25",
+        )
     def test_unknown_health_fields_and_credentials_are_never_serialized(self):
         snapshot = self.base.builder.build(
             market_data_health={
