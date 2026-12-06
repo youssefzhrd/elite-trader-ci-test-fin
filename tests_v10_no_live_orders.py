@@ -31,7 +31,27 @@ FORBIDDEN_HTTP_CLIENT_MODULES = {
     "ftplib",
     "telnetlib",
     "subprocess",
+    # Network server frameworks and listener adapters are not part of the paper-core mirror.
+    "http.server",
+    "socketserver",
+    "wsgiref.simple_server",
+    "uvicorn",
+    "gunicorn",
+    "flask",
+    "fastapi",
+    "starlette",
+    "werkzeug.serving",
+    "waitress",
+    "tornado.httpserver",
+    "tornado.web",
+    "gevent.pywsgi",
 }
+
+FORBIDDEN_NETWORK_CALLS = {
+    "bind", "listen", "serve_forever", "run_simple", "make_server",
+    "start_server", "create_server", "open_connection",
+}
+
 
 FORBIDDEN_ORDER_CALLS = {
     "futures_create_order",
@@ -96,10 +116,14 @@ def _find_violations(source, relative="<test>"):
             violations.append(f"{relative}:{node.lineno}: Binance order endpoint path")
         if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ORDER_CALLS:
             violations.append(f"{relative}:{node.lineno}: reference to {node.attr}")
+        if isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_NETWORK_CALLS:
+            violations.append(f"{relative}:{node.lineno}: network listener/connection method {node.attr}")
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
                 if node.func.id in FORBIDDEN_ORDER_CALLS:
                     violations.append(f"{relative}:{node.lineno}: call to {node.func.id}")
+                if node.func.id in FORBIDDEN_NETWORK_CALLS:
+                    violations.append(f"{relative}:{node.lineno}: network listener/connection call {node.func.id}")
                 if node.func.id == "__import__" and node.args:
                     module_arg = node.args[0]
                     if (
@@ -183,6 +207,23 @@ client.__getattribute__('create_order')
         self.assertTrue(any("importlib dynamic network import socket" in item for item in violations))
         self.assertTrue(any("dynamic order-method lookup futures_create_order" in item for item in violations))
         self.assertTrue(any("dynamic order-method lookup create_order" in item for item in violations))
+
+    def test_guard_rejects_network_listener_modules_and_calls(self):
+        source = """
+from http.server import HTTPServer
+from socketserver import TCPServer
+import uvicorn
+server.serve_forever()
+app.listen(8080)
+uvicorn.run(app)
+asyncio.start_server(handler, "0.0.0.0", 8080)
+"""
+        violations = _find_violations(source, "network_listener.py")
+        self.assertGreaterEqual(len(violations), 7)
+        self.assertTrue(any("direct HTTP client import http.server" in item for item in violations))
+        self.assertTrue(any("direct HTTP client import socketserver" in item for item in violations))
+        self.assertTrue(any("network listener/connection method listen" in item for item in violations))
+        self.assertTrue(any("network listener/connection call start_server" in item for item in violations))
 
     def test_guard_rejects_direct_http_client_imports(self):
         source = """
