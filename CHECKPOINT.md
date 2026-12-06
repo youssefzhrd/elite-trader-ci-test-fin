@@ -1326,3 +1326,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI run `47593488658` passed on Python 3.12 and Python 3.15, both with **508 tests** and all 25/25 concurrency stress iterations. The new ledger-collision regression was confirmed present in both logs. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593488658
 - Latest fully tested code/test commit: `5fb59b2c6ead8f0a280fe6988e379531a340fb20`. PR #4 remains open/draft/unmerged.
 - Next: inspect idempotent retries and duplicate event IDs across both stores. Ensure an already-recorded journal result cannot mask a conflicting ledger event, and ensure a retry with the same engine ID but different request identity cannot be reported as success.
+
+
+## Idempotent handoff retry cross-store verification — 2026-12-06
+- Continued the duplicate/retry audit. Found that `_existing_result()` previously returned a journaled success based only on the journal result and candidate ID. It did not verify that the retry supplied the same position identity or that an accepted result still had its matching accounting-ledger event.
+- Idempotent retries now require the durable request's candidate ID and position ID to match the retry. Accepted journal results require a matching `POSITION_OPENED` ledger event whose position ID, symbol and side match the original request. Rejected results are not accepted as final if a ledger event exists for the same engine event ID.
+- Added regressions for (1) retrying the same engine event/candidate with a different position ID, and (2) an accepted journal result whose ledger event is unavailable. Both must fail closed instead of reporting success.
+- The first CI run `47593575232` exposed that the outer journal error wrapper hid the specific identity/ledger-integrity reason; both tests correctly detected the unsafe condition but failed their diagnostic assertions. Updated the wrapper to preserve the underlying handoff error detail.
+- Fix commit: `2aae3b641fb11f853704efb354d1f19519e6896a`; underlying implementation/test commits: `3d4913493db222b42b53663988c28e196d676f86` and `9c25ad48359bd4f64b4bd854f604b96e31067b82`.
+- Final CI run `47593621848` passed on Python 3.12 and Python 3.15, both with **510 tests** and all 25/25 concurrency stress iterations. Both new retry regressions were confirmed present in both logs. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593621848
+- Latest tested code/test commit: `2aae3b641fb11f853704efb354d1f19519e6896a`. PR #4 remains open/draft/unmerged.
+- Next: tighten semantic validation of durable request/result payloads, including required fields, boolean outcome typing, and result position identity. Preserve fail-closed behavior for malformed legacy records rather than silently treating them as a valid rejection.
