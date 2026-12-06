@@ -316,12 +316,48 @@ class PaperCandidateExecutor:
                 "RECONCILIATION_REQUIRED", (request_id,), True,
             )
 
+        try:
+            ledger_event = engine.ledger.get_event(event_id)
+        except Exception:
+            self._pending_engine_event_ids.add(event_id)
+            return self._result(
+                candidate_id, False, "PAPER_ENGINE_OUTCOME_INDETERMINATE", None,
+                "RECONCILIATION_REQUIRED", (request_id,), True,
+            )
+        if ledger_event is not None:
+            try:
+                self._validate_reconciled_open(
+                    {"position_id": position_id, "symbol": book.symbol, "side": evaluation.direction},
+                    ledger_event,
+                )
+            except Exception:
+                # An event-ID collision or unexpected ledger event must never
+                # be turned into an ordinary rejected result that clears the gate.
+                self._pending_engine_event_ids.add(event_id)
+                return self._result(
+                    candidate_id, False, "PAPER_ENGINE_LEDGER_IDENTITY_CONFLICT", None,
+                    "RECONCILIATION_REQUIRED", (request_id,), True,
+                )
+        elif engine_result.accepted:
+            # A successful engine response without durable ledger evidence is
+            # not sufficient to release the handoff reservation.
+            self._pending_engine_event_ids.add(event_id)
+            return self._result(
+                candidate_id, False, "PAPER_ENGINE_OUTCOME_INDETERMINATE", None,
+                "RECONCILIATION_REQUIRED", (request_id,), True,
+            )
+        ledger_accepted = ledger_event is not None
+        result_reason = (
+            "RECOVERED_FROM_ACCOUNTING_LEDGER" if ledger_accepted
+            else engine_result.reason
+        )
         result_payload = {
             "engine_event_id": event_id,
             "candidate_id": candidate_id,
             "position_id": position_id,
-            "accepted": engine_result.accepted,
-            "reason": engine_result.reason,
+            "accepted": ledger_accepted,
+            "reason": result_reason,
+            "ledger_event": ledger_event,
             "operator_action_required": engine_result.operator_action_required,
             "risk_decision": engine_result.risk_decision,
             "fill": engine_result.fill,
