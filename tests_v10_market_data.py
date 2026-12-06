@@ -2,8 +2,12 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import unittest
+from unittest.mock import patch
 
-from elite_trader_v10.market_data import BinanceUsdMMarketData, MarketDataHealth
+from elite_trader_v10.market_data import (
+    BinanceUsdMMarketData, MarketDataHealth, _bounded_public_response,
+    _public_requests_params,
+)
 from elite_trader_v10.execution import PaperExecutionSimulator
 
 
@@ -1275,6 +1279,78 @@ class BinanceUsdMMarketDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.adapter.get_order_book("BTCUSDT", limit=17)
 
+
+class PublicHttpTransportPolicyTests(unittest.TestCase):
+    class Raw:
+        def __init__(self, body):
+            self.body = body
+            self.read_args = None
+
+        def read(self, amount, decode_content=False):
+            self.read_args = (amount, decode_content)
+            return self.body[:amount]
+
+    class Response:
+        def __init__(self, body=b"{}", status=200, headers=None):
+            self.status_code = status
+            self.headers = headers or {}
+            self.raw = PublicHttpTransportPolicyTests.Raw(body)
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    def test_default_client_policy_disables_redirects_and_bounds_timeouts(self):
+        params = _public_requests_params()
+        self.assertEqual(params["timeout"], (5, 10))
+        self.assertFalse(params["allow_redirects"])
+        self.assertTrue(params["verify"])
+        self.assertTrue(params["stream"])
+        self.assertIs(params["hooks"]["response"], _bounded_public_response)
+
+    def test_response_hook_caches_only_a_bounded_decoded_body(self):
+        response = self.Response(b"{\"ok\":true}")
+        with patch("elite_trader_v10.market_data.MAX_PUBLIC_RESPONSE_BYTES", 32):
+            returned = _bounded_public_response(response)
+        self.assertIs(returned, response)
+        self.assertEqual(response._content, b"{\"ok\":true}")
+        self.assertTrue(response._content_consumed)
+        self.assertEqual(response.raw.read_args, (33, True))
+        self.assertTrue(response.closed)
+
+    def test_redirect_responses_are_rejected_without_reading_body(self):
+        response = self.Response(b"redirect", status=302)
+        with self.assertRaisesRegex(ValueError, "redirects are not permitted"):
+            _bounded_public_response(response)
+        self.assertTrue(response.closed)
+        self.assertIsNone(response.raw.read_args)
+
+    def test_declared_oversized_response_is_rejected_before_body_read(self):
+        response = self.Response(b"ignored", headers={"Content-Length": "5"})
+        with patch("elite_trader_v10.market_data.MAX_PUBLIC_RESPONSE_BYTES", 4):
+            with self.assertRaisesRegex(ValueError, "exceeds the size limit"):
+                _bounded_public_response(response)
+        self.assertTrue(response.closed)
+        self.assertIsNone(response.raw.read_args)
+
+    def test_chunked_or_missing_length_body_is_still_hard_bounded(self):
+        response = self.Response(b"12345")
+        with patch("elite_trader_v10.market_data.MAX_PUBLIC_RESPONSE_BYTES", 4):
+            with self.assertRaisesRegex(ValueError, "exceeds the size limit"):
+                _bounded_public_response(response)
+        self.assertTrue(response.closed)
+        self.assertEqual(response.raw.read_args, (5, True))
+
+    def test_invalid_content_length_and_missing_stream_fail_closed(self):
+        invalid_length = self.Response(headers={"Content-Length": "not-a-number"})
+        with self.assertRaisesRegex(ValueError, "length is invalid"):
+            _bounded_public_response(invalid_length)
+        self.assertTrue(invalid_length.closed)
+        missing_stream = self.Response()
+        missing_stream.raw = None
+        with self.assertRaisesRegex(ValueError, "stream is unavailable"):
+            _bounded_public_response(missing_stream)
+        self.assertTrue(missing_stream.closed)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
