@@ -293,6 +293,45 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(PaperHandoffError, "request candidate identity"):
             PaperCandidateExecutor(self.journal)
 
+    def test_atomic_reservation_blocks_request_added_after_preflight_scan(self):
+        other_journal = DecisionJournal(self.root / "journal.sqlite3")
+        self.addCleanup(other_journal.close)
+        original_append_guarded = self.journal.append_batch_guarded
+        injected = []
+
+        def append_after_external_request(items, guard=None):
+            if not injected:
+                injected.append(True)
+                event_id = "raced-external-request"
+                other_journal.append(JournalAppend(
+                    f"paper-request:{event_id}",
+                    "PAPER_EXECUTION_REQUEST",
+                    {
+                        "engine_event_id": event_id,
+                        "candidate_id": "external-candidate",
+                        "position_id": "external-position",
+                        "symbol": "BTCUSDT",
+                        "side": "LONG",
+                    },
+                    int(self.cycle.created_at.timestamp() * 1000),
+                ))
+            return original_append_guarded(items, guard=guard)
+
+        self.journal.append_batch_guarded = append_after_external_request
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="must-not-start", position_id="must-not-start-position",
+            allow_unvalidated_paper=True,
+        )
+
+        self.assertEqual(injected, [True])
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "JOURNAL_RECONCILIATION_REQUIRED")
+        self.assertTrue(result.reconciliation_required)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+        event_ids = [event.event_id for event in self.journal.read()]
+        self.assertIn("paper-request:raced-external-request", event_ids)
+        self.assertNotIn("paper-request:must-not-start", event_ids)
     def test_existing_executor_refreshes_external_pending_requests(self):
         event_id = "external-pending-event"
         self.journal.append(JournalAppend(
