@@ -484,6 +484,8 @@ class BinanceUsdMMarketData:
             raw_symbols = response.get("symbols")
             if not isinstance(raw_symbols, list) or not raw_symbols:
                 raise ValueError("exchange-info symbols must be a non-empty list")
+            if len(raw_symbols) > MAX_EXPECTED_SYMBOLS:
+                raise ValueError("exchange-info symbol count exceeds the supported maximum")
 
             rules: dict[str, SymbolTradingRules] = {}
             seen_symbols: set[str] = set()
@@ -615,6 +617,8 @@ class BinanceUsdMMarketData:
                 response = [response]
             if not isinstance(response, (list, tuple)):
                 raise ValueError("bulk mark-price response must be a list of objects")
+            if len(response) > MAX_EXPECTED_SYMBOLS:
+                raise ValueError("bulk mark-price response exceeds the supported symbol count")
             result: dict[str, Decimal] = {}
             seen_symbols: set[str] = set()
             parsed_timestamps: dict[str, datetime] = {}
@@ -869,6 +873,8 @@ class BinanceUsdMMarketData:
             response = self.client.futures_funding_info()
             if not isinstance(response, list):
                 raise ValueError("funding-info response must be a list")
+            if len(response) > MAX_EXPECTED_SYMBOLS:
+                raise ValueError("funding-info response exceeds the supported symbol count")
             parsed: dict[str, dict[str, Any]] = {}
             for item in response:
                 if not isinstance(item, Mapping):
@@ -1006,6 +1012,8 @@ class BinanceUsdMMarketData:
             response = self.client.futures_funding_rate(**params)
             if not isinstance(response, list):
                 raise ValueError("funding-history response must be a list")
+            if len(response) > limit:
+                raise ValueError("funding-history response exceeds requested limit")
             events: list[dict[str, Any]] = []
             previous_time = None
             for item in response:
@@ -1101,6 +1109,8 @@ class BinanceUsdMMarketData:
             else:
                 if not isinstance(response, (list, tuple)) or not response:
                     raise RuntimeError("Binance returned no 24h ticker data")
+                if len(response) > MAX_EXPECTED_SYMBOLS:
+                    raise ValueError("bulk 24h ticker response exceeds the supported symbol count")
                 items = response
 
             validated: list[tuple[str, datetime]] = []
