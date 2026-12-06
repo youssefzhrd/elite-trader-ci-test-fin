@@ -1,10 +1,12 @@
 """Versioned, credential-safe JSON serialization for the operator dashboard."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 import json
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Mapping
 
 from .operator_dashboard import OperatorDashboardSnapshot
 
@@ -161,4 +163,57 @@ def snapshot_to_json(snapshot: OperatorDashboardSnapshot) -> str:
         separators=(",", ":"),
         ensure_ascii=False,
         allow_nan=False,
+    )
+
+
+@dataclass(frozen=True)
+class DashboardAPIResponse:
+    """Transport-neutral response; it does not open a socket or authenticate callers."""
+
+    status_code: int
+    headers: Mapping[str, str]
+    body: str
+
+
+def handle_dashboard_request(
+    method: str,
+    path: str,
+    snapshot: OperatorDashboardSnapshot,
+) -> DashboardAPIResponse:
+    """Handle the single read-only dashboard route without creating a network listener.
+
+    Authentication, pairing, origin checks, and transport security must be enforced
+    by a future host before it calls this function. This adapter deliberately offers
+    no command, mutation, or paper-execution route.
+    """
+    if not isinstance(method, str) or not isinstance(path, str):
+        raise TypeError("method and path must be strings")
+
+    common_headers = {
+        "Cache-Control": "no-store, max-age=0",
+        "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if path != "/v1/dashboard":
+        status_code = 404
+        body = {"error": "not_found"}
+    elif method.upper() != "GET":
+        status_code = 405
+        common_headers["Allow"] = "GET"
+        body = {"error": "method_not_allowed"}
+    else:
+        status_code = 200
+        body = None
+
+    if status_code == 200:
+        serialized = snapshot_to_json(snapshot)
+    else:
+        serialized = json.dumps(body, sort_keys=True, separators=(",", ":"))
+
+    headers = dict(common_headers)
+    headers["Content-Type"] = "application/json; charset=utf-8"
+    return DashboardAPIResponse(
+        status_code=status_code,
+        headers=MappingProxyType(headers),
+        body=serialized,
     )
