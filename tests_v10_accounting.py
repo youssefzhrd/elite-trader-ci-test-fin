@@ -3009,6 +3009,43 @@ class AccountingLedgerTests(unittest.TestCase):
             LedgerIntegrityError, "daily baseline cannot change within a UTC day"
         ):
             ledger.verify_integrity()
+    def test_risk_state_without_timestamps_cannot_improve_equity(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        ledger.record_risk_state(event_id="risk-no-time-first", state=state)
+        ledger.record_risk_state(event_id="risk-no-time-second", state=state)
+
+        improved = dict(state)
+        improved["current_equity"] = "101"
+        improved["peak_equity"] = "101"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "same-timestamp risk-state equity cannot improve"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-no-time-improvement", state=improved
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def improve_equity(payload):
+            payload["state"]["current_equity"] = "101"
+            payload["state"]["peak_equity"] = "101"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-no-time-second", improve_equity
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "same-timestamp risk-state equity cannot improve"
+        ):
+            ledger.verify_integrity()
     def test_same_timestamp_risk_snapshots_cannot_improve_across_instances(self):
         ledger = self.make_ledger("100")
         timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
