@@ -955,7 +955,18 @@ class BinanceUsdMMarketData:
         """Fetch funding interval/cap adjustments under one serialized refresh."""
         with self._funding_info_refresh_lock:
             try:
-                response = self.client.futures_funding_info()
+                funding_info_method = getattr(
+                    self.client, "futures_v1_get_funding_info", None
+                )
+                if not callable(funding_info_method):
+                    funding_info_method = getattr(
+                        self.client, "futures_funding_info", None
+                    )
+                if not callable(funding_info_method):
+                    raise RuntimeError(
+                        "python-binance client lacks the public USD-M funding-info method"
+                    )
+                response = funding_info_method()
                 if not isinstance(response, list):
                     raise ValueError("funding-info response must be a list")
                 if len(response) > MAX_EXPECTED_SYMBOLS:
