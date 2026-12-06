@@ -473,8 +473,18 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertFalse(blocked.accepted)
         self.assertEqual(blocked.reason, "JOURNAL_RECONCILIATION_REQUIRED")
         reconciled = executor.reconcile_pending(self.engine)
-        self.assertEqual(reconciled[0]["status"], "NO_LEDGER_EVENT")
-        self.assertFalse(executor.reconciliation_required)
+        self.assertEqual(reconciled[0]["status"], "RECONCILIATION_INDETERMINATE")
+        self.assertTrue(reconciled[0]["requires_operator_resolution"])
+        self.assertTrue(executor.reconciliation_required)
+        event_ids = [event.event_id for event in self.journal.read()]
+        self.assertNotIn("paper-result:orphan-engine-event", event_ids)
+        blocked_again = executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="still-blocked", position_id="still-blocked-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertEqual(blocked_again.reason, "JOURNAL_RECONCILIATION_REQUIRED")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
         self.assertTrue(self.journal.verify_integrity())
 
 
