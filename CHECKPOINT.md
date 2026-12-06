@@ -1337,3 +1337,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Final CI run `47593621848` passed on Python 3.12 and Python 3.15, both with **510 tests** and all 25/25 concurrency stress iterations. Both new retry regressions were confirmed present in both logs. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593621848
 - Latest tested code/test commit: `2aae3b641fb11f853704efb354d1f19519e6896a`. PR #4 remains open/draft/unmerged.
 - Next: tighten semantic validation of durable request/result payloads, including required fields, boolean outcome typing, and result position identity. Preserve fail-closed behavior for malformed legacy records rather than silently treating them as a valid rejection.
+
+
+## Durable handoff payload semantic validation — 2026-12-06
+- Tightened the durable journal scanner so hash-valid but semantically incomplete handoff records cannot be mistaken for valid work.
+- Requests now require non-empty candidate ID, position ID, symbol and side; side must be exactly `LONG` or `SHORT`. Request event ID must still match `paper-request:<engine_event_id>`.
+- Results now require matching engine-event ID, candidate ID and position ID, a real boolean `accepted` outcome, and a non-empty reason. Result event ID must match `paper-result:<engine_event_id>`.
+- Added regressions for incomplete request identity, non-boolean outcomes, and result/request position mismatch. Updated cross-process fixture records to use the now-required identity fields.
+- The first CI run `47593699797` exposed three stale test fixtures that intentionally represented older incomplete request/result payloads. Updated those fixtures to reflect valid durable records; the malformed-record regressions remain explicit.
+- Implementation commit: `bcef1608da823528145c8ffb4f8150551140d1c6`; semantic tests: `0f708da0f50bbec371ced2039772f35dfca94bbb`; valid cross-process fixture updates: `3fb89f97cec6bb15bd75ad00d58fd194b7a0d7ef`.
+- Final CI run `47593739062` passed on Python 3.12 and Python 3.15, both with **513 tests** and all 25/25 concurrency stress iterations. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593739062
+- Latest fully tested code/test commit: `3fb89f97cec6bb15bd75ad00d58fd194b7a0d7ef`. PR #4 remains open/draft/unmerged.
+- Next: cross-validate all already-terminal journal handoff results against the accounting ledger before allowing new paper execution. A hash-valid terminal rejection must not silently coexist with a later ledger position under the same event ID, and a terminal acceptance must continue to have its matching ledger event.
