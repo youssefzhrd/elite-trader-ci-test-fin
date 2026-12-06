@@ -250,6 +250,44 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(self.executor.reconciliation_required)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_recovered_open_is_reported_as_accepted_on_idempotent_retry(self):
+        event_id = "recovered-open-event"
+        position_id = "recovered-open-position"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id,
+                "candidate_id": self.candidate_id,
+                "position_id": position_id,
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        self.ledger.record_position_open(
+            event_id=event_id,
+            position_id=position_id,
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.1",
+            entry_price="100",
+        )
+        executor = PaperCandidateExecutor(self.journal)
+        reconciled = executor.reconcile_pending(self.engine)
+
+        self.assertEqual(reconciled[0]["status"], "LEDGER_EVENT_FOUND")
+        self.assertTrue(reconciled[0]["accepted"])
+        self.assertFalse(executor.reconciliation_required)
+
+        retry = executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id=event_id, position_id=position_id,
+            allow_unvalidated_paper=True,
+        )
+        self.assertTrue(retry.accepted)
+        self.assertEqual(retry.journal_status, "ALREADY_JOURNALED")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
+
     def test_reconciliation_rejects_ledger_event_id_collision(self):
         event_id = "cross-store-event-collision"
         self.journal.append(JournalAppend(
