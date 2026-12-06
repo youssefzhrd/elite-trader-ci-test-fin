@@ -1413,10 +1413,17 @@ class AccountingLedger:
                 raise LedgerValidationError("initial stop must be on the loss side of entry")
 
         timestamp = _utc_iso(occurred_at)
-        risk_policy_event = self.get_event("risk-policy-config:v1")
+        with self._lock:
+            risk_policy_row = self._conn.execute(
+                "SELECT payload_json FROM ledger_events "
+                "WHERE event_type = 'RISK_POLICY_CONFIGURED' ORDER BY sequence LIMIT 1"
+            ).fetchone()
+        risk_policy_payload = (
+            json.loads(risk_policy_row["payload_json"]) if risk_policy_row is not None else None
+        )
         trusted_risk_config = (
-            _normalize_risk_policy_config(risk_policy_event["payload"].get("config"))
-            if risk_policy_event is not None else None
+            _normalize_risk_policy_config(risk_policy_payload.get("config"))
+            if risk_policy_payload is not None else None
         )
         risk_decision_context_data = _normalize_risk_decision_context(
             risk_decision_context, symbol=symbol.strip().upper(), side=side,
