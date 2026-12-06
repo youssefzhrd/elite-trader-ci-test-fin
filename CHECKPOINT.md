@@ -1183,6 +1183,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Added regression cases for mutable scope sets, malformed scopes, control characters, negative timestamps, oversized identifiers, and the existing expiry/revocation/scope cases.
 - Strict-schema implementation commit: `4fef79a2df055b6540b150089bdc7706f5592323`; test commit: `a7848822c20d8275d641b3a89b445c750c97627d`.
 - The first strict-schema CI attempt (`47590919222`, run 815) found one test-fixture error: the test used a literal backslash-n sequence rather than an actual newline/control character. The production validator correctly rejects actual control characters. Corrected the fixture to use `chr(10)` in commit `ff8cc5d66e461256addbf3a16cee4f479a04de69`.
-- Matching verification run `47590955546` (run 816) is currently in progress on Python 3.12 and Python 3.15. Check its full job summaries before marking strict-schema tests validated.
+- Matching verification run `47590955546` (run 816) completed successfully on Python 3.12 and Python 3.15. Each interpreter passed all 492 tests and the full 25/25 concurrent-entry stress repetitions.
 - Current branch head at this checkpoint: `ff8cc5d66e461256addbf3a16cee4f479a04de69`. PR #4 remains draft/unmerged; do not merge or modify `main`.
 - Next: verify run 816; if a failure remains, inspect decoded job logs and fix it. Then record the final verified commit/run and continue the host-adapter authorization contract review. No listener or live-order path is permitted.
+
+
+## Verified strict dashboard authorization claims — 2026-12-06
+- Final strict-claim validation is green: GitHub Actions run `47590955546` completed successfully. Python 3.12 and Python 3.15 each passed all 492 unit tests, then completed all 25/25 concurrent-entry stress iterations.
+- The one preceding failure was isolated to a malformed test fixture (literal backslash-n instead of an actual newline); the fixture was corrected and the complete suite passed on both interpreters.
+- Verified code+test commit: `ff8cc5d66e461256addbf3a16cee4f479a04de69`. Latest checkpoint commit before this update: `01c027f26dca2ab881cc2b3ab2c9ff82598fa801`.
+- The latest checkpoint file remains the authoritative continuation record. At next run, re-read it and inspect branch/PR/CI before changes. Keep PR #4 draft, public feature branch only, paper-only, no listener, no merge/deploy/live exchange orders.
+- Next engineering task: review the adapter boundary against the transport-security contract and add explicit host adapter integration tests (grant issuance/validation, paired-device revocation, origin/Host policy) without implementing a listener. Then evaluate vetted cryptographic libraries and pairing/session design before any LAN exposure.
