@@ -2931,6 +2931,45 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.latest_risk_state(), newest_state)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_risk_state_utc_day_cannot_become_unknown_without_timestamps(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-day-known-first", state=state
+        ))
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-day-known-second", state=state
+        ))
+
+        unknown_day = dict(state)
+        unknown_day["utc_day"] = None
+        with self.assertRaisesRegex(
+            LedgerValidationError, "UTC day cannot become unknown"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-day-becomes-unknown", state=unknown_day
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def remove_day(payload):
+            payload["state"]["utc_day"] = None
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-day-known-second", remove_day
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "UTC day became unknown during replay"
+        ):
+            ledger.verify_integrity()
     def test_same_timestamp_risk_snapshots_cannot_improve_across_instances(self):
         ledger = self.make_ledger("100")
         timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
