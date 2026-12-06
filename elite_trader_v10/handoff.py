@@ -401,6 +401,13 @@ class PaperCandidateExecutor:
                 self._validate_reconciled_open(request, ledger_event)
             payload = {
                 "engine_event_id": engine_event_id,
+                "candidate_id": request.get("candidate_id"),
+                "position_id": request.get("position_id"),
+                "accepted": ledger_event is not None,
+                "reason": (
+                    "RECOVERED_FROM_ACCOUNTING_LEDGER"
+                    if ledger_event is not None else "NO_LEDGER_EVENT"
+                ),
                 "status": "LEDGER_EVENT_FOUND" if ledger_event is not None else "NO_LEDGER_EVENT",
                 "ledger_event_type": None if ledger_event is None else ledger_event.get("event_type"),
                 "ledger_event": None if ledger_event is None else ledger_event,
