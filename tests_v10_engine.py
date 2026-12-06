@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
 import json
 import os
 import tempfile
@@ -3834,6 +3835,12 @@ class PaperTradingEngineTests(unittest.TestCase):
                 payload = dict(json.loads(row["payload_json"]))
                 if row["event_id"] in legacy_event_ids:
                     payload.pop("execution_order_fills", None)
+                    legacy_context = payload.get("execution_context")
+                    if legacy_context is not None:
+                        legacy_context["model_version"] = "paper-depth-v1"
+                        payload["execution_context_fingerprint"] = hashlib.sha256(
+                            json.dumps(legacy_context, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                        ).hexdigest()
                 legacy_events.append(
                     (row["event_id"], row["event_type"], payload, row["occurred_at"])
                 )
