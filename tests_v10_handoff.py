@@ -241,6 +241,40 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             PaperCandidateExecutor(self.journal)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_result_with_non_boolean_outcome_fails_closed(self):
+        event_id = "non-boolean-result-outcome"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "symbol": "BTCUSDT", "side": "LONG"},
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "accepted": "true", "reason": "OK"},
+        ))
+        with self.assertRaisesRegex(PaperHandoffError, "boolean outcome"):
+            PaperCandidateExecutor(self.journal)
+
+    def test_result_position_identity_must_match_request(self):
+        event_id = "result-position-mismatch"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "symbol": "BTCUSDT", "side": "LONG"},
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-b", "accepted": False, "reason": "REJECTED"},
+        ))
+        with self.assertRaisesRegex(PaperHandoffError, "position identity"):
+            PaperCandidateExecutor(self.journal)
+
+    def test_request_requires_complete_execution_identity(self):
+        event_id = "incomplete-request-identity"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": event_id, "candidate_id": "candidate-a", "position_id": "position-a", "side": "LONG"},
+        ))
+        with self.assertRaisesRegex(PaperHandoffError, "symbol identity"):
+            PaperCandidateExecutor(self.journal)
     def test_mismatched_result_engine_identity_fails_closed(self):
         event_id = "result-identity-mismatch"
         self.journal.append(JournalAppend(
