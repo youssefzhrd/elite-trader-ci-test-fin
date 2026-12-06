@@ -189,6 +189,8 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
             allow_unvalidated_paper=True,
             generated_at_ms=1800000000101,
         )
+        self.assertTrue(snapshot.health.ledger_integrity)
+        self.assertTrue(snapshot.health.journal_integrity)
         self.assertTrue(snapshot.health.reconciliation_required)
         self.assertFalse(snapshot.health.paper_execution_enabled)
         self.assertFalse(any(item.can_submit_paper for item in snapshot.candidates))
@@ -240,6 +242,40 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.assertFalse(snapshot.health.paper_execution_enabled)
         self.assertFalse(any(x.can_submit_paper for x in snapshot.candidates))
 
+    def test_ledger_integrity_failure_does_not_mark_dashboard_healthy(self):
+        def broken_integrity():
+            raise RuntimeError("ledger unavailable")
+        self.ledger.verify_integrity = broken_integrity
+        executor = PaperCandidateExecutor(self.journal)
+        snapshot = OperatorDashboardBuilder(
+            self.ledger, self.journal, candidate_executor=executor
+        ).build(
+            pipeline_result=self.pipeline_result,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000102,
+        )
+        self.assertFalse(snapshot.health.ledger_integrity)
+        self.assertTrue(snapshot.health.journal_integrity)
+        self.assertFalse(snapshot.health.accounting_complete)
+        self.assertTrue(snapshot.health.reconciliation_required)
+        self.assertFalse(snapshot.health.paper_execution_enabled)
+        self.assertFalse(any(item.can_submit_paper for item in snapshot.candidates))
+
+    def test_reconciliation_status_read_failure_disables_dashboard_paper_controls(self):
+        executor = PaperCandidateExecutor(self.journal)
+        executor._find_pending_requests = lambda: (_ for _ in ()).throw(RuntimeError("journal read failed"))
+        snapshot = OperatorDashboardBuilder(
+            self.ledger, self.journal, candidate_executor=executor
+        ).build(
+            pipeline_result=self.pipeline_result,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000103,
+        )
+        self.assertTrue(snapshot.health.ledger_integrity)
+        self.assertTrue(snapshot.health.journal_integrity)
+        self.assertTrue(snapshot.health.reconciliation_required)
+        self.assertFalse(snapshot.health.paper_execution_enabled)
+        self.assertFalse(any(item.can_submit_paper for item in snapshot.candidates))
     def test_snapshot_is_deterministic_for_same_sources_and_timestamp(self):
         builder = OperatorDashboardBuilder(self.ledger, self.journal)
         first = builder.build(pipeline_result=self.pipeline_result, generated_at_ms=1800000000006)
