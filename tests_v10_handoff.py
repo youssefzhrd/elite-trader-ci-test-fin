@@ -242,6 +242,55 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             PaperCandidateExecutor(self.journal)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_pending_handoff_cannot_reconcile_against_different_account(self):
+        event_id = "wrong-account-handoff"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id, "account_id": "another-account",
+                "candidate_id": "foreign-candidate", "position_id": "foreign-position",
+                "symbol": "BTCUSDT", "side": "LONG",
+            },
+        ))
+        self.ledger.record_position_open(
+            event_id=event_id, position_id="foreign-position", symbol="BTCUSDT",
+            side="LONG", qty="0.1", entry_price="115", entry_fee="0", stop_price="100",
+            occurred_at=self.cycle.created_at.isoformat(),
+        )
+        executor = PaperCandidateExecutor(self.journal)
+        with self.assertRaisesRegex(PaperHandoffError, "different accounting account identity"):
+            executor.reconcile_pending(self.engine)
+        self.assertTrue(executor.reconciliation_required)
+        self.assertNotIn(
+            f"paper-result:{event_id}",
+            [event.event_id for event in self.journal.read()],
+        )
+
+    def test_completed_result_from_different_account_blocks_new_execution(self):
+        event_id = "wrong-account-completed-result"
+        self.journal.append(JournalAppend(
+            f"paper-request:{event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": event_id, "account_id": "another-account",
+                "candidate_id": "foreign-candidate", "position_id": "foreign-position",
+                "symbol": "BTCUSDT", "side": "LONG",
+            },
+        ))
+        self.journal.append(JournalAppend(
+            f"paper-result:{event_id}", "PAPER_EXECUTION_RESULT",
+            {
+                "engine_event_id": event_id, "candidate_id": "foreign-candidate",
+                "position_id": "foreign-position", "accepted": False, "reason": "REJECTED",
+            },
+        ))
+        executor = PaperCandidateExecutor(self.journal)
+        with self.assertRaisesRegex(PaperHandoffJournalError, "different accounting account identity"):
+            executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="new-after-account-mismatch", position_id="new-position",
+                allow_unvalidated_paper=True,
+            )
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
     def test_unrelated_accepted_result_without_ledger_blocks_new_execution(self):
         event_id = "unrelated-accepted-without-ledger"
         self.journal.append(JournalAppend(
