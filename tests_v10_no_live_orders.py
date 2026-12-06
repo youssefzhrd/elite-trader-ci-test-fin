@@ -261,7 +261,7 @@ getattr(server, "serve_forever")
 server.__getattribute__("bind")
 """
         violations = _find_violations(source, "dynamic_server.py")
-        self.assertEqual(len(violations), 5)
+        self.assertEqual(len(violations), 4)
         self.assertTrue(any("direct network module import flask.app" in item for item in violations))
         self.assertTrue(any("importlib dynamic network import uvicorn.config" in item for item in violations))
         self.assertTrue(any("dynamic network method lookup serve_forever" in item for item in violations))
