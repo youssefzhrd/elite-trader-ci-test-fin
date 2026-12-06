@@ -822,6 +822,7 @@ def _normalize_risk_decision_context(
     entry_fee: Decimal,
     execution_context: Optional[Mapping[str, Any]],
     trusted_risk_config: Optional[Mapping[str, Any]] = None,
+    trusted_risk_state: Optional[Mapping[str, Any]] = None,
     error_type: type[Exception] = LedgerValidationError,
 ) -> Optional[dict[str, Any]]:
     """Recompute and verify the exact risk decision that authorized an entry."""
@@ -838,6 +839,8 @@ def _normalize_risk_decision_context(
         raise error_type("risk decision evidence requires a captured market snapshot")
     if model_version == "paper-depth-v3" and trusted_risk_config is None:
         raise error_type("paper-depth-v3 entry requires the durable risk policy configuration")
+    if model_version == "paper-depth-v3" and trusted_risk_state is None:
+        raise error_type("paper-depth-v3 entry requires the durable account risk state")
     if stop_price is None:
         raise error_type("risk decision evidence requires an initial protective stop")
 
@@ -875,6 +878,8 @@ def _normalize_risk_decision_context(
 
     try:
         normalized_config = _normalize_risk_policy_config(config_data, error_type)
+        if trusted_risk_state is not None and dict(state_data) != dict(trusted_risk_state):
+            raise ValueError("risk decision state differs from the durable account risk state")
         if trusted_risk_config is not None and normalized_config != dict(trusted_risk_config):
             raise ValueError("risk decision configuration differs from the durable risk policy")
         if model_version == "paper-depth-v3" and normalized_config != dict(trusted_risk_config or {}):
@@ -1431,6 +1436,7 @@ class AccountingLedger:
             requested_notional=notional, entry_price=price, entry_fee=fee,
             execution_context=execution_context_data,
             trusted_risk_config=trusted_risk_config,
+            trusted_risk_state=self.latest_risk_state(),
         )
         _validate_execution_fill_against_market_snapshot(
             execution_context_data, order_fills, side,
@@ -3201,6 +3207,7 @@ class AccountingLedger:
                         entry_price=entry_price, entry_fee=fee,
                         execution_context=execution_context,
                         trusted_risk_config=risk_policy_config,
+                        trusted_risk_state=risk_state,
                         error_type=LedgerIntegrityError,
                     )
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
