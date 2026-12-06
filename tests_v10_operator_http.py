@@ -1,0 +1,57 @@
+"""Tests for the read-only local operator HTTP boundary."""
+import json
+import threading
+import unittest
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+from elite_trader_v10.operator_http import OperatorHttpServer, OperatorHttpServerError
+
+
+class OperatorHttpServerTests(unittest.TestCase):
+    def _server(self, provider=None):
+        return OperatorHttpServer(provider or (lambda: object()))
+
+    def test_loopback_only_and_validation(self):
+        with self.assertRaises(OperatorHttpServerError):
+            self._server(lambda: object(), host="0.0.0.0")
+        with self.assertRaises(ValueError):
+            self._server(lambda: object(), port=True)
+
+    def test_health_endpoint_is_paper_only(self):
+        with self._server() as server:
+            with urlopen(f"http://127.0.0.1:{server.address[1]}/healthz", timeout=2) as response:
+                self.assertEqual(response.status, 200)
+                body = json.loads(response.read())
+        self.assertEqual(body, {"status": "ok", "paper_only": True})
+
+    def test_dashboard_endpoint_serializes_provider_snapshot(self):
+        from tests_v10_operator_api import OperatorDashboardBuilderTestsFixture
+        fixture = OperatorDashboardBuilderTestsFixture()
+        try:
+            with self._server(lambda: fixture.builder.build(generated_at_ms=1800000000200)) as server:
+                with urlopen(f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2) as response:
+                    body = json.loads(response.read())
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(body["api_schema_version"], "operator-dashboard-api-v1")
+        finally:
+            fixture.close()
+
+    def test_write_methods_are_rejected(self):
+        with self._server() as server:
+            request = Request(f"http://127.0.0.1:{server.address[1]}/dashboard", method="POST", data=b"{}")
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(request, timeout=2)
+        self.assertEqual(ctx.exception.code, 405)
+        self.assertEqual(json.loads(ctx.exception.read()), {"error": "read_only"})
+
+    def test_provider_failure_fails_closed(self):
+        with self._server(lambda: (_ for _ in ()).throw(RuntimeError("boom"))) as server:
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2)
+        self.assertEqual(ctx.exception.code, 503)
+        self.assertEqual(json.loads(ctx.exception.read())["error"], "dashboard_unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()
