@@ -97,17 +97,24 @@ FORBIDDEN_ORDER_CALLS = {
 }
 
 
+def _is_forbidden_network_module(module):
+    return isinstance(module, str) and any(
+        module == blocked or module.startswith(blocked + ".")
+        for blocked in FORBIDDEN_NETWORK_MODULES
+    )
+
+
 def _find_violations(source, relative="<test>"):
     violations = []
     tree = ast.parse(source, filename=relative)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in FORBIDDEN_NETWORK_MODULES:
+                if _is_forbidden_network_module(alias.name):
                     violations.append(
                         f"{relative}:{node.lineno}: direct network module import {alias.name}"
                     )
-        if isinstance(node, ast.ImportFrom) and node.module in FORBIDDEN_NETWORK_MODULES:
+        if isinstance(node, ast.ImportFrom) and _is_forbidden_network_module(node.module):
             violations.append(
                 f"{relative}:{node.lineno}: direct network module import {node.module}"
             )
@@ -128,7 +135,7 @@ def _find_violations(source, relative="<test>"):
                     module_arg = node.args[0]
                     if (
                         isinstance(module_arg, ast.Constant)
-                        and module_arg.value in FORBIDDEN_NETWORK_MODULES
+                        and _is_forbidden_network_module(module_arg.value)
                     ):
                         violations.append(
                             f"{relative}:{node.lineno}: dynamic network import {module_arg.value}"
@@ -151,13 +158,33 @@ def _find_violations(source, relative="<test>"):
                     f"{relative}:{node.lineno}: dynamic order-method lookup {node.args[0].value}"
                 )
             elif (
+                isinstance(node.func, ast.Name)
+                and node.func.id in {"getattr", "__getattr__", "__getattribute__"}
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in FORBIDDEN_NETWORK_CALLS
+            ):
+                violations.append(
+                    f"{relative}:{node.lineno}: dynamic network method lookup {node.args[1].value}"
+                )
+            elif (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"__getattr__", "__getattribute__"}
+                and len(node.args) >= 1
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value in FORBIDDEN_NETWORK_CALLS
+            ):
+                violations.append(
+                    f"{relative}:{node.lineno}: dynamic network method lookup {node.args[0].value}"
+                )
+            elif (
                 isinstance(node.func, ast.Attribute)
                 and node.func.attr == "import_module"
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "importlib"
                 and node.args
                 and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value in FORBIDDEN_NETWORK_MODULES
+                and _is_forbidden_network_module(node.args[0].value)
             ):
                 violations.append(
                     f"{relative}:{node.lineno}: importlib dynamic network import {node.args[0].value}"
@@ -224,6 +251,21 @@ asyncio.start_server(handler, "0.0.0.0", 8080)
         self.assertTrue(any("direct network module import socketserver" in item for item in violations))
         self.assertTrue(any("network listener/connection method listen" in item for item in violations))
         self.assertTrue(any("network listener/connection method start_server" in item for item in violations))
+
+    def test_guard_rejects_nested_server_modules_and_dynamic_listener_lookup(self):
+        source = """
+from flask.app import Flask
+import importlib
+importlib.import_module("uvicorn.config")
+getattr(server, "serve_forever")
+server.__getattribute__("bind")
+"""
+        violations = _find_violations(source, "dynamic_server.py")
+        self.assertEqual(len(violations), 5)
+        self.assertTrue(any("direct network module import flask.app" in item for item in violations))
+        self.assertTrue(any("importlib dynamic network import uvicorn.config" in item for item in violations))
+        self.assertTrue(any("dynamic network method lookup serve_forever" in item for item in violations))
+        self.assertTrue(any("dynamic network method lookup bind" in item for item in violations))
 
     def test_guard_rejects_direct_network_module_imports(self):
         source = """
