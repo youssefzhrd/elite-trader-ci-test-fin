@@ -1359,3 +1359,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Implementation commit: `fa391babc153deb0d886796e2d3a57528e527371`; regression-test commit: `cdfa652061f3f752e92a3756806ab12e2268ac6d`.
 - Latest fully tested code/test commit: `cdfa652061f3f752e92a3756806ab12e2268ac6d`. PR #4 remains open/draft/unmerged.
 - Next: review how pending requests and terminal results behave when journal and ledger are individually healthy but belong to different account/database identities. Confirm the handoff layer cannot accidentally reconcile a journal request against the wrong paper account.
+
+
+## Cross-account handoff isolation — 2026-12-06
+- Continued the account/database identity audit. Durable handoff requests previously did not record which paper account they belonged to, so a pending request from one account could theoretically be examined against another account's ledger if event IDs and position fields happened to collide.
+- Every new paper handoff request now records the ledger's logical `account_id`. The durable request validator requires it, and pending reconciliation plus global terminal-result verification require exact equality with `engine.ledger.account_id` before consulting ledger events.
+- A journal request belonging to another account remains pending and cannot be resolved against the current engine's ledger. A completed result from another account blocks all new paper execution. No attempt is made to silently migrate or reinterpret older incomplete requests.
+- Added regressions for a pending foreign-account request with a coincidentally matching ledger event and a terminal result belonging to a different account.
+- Test fixtures were updated to include account identity in valid request records. Intermediate CI failures were caused by malformed fixture edits and incomplete old fixtures; those were corrected before the final run.
+- CI run `47593954001` passed on Python 3.12 and Python 3.15, both with **517 tests** and all 25/25 concurrency stress iterations. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593954001
+- Implementation commit: `a342aab9b5a2f536cde78f6e355312e26fc751fc`; account-isolation tests: `408acbdc0f72a5306bb37d445ce433ad694613a5`; final fixture cleanup: `45a625e5f3ff6fea433b085a0b3fdb49927c8406`.
+- Latest fully tested code/test commit: `45a625e5f3ff6fea433b085a0b3fdb49927c8406`. PR #4 remains open/draft/unmerged.
+- Next: inspect journal/account identity binding beyond logical account ID. Determine whether the current journal itself has a stable identity that should be included in requests/results to prevent accidental journal-file substitution or replay across separate runs.
