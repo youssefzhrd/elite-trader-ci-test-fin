@@ -1234,6 +1234,10 @@ class AccountingLedger:
                 raise LedgerValidationError("initial stop must be on the loss side of entry")
 
         timestamp = _utc_iso(occurred_at)
+        _validate_execution_fill_against_market_snapshot(
+            execution_context_data, order_fills, side,
+            opening=True, occurred_at=timestamp,
+        )
         payload = {
             "position_id": position_id.strip(),
             "symbol": symbol.strip().upper(),
@@ -1375,6 +1379,10 @@ class AccountingLedger:
                 )
                 execution_context = _normalize_execution_context_fingerprint(
                     execution_context_fingerprint, execution_context_data
+                )
+                _validate_execution_fill_against_market_snapshot(
+                    execution_context_data, order_fills, row["side"],
+                    opening=False, occurred_at=timestamp,
                 )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
