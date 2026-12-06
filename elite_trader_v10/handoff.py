@@ -196,6 +196,8 @@ class PaperCandidateExecutor:
         try:
             self.journal.verify_integrity()
             self._pending_engine_event_ids = self._find_pending_requests()
+        except PaperHandoffError as exc:
+            raise PaperHandoffJournalError(str(exc)) from exc
         except Exception as exc:
             raise PaperHandoffJournalError(
                 "decision journal is unavailable; paper engine was not called"
@@ -207,6 +209,8 @@ class PaperCandidateExecutor:
             )
         try:
             existing_result = self._existing_result(event_id, candidate_id, position_id, engine)
+        except PaperHandoffError as exc:
+            raise PaperHandoffJournalError(str(exc)) from exc
         except Exception as exc:
             raise PaperHandoffJournalError(
                 "decision journal is unavailable; paper engine was not called"
