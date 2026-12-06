@@ -1293,3 +1293,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The first implementation CI run exposed that the final in-memory pending set was still clearing indeterminate IDs; that was corrected in `6250cca9...`. Final CI run `47593099925` passed on Python 3.12 and Python 3.15, both with **505 tests** and all 25/25 concurrency stress iterations. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593099925
 - Remaining product gap: an indeterminate handoff now safely blocks trading, but there is not yet a dedicated operator workflow to prove an engine call is no longer in flight and explicitly resolve a request that has no ledger event. Do not auto-clear it or pretend that independent journal and ledger databases are atomic.
 - Latest tested code commit: `6250cca9df5455254f185c9648cac2264ccee935`. PR #4 remains open/draft/unmerged; no main changes, paper-only, no listener, no live orders.
+
+
+## Live handoff reconciliation status refresh — 2026-12-06
+- Continued the long-lived executor audit. The `reconciliation_required` property previously exposed only the executor's in-memory startup cache, so another process could append a pending request or a reconciliation result while the displayed/operator-facing status remained stale.
+- Changed the property to refresh pending requests from the durable journal every time it is read. If the journal cannot be read or semantic validation fails, it reports reconciliation as required (fail closed).
+- Added `test_reconciliation_status_refreshes_external_pending_request`, which appends a request through a second journal connection after executor construction and verifies the original executor immediately reports reconciliation required.
+- Implementation commit: `f8a15649bc15e75a823adb89d43d7b3a9b60c3b8`; test commit: `bf7017131248eab862e91c45205e528b62db022a`.
+- CI run `47593185533` passed on Python 3.12 and Python 3.15, both with **506 tests** and all 25/25 concurrency stress iterations. The new external-status-refresh regression was present in both job logs. Run URL: https://github.com/youssefzhrd/elite-trader-ci-test-fin/actions/runs/47593185533
+- Latest fully tested code commit: `f8a15649bc15e75a823adb89d43d7b3a9b60c3b8`; latest test commit: `bf7017131248eab862e91c45205e528b62db022a`. PR #4 remains open/draft/unmerged.
+- Next: design a trustworthy operator-resolution path for indeterminate no-ledger handoffs. It must require evidence that the prior engine execution is quiescent and an authenticated operator approval from a real host; do not add a boolean-only or string-ID-only pseudo-security override to this paper-core mirror.
