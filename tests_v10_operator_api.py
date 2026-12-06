@@ -220,14 +220,20 @@ class DashboardReadOnlyRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(json.loads(response.body), {"error": "not_found"})
 
-    def test_no_operator_resolution_route_is_exposed(self):
-        response = handle_dashboard_request(
-            "POST", "/v1/reconciliation/resolve", self.snapshot,
-            access_grant=self.grant, now_ms=1800000000201,
-        )
-        self.assertEqual(response.status_code, 404)
-        self.assertEqual(json.loads(response.body), {"error": "not_found"})
-        self.assertNotIn("Allow", response.headers)
+    def test_no_operator_resolution_or_risk_reset_route_is_exposed(self):
+        for path in (
+            "/v1/reconciliation/resolve",
+            "/v1/risk/reset",
+            "/v1/operator/approval",
+        ):
+            with self.subTest(path=path):
+                response = handle_dashboard_request(
+                    "POST", path, self.snapshot,
+                    access_grant=self.grant, now_ms=1800000000201,
+                )
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(json.loads(response.body), {"error": "not_found"})
+                self.assertNotIn("Allow", response.headers)
     def test_unauthorized_request_fails_closed_without_serializing_snapshot(self):
         response = handle_dashboard_request("GET", "/v1/dashboard", object())
         self.assertEqual(response.status_code, 401)
