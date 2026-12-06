@@ -557,7 +557,7 @@ class PaperCandidateExecutor:
             raise TypeError("engine must be the independent PaperTradingEngine")
         self.journal.verify_integrity()
         engine.ledger.verify_integrity()
-        self._verify_completed_results_against_ledger(engine)
+        self._verify_completed_results_against_ledger(engine.ledger)
         # Refresh the durable request/result view in case another executor
         # reconciled a request while this instance remained alive.
         self._pending_engine_event_ids = self._find_pending_requests()
