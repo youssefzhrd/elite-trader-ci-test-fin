@@ -19,7 +19,7 @@ Updated: 2026-12-06
 | Frontend & User Experience (v10) | **0% — 0 of 9 delivery milestones verified** | No v10 frontend screens or end-user UI implementation are present in this public mirror. |
 | Windows application | 0% verified in this mirror | No Windows client, installer, packaging or desktop-device validation is present here. |
 | iPhone application | 0% verified in this mirror | No iOS client, mobile packaging or device validation is present here. |
-| Secure operator connectivity | Partial design/contract; not transport-ready | Security requirements and fail-closed dashboard claims exist. No real pairing/session provider, TLS host, listener or LAN access is implemented. |
+| Secure operator connectivity | Partial design/contract; not transport-ready | Dashboard transport and indeterminate-handoff recovery contracts are documented; dashboard grants require the exact read-only scope. No real pairing/session provider, execution fence, authenticated resolution approval, TLS host, listener or LAN access is implemented. |
 | End-to-end product validation and release | Not started / not verified | Isolated paper-core CI is not a full application integration test or release sign-off. |
 
 ## Frontend & User Experience — dedicated chapter
