@@ -305,17 +305,16 @@ class PaperCandidateExecutor:
                 requested_notional=requested_notional,
                 at=timestamp,
             )
-        except Exception as exc:
-            result_payload = {
-                "engine_event_id": event_id,
-                "candidate_id": candidate_id,
-                "status": "ENGINE_EXCEPTION",
-                "error_type": type(exc).__name__,
-                "message": str(exc)[:1000],
-            }
-            self._append_result_or_latch(event_id, candidate_id, result_payload)
-            self._pending_engine_event_ids.discard(event_id)
-            return self._result(candidate_id, False, "PAPER_ENGINE_EXCEPTION", None, "COMPLETE", (request_id, f"paper-result:{event_id}"))
+        except Exception:
+            # An exception at this boundary does not prove that the engine
+            # failed before committing. Keep the durable request unresolved;
+            # reconciliation must inspect the accounting ledger before any
+            # terminal result is recorded.
+            self._pending_engine_event_ids.add(event_id)
+            return self._result(
+                candidate_id, False, "PAPER_ENGINE_OUTCOME_INDETERMINATE", None,
+                "RECONCILIATION_REQUIRED", (request_id,), True,
+            )
 
         result_payload = {
             "engine_event_id": event_id,
