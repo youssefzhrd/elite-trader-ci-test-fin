@@ -135,8 +135,13 @@ class PaperCandidateExecutor:
             raise ValueError("allow_unvalidated_paper must be boolean")
         # Another process may have appended or resolved a request since this
         # executor was constructed. Never rely on the startup-only cache.
-        self.journal.verify_integrity()
-        self._pending_engine_event_ids = self._find_pending_requests()
+        try:
+            self.journal.verify_integrity()
+            self._pending_engine_event_ids = self._find_pending_requests()
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "decision journal is unavailable; paper engine was not called"
+            ) from exc
         if self._pending_engine_event_ids:
             return self._result(
                 candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED", None,
