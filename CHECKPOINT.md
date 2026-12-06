@@ -1176,3 +1176,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Security-contract documentation commit: `d055b30c532ea6f2cfe77dd905edb5953b3dd36d`.
 - The earlier intermediate CI runs `47590767609` and `47590844196` failed because the implementation commits temporarily landed before their corresponding test updates. The subsequent matching test commit run `47590771327` passed the boolean-gate stage, and run `47590847869` passed both interpreters for the final claims-based interface. Do not treat intermediate failures as current code failures.
 - Next: review the authorization grant API for strict schema/type behavior and add host-adapter contract tests without creating a listener. Then implement a concrete pairing/session provider only after selecting vetted cryptographic dependencies and testing revocation/rotation. Keep LAN access disabled, paper-only, feature-branch-only, and PR #4 draft.
+
+
+## Continuation checkpoint — strict authorization-claim schema audit — 2026-12-06
+- Extended `DashboardAccessGrant.permits_dashboard_read()` to reject identifiers that are empty, over 128 characters, or contain ASCII control characters; scopes must be a `frozenset` of bounded, trimmed, printable strings; timestamps must be integer (not bool), non-negative, and strictly ordered; session expiry remains exclusive; revoked sessions and missing read scope remain denied.
+- Added regression cases for mutable scope sets, malformed scopes, control characters, negative timestamps, oversized identifiers, and the existing expiry/revocation/scope cases.
+- Strict-schema implementation commit: `4fef79a2df055b6540b150089bdc7706f5592323`; test commit: `a7848822c20d8275d641b3a89b445c750c97627d`.
+- The first strict-schema CI attempt (`47590919222`, run 815) found one test-fixture error: the test used a literal backslash-n sequence rather than an actual newline/control character. The production validator correctly rejects actual control characters. Corrected the fixture to use `chr(10)` in commit `ff8cc5d66e461256addbf3a16cee4f479a04de69`.
+- Matching verification run `47590955546` (run 816) is currently in progress on Python 3.12 and Python 3.15. Check its full job summaries before marking strict-schema tests validated.
+- Current branch head at this checkpoint: `ff8cc5d66e461256addbf3a16cee4f479a04de69`. PR #4 remains draft/unmerged; do not merge or modify `main`.
+- Next: verify run 816; if a failure remains, inspect decoded job logs and fix it. Then record the final verified commit/run and continue the host-adapter authorization contract review. No listener or live-order path is permitted.
