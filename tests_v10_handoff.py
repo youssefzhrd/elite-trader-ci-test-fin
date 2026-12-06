@@ -231,6 +231,16 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_malformed_request_identity_fails_closed_during_executor_startup(self):
+        self.journal.append(JournalAppend(
+            "paper-request:wrong-id", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": "different-engine-id", "candidate_id": "bad-request"},
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        with self.assertRaisesRegex(PaperHandoffError, "invalid engine event identity"):
+            PaperCandidateExecutor(self.journal)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_existing_executor_refreshes_external_pending_requests(self):
         event_id = "external-pending-event"
         self.journal.append(JournalAppend(
