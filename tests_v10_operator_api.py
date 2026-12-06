@@ -13,6 +13,7 @@ from elite_trader_v10.operator_api import (
 )
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.handoff import PaperCandidateExecutor
+from elite_trader_v10.journal import JournalAppend
 
 
 class OperatorDashboardSerializationTests(unittest.TestCase):
@@ -70,6 +71,16 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
             {"status": "HEALTHY", "source": "public_market_data"},
         )
 
+    def test_journal_event_payloads_never_enter_dashboard_json(self):
+        self.base.journal.append(JournalAppend(
+            "secret-bearing-event-id", "SYSTEM_ERROR",
+            {"api_key": "DO_NOT_LEAK_EVENT_PAYLOAD", "secret": "DO_NOT_LEAK_SECRET"},
+        ))
+        snapshot = self.base.builder.build(generated_at_ms=1800000000106)
+        serialized = snapshot_to_json(snapshot)
+        self.assertNotIn("DO_NOT_LEAK", serialized)
+        self.assertNotIn('"payload"', serialized)
+        self.assertIn("secret-bearing-event-id", serialized)
     def test_non_finite_safe_health_values_are_rejected(self):
         snapshot = self.base.builder.build(
             market_data_health={"status": "HEALTHY", "age_seconds": float("nan")},
