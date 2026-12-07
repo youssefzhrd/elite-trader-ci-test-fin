@@ -1144,3 +1144,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Commits: `31af2d1c073d314fa1d60c12ebefc771f34eaada`, `ae3b25c5b0a74736d4aa6ba26dc207b2473ca298`, `f7b8419415cce1f2f7b4e26fad8b16bdeff975d9`.
 - Validation status: local execution is unavailable through the repository connector in this run; CI validation is required before completion. No live-order code, credentials, or safety guards were changed.
 - Next task: use CI to validate the new HTTP boundary, then add authenticated/session-safe device access only if the operator-product requirements justify it; keep the current boundary read-only and paper-only.
+
+
+## Continuation checkpoint — operator HTTP error disclosure hardening — 2026-12-08
+- Corrected the read-only operator HTTP boundary so dashboard-provider failures return only the generic `dashboard_unavailable` error; internal exception text is no longer exposed over HTTP.
+- Added a regression test proving exception details are absent from the 503 response and removed an unused test import.
+- Commits: `73197c3b63c64cf54468b8eb6a7c540dad6e962c` (implementation), `7160390e98caae15ec05663037e0a2f7bb6c815e` (regression test).
+- Validation status: awaiting GitHub Actions on the updated feature branch; no live-order code, credentials, or safety guards changed.
+- Next task: inspect CI for the updated head and fix any regression before extending the operator boundary.
