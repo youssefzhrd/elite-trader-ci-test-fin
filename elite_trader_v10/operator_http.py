@@ -47,8 +47,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if not isinstance(snapshot, OperatorDashboardSnapshot):
                     raise TypeError("dashboard provider returned an invalid snapshot")
                 self._send_json(200, snapshot_to_json(snapshot))
-            except Exception as exc:
-                self._send_json(503, json.dumps({"error": "dashboard_unavailable", "detail": str(exc)}, separators=(",", ":")))
+            except Exception:
+                self._send_json(503, json.dumps({"error": "dashboard_unavailable"}, separators=(",", ":")))
             return
         self._send_json(404, json.dumps({"error": "not_found"}, separators=(",", ":")))
 
