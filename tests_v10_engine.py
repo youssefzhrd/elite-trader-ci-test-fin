@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
 import json
 import os
 import tempfile
@@ -10,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from elite_trader_v10.accounting import AccountingLedger, LedgerValidationError
+from elite_trader_v10.accounting import AccountingLedger, LedgerIntegrityError, LedgerValidationError
 from elite_trader_v10.execution import (
     ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator, SymbolTradingRules,
 )
@@ -26,7 +27,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = os.path.join(self.temp.name, "paper-engine.sqlite3")
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
         self.execution = PaperExecutionSimulator(
             ExecutionConfig(
                 taker_fee_rate="0.0005",
@@ -59,6 +60,35 @@ class PaperTradingEngineTests(unittest.TestCase):
             captured_at=captured_at or self.now - timedelta(milliseconds=100),
         )
 
+    def rewrite_event_payload_and_rebuild_chain(self, ledger, event_id, mutate):
+        with ledger._lock:
+            rows = ledger._conn.execute(
+                "SELECT event_id, event_type, occurred_at, payload_json "
+                "FROM ledger_events ORDER BY sequence"
+            ).fetchall()
+            events = []
+            for row in rows:
+                payload = dict(json.loads(row["payload_json"]))
+                if row["event_id"] == event_id:
+                    payload = mutate(payload)
+                events.append((row["event_id"], row["event_type"], payload, row["occurred_at"]))
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_delete")
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute("DELETE FROM ledger_events")
+            for current_id, event_type, payload, occurred_at in events:
+                ledger._insert_event_locked(current_id, event_type, payload, occurred_at)
+            ledger._conn.execute("COMMIT")
+
+    def open_risk_evidence_position(self, ledger, event_id="risk-evidence-entry"):
+        engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
+        result = engine.open_position(
+            event_id=event_id, position_id=f"{event_id}-position",
+            book=self.make_book(), side="LONG", stop_price="98",
+            market_data_fresh=True, requested_notional="50", at=self.now,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        return result
     def test_funding_history_staging_handles_overlapping_windows_without_booking(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
@@ -656,7 +686,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("0.6"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now + timedelta(milliseconds=500),
+            fetched_at=self.now - timedelta(milliseconds=50),
         )
         class RefreshedRules:
             def get_all_symbol_rules(self):
@@ -2357,6 +2387,39 @@ class PaperTradingEngineTests(unittest.TestCase):
                 self.execution,
             )
 
+    def test_new_entry_cannot_reuse_same_captured_book_side(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor(RiskConfig(
+            initial_balance="100",
+            risk_per_trade_pct="0.10",
+            max_portfolio_stop_risk_pct="0.50",
+            max_daily_loss_pct="0.50",
+            emergency_drawdown_pct="0.90",
+            max_leverage="10",
+            min_notional="5",
+            max_daily_trades=0,
+            max_same_symbol=0,
+            correlation_limit=0,
+        ))
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        captured_book = self.make_book()
+        first = engine.open_position(
+            event_id="same-book-entry-first",
+            position_id="same-book-position-first",
+            book=captured_book, side="LONG", stop_price="98",
+            market_data_fresh=True, requested_notional="100", at=self.now,
+        )
+        self.assertTrue(first.accepted, first.reason)
+        second = engine.open_position(
+            event_id="same-book-entry-second",
+            position_id="same-book-position-second",
+            book=captured_book, side="LONG", stop_price="98",
+            market_data_fresh=True, requested_notional="100", at=self.now,
+        )
+        self.assertFalse(second.accepted)
+        self.assertIn("captured order-book side was already used", second.reason)
+        self.assertEqual(ledger.snapshot({"BTCUSDT": "100"})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
     def test_engine_sizes_executes_and_records_a_fee_aware_entry(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
@@ -3801,6 +3864,12 @@ class PaperTradingEngineTests(unittest.TestCase):
                 payload = dict(json.loads(row["payload_json"]))
                 if row["event_id"] in legacy_event_ids:
                     payload.pop("execution_order_fills", None)
+                    legacy_context = payload.get("execution_context")
+                    if legacy_context is not None:
+                        legacy_context["model_version"] = "paper-depth-v1"
+                        payload["execution_context_fingerprint"] = hashlib.sha256(
+                            json.dumps(legacy_context, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                        ).hexdigest()
                 legacy_events.append(
                     (row["event_id"], row["event_type"], payload, row["occurred_at"])
                 )
@@ -3827,6 +3896,114 @@ class PaperTradingEngineTests(unittest.TestCase):
             self.assertEqual(after[field], before[field])
         self.assertTrue(recovered.verify_integrity())
 
+    def test_v3_entry_persists_reproducible_risk_decision_evidence(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+        payload = ledger.get_event("risk-evidence-entry")["payload"]
+        evidence = payload["risk_decision_context"]
+        self.assertEqual(evidence["version"], "risk-decision-v1")
+        self.assertTrue(evidence["decision"]["approved"])
+        self.assertTrue(evidence["decision"]["capped"])
+        self.assertEqual(evidence["decision"]["quantity"], payload["requested_qty"])
+        self.assertEqual(evidence["inputs"]["requested_notional"], "50")
+        self.assertLess(Decimal(evidence["decision"]["notional_usdt"]), Decimal("50"))
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_replay_rejects_rehashed_risk_decision_quantity_tampering(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_decision(payload):
+            payload["risk_decision_context"]["decision"]["quantity"] = "999"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_decision
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "stored risk decision quantity does not match recomputation"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_rehashed_risk_requested_notional_mismatch(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_requested_notional(payload):
+            payload["risk_decision_context"]["inputs"]["requested_notional"] = "1"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_requested_notional
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "risk requested notional does not match the position event"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_v3_entry_missing_risk_decision_evidence(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def remove_risk_evidence(payload):
+            payload.pop("risk_decision_context", None)
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", remove_risk_evidence
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "paper-depth-v3 entry requires risk decision evidence"
+        ):
+            ledger.verify_integrity()
+    def test_replay_rejects_risk_state_different_from_durable_snapshot(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_risk_state(payload):
+            payload["risk_decision_context"]["state"]["peak_equity"] = "999"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_risk_state
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "risk decision state differs from the durable account risk state"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_risk_configuration_different_from_durable_policy(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_risk_config(payload):
+            payload["risk_decision_context"]["config"]["risk_per_trade_pct"] = "0.5"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_risk_config
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "risk decision configuration differs from the durable risk policy"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_risk_fee_assumptions_different_from_execution_policy(self):
+        ledger = self.make_ledger("100")
+        self.open_risk_evidence_position(ledger)
+
+        def tamper_fee_assumptions(payload):
+            payload["risk_decision_context"]["inputs"]["estimated_entry_fee_rate"] = "0.0001"
+            payload["risk_decision_context"]["inputs"]["estimated_exit_fee_rate"] = "0.0001"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-evidence-entry", tamper_fee_assumptions
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "risk fee assumptions differ from the execution fee policy"
+        ):
+            ledger.verify_integrity()
     def test_execution_policy_change_conflicts_even_when_replayed_fill_is_identical(self):
         ledger = self.make_ledger("100")
         engine = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
@@ -3845,7 +4022,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         original_payload = ledger.get_event("execution-policy-entry")["payload"]
         self.assertEqual(
             original_payload["execution_context"]["model_version"],
-            "paper-depth-v1",
+            "paper-depth-v3",
         )
 
         changed_execution = PaperExecutionSimulator(
@@ -3875,7 +4052,7 @@ class PaperTradingEngineTests(unittest.TestCase):
 
         with patch(
             "elite_trader_v10.paper_engine.PAPER_EXECUTION_MODEL_VERSION",
-            "paper-depth-v2",
+            "paper-depth-v4",
         ):
             version_retry = PaperTradingEngine(
                 ledger, RiskGovernor(), self.execution
@@ -4383,7 +4560,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         persisted = ledger.latest_risk_state()
         self.assertEqual(
             persisted["last_update_at"],
-            "2026-12-05T12:00:01.000000Z",
+            newest.isoformat(timespec="microseconds").replace("+00:00", "Z"),
         )
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)

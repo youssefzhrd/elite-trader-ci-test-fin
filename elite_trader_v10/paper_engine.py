@@ -95,6 +95,9 @@ def _execution_context_snapshot(
     execution: PaperExecutionSimulator,
     symbol: str,
     book: Optional[OrderBookSnapshot] = None,
+    *,
+    model_version: Optional[str] = None,
+    include_model_version: bool = True,
 ) -> dict[str, Any]:
     config = execution.config
     config_data = {
@@ -123,10 +126,11 @@ def _execution_context_snapshot(
         "min_notional": format(rules.min_notional, "f"),
     }
     snapshot = {
-        "model_version": PAPER_EXECUTION_MODEL_VERSION,
         "config": config_data,
         "symbol_rules": rules_data,
     }
+    if include_model_version:
+        snapshot["model_version"] = model_version or PAPER_EXECUTION_MODEL_VERSION
     if book is not None:
         snapshot["market_snapshot"] = _execution_market_snapshot(book)
     return snapshot
@@ -136,9 +140,16 @@ def _execution_context_fingerprint(
     execution: PaperExecutionSimulator,
     symbol: str,
     book: Optional[OrderBookSnapshot] = None,
+    *,
+    model_version: Optional[str] = None,
+    include_model_version: bool = True,
 ) -> str:
     encoded = json.dumps(
-        _execution_context_snapshot(execution, symbol, book),
+        _execution_context_snapshot(
+            execution, symbol, book,
+            model_version=model_version,
+            include_model_version=include_model_version,
+        ),
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -236,6 +247,78 @@ class PaperEngineResult:
     snapshot: Optional[dict[str, Any]] = None
     operator_action_required: bool = False
 
+
+def _risk_decision_evidence(
+    risk: RiskGovernor,
+    decision: Any,
+    *,
+    open_positions: list[OpenPositionRisk],
+    requested_notional: Any | None,
+    estimated_fee_rate: Decimal,
+    daily_trade_count: Optional[int],
+    same_symbol_open_count: Optional[int],
+    correlated_open_count: Optional[int],
+    at: Optional[datetime],
+) -> dict[str, Any]:
+    """Persist the complete, reproducible input and output of an approved risk decision."""
+    config = risk.config
+    state = risk.state_dict()
+    decision_at = (
+        at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        if at is not None else state["last_update_at"]
+    )
+    return {
+        "version": "risk-decision-v1",
+        "config": {
+            "initial_balance": format(config.initial_balance, "f"),
+            "risk_per_trade_pct": format(config.risk_per_trade_pct, "f"),
+            "max_portfolio_stop_risk_pct": format(config.max_portfolio_stop_risk_pct, "f"),
+            "max_daily_loss_pct": format(config.max_daily_loss_pct, "f"),
+            "emergency_drawdown_pct": format(config.emergency_drawdown_pct, "f"),
+            "max_leverage": format(config.max_leverage, "f"),
+            "min_notional": format(config.min_notional, "f"),
+            "max_daily_trades": config.max_daily_trades,
+            "max_same_symbol": config.max_same_symbol,
+            "correlation_limit": config.correlation_limit,
+        },
+        "state": state,
+        "inputs": {
+            "equity": format(risk.current_equity, "f"),
+            "open_positions": [
+                {
+                    "symbol": item.symbol,
+                    "risk_usdt": format(item.risk_usdt, "f"),
+                    "notional_usdt": format(item.notional_usdt, "f"),
+                }
+                for item in open_positions
+            ],
+            "requested_notional": (
+                format(_decimal(requested_notional, "requested_notional"), "f")
+                if requested_notional is not None else None
+            ),
+            "estimated_entry_fee_rate": format(estimated_fee_rate, "f"),
+            "estimated_exit_fee_rate": format(estimated_fee_rate, "f"),
+            "daily_trade_count": daily_trade_count,
+            "same_symbol_open_count": same_symbol_open_count,
+            "correlated_open_count": correlated_open_count,
+            "at": decision_at,
+        },
+        "decision": {
+            "approved": decision.approved,
+            "reason": decision.reason,
+            "symbol": decision.symbol,
+            "side": decision.side,
+            "notional_usdt": format(decision.notional_usdt, "f"),
+            "quantity": format(decision.quantity, "f"),
+            "stop_risk_usdt": format(decision.stop_risk_usdt, "f"),
+            "estimated_cost_usdt": format(decision.estimated_cost_usdt, "f"),
+            "total_risk_usdt": format(decision.total_risk_usdt, "f"),
+            "leverage": format(decision.leverage, "f"),
+            "per_trade_budget_usdt": format(decision.per_trade_budget_usdt, "f"),
+            "portfolio_remaining_risk_usdt": format(decision.portfolio_remaining_risk_usdt, "f"),
+            "capped": decision.capped,
+        },
+    }
 
 class PaperTradingEngine:
     """Coordinates fail-closed entry sizing, simulated fills, and ledger events."""
@@ -418,7 +501,11 @@ class PaperTradingEngine:
 
     @_engine_serialized
     def reset_emergency_stop(self, *, operator_approved: bool = False) -> dict[str, Any]:
-        """Explicitly reset a recovered emergency latch and persist it immediately."""
+        """Reset a recovered latch through the trusted local approval boundary.
+
+        The boolean approval flag is a caller assertion, not identity proof. This method
+        is intentionally not exposed through the read-only operator API.
+        """
         previous_state = self.risk.state_dict()
         try:
             self.risk.reset_emergency_stop(operator_approved=operator_approved)
@@ -543,6 +630,16 @@ class PaperTradingEngine:
                         book.symbol,
                         book if isinstance(recorded_execution_context_data, Mapping)
                         and "market_snapshot" in recorded_execution_context_data else None,
+                        model_version=(
+                            recorded_execution_context_data.get("model_version")
+                            if isinstance(recorded_execution_context_data, Mapping)
+                            and recorded_execution_context_data.get("model_version") in ("paper-depth-v1", "paper-depth-v2")
+                            else None
+                        ),
+                        include_model_version=(
+                            isinstance(recorded_execution_context_data, Mapping)
+                            and "model_version" in recorded_execution_context_data
+                        ),
                     )
                 )
                 and retry_fill.filled_qty == recorded_qty
@@ -687,6 +784,15 @@ class PaperTradingEngine:
                 fill=fill, snapshot=before,
             )
 
+        risk_decision_evidence = _risk_decision_evidence(
+            self.risk, decision, open_positions=open_risks,
+            requested_notional=requested_notional,
+            estimated_fee_rate=fee_rate,
+            daily_trade_count=daily_trade_count,
+            same_symbol_open_count=same_symbol_open_count,
+            correlated_open_count=correlated_open_count,
+            at=at,
+        )
         try:
             self.ledger.record_position_open(
                 event_id=event_id,
@@ -711,6 +817,7 @@ class PaperTradingEngine:
                     self.execution, book.symbol, book
                 ),
                 requested_notional=requested_notional,
+                risk_decision_context=risk_decision_evidence,
             )
         except LedgerValidationError as exc:
             return PaperEngineResult(
@@ -816,6 +923,16 @@ class PaperTradingEngine:
                         book.symbol,
                         book if isinstance(recorded_execution_context_data, Mapping)
                         and "market_snapshot" in recorded_execution_context_data else None,
+                        model_version=(
+                            recorded_execution_context_data.get("model_version")
+                            if isinstance(recorded_execution_context_data, Mapping)
+                            and recorded_execution_context_data.get("model_version") in ("paper-depth-v1", "paper-depth-v2")
+                            else None
+                        ),
+                        include_model_version=(
+                            isinstance(recorded_execution_context_data, Mapping)
+                            and "model_version" in recorded_execution_context_data
+                        ),
                     )
                 )
                 and retry_fill.filled_qty == recorded_qty

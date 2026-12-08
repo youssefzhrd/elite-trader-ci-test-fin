@@ -9,7 +9,7 @@ from typing import Any, Mapping, Optional
 
 
 # Bump when depth walking, chunk allocation, fees, or other fill semantics change.
-PAPER_EXECUTION_MODEL_VERSION = "paper-depth-v1"
+PAPER_EXECUTION_MODEL_VERSION = "paper-depth-v3"
 
 
 def _d(value: Any, field: str) -> Decimal:

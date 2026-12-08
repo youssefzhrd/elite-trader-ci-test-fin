@@ -73,11 +73,60 @@ class AccountingLedgerTests(unittest.TestCase):
             },
         }
 
+    def _book_execution_context(
+        self, symbol, captured_at="2026-12-06T16:00:00.000000Z"
+    ):
+        context = self._symbol_execution_context(symbol)
+        context["model_version"] = "paper-depth-v2"
+        context["market_snapshot"] = {
+            "symbol": symbol,
+            "captured_at": captured_at,
+            "mark_price": "100",
+            "bids": [{"price": "99.95", "quantity": "20"}],
+            "asks": [{"price": "100.05", "quantity": "20"}],
+        }
+        return context
+    def _execution_order_fill(self, side, quantity="1", price=None):
+        qty = Decimal(quantity)
+        price = Decimal(price) if price is not None else (
+            Decimal("100.05") if side == "BUY" else Decimal("99.95")
+        )
+        notional = price * qty
+        fee = notional * Decimal("0.0005")
+        return [{
+            "requested_qty": format(qty, "f"),
+            "filled_qty": format(qty, "f"),
+            "unfilled_qty": "0",
+            "average_price": format(price, "f"),
+            "notional_usdt": format(notional, "f"),
+            "fee_usdt": format(fee, "f"),
+            "status": "FILLED",
+            "fills": [{"price": format(price, "f"), "quantity": format(qty, "f")}],
+        }]
     @staticmethod
     def _context_fingerprint(context):
         return hashlib.sha256(
             json.dumps(context, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
+
+    def test_concurrent_initialization_of_same_new_account_is_serialized(self):
+        path = os.path.join(self.temp.name, "concurrent-account-init.sqlite3")
+        worker_count = 8
+        barrier = threading.Barrier(worker_count)
+
+        def open_and_verify():
+            barrier.wait(timeout=5)
+            ledger = AccountingLedger(path, "concurrent-paper-account", "250")
+            try:
+                self.assertTrue(ledger.verify_integrity())
+                snapshot = ledger.snapshot({})
+                return snapshot["cash"], snapshot["initial_balance"]
+            finally:
+                ledger.close()
+
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            results = tuple(pool.map(lambda _: open_and_verify(), range(worker_count)))
+        self.assertEqual(results, (("250", "250"),) * worker_count)
 
     def test_executable_quantities_are_persisted_and_replayed(self):
         ledger = self.make_ledger("100")
@@ -1049,6 +1098,79 @@ class AccountingLedgerTests(unittest.TestCase):
             sqlite_decimal("0"),
         )
         self.assertEqual(str(event_pnl), "14.785")
+
+    def test_snapshot_uses_one_read_view_during_cross_connection_close(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="snapshot-race-open",
+            position_id="snapshot-race-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="1",
+            entry_price="100",
+            entry_fee="0.1",
+        )
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        committed = []
+
+        def close_between_snapshot_queries(statement):
+            if (
+                not committed
+                and statement.lstrip().upper().startswith("SELECT")
+                and "FROM POSITIONS WHERE STATUS = 'OPEN'" in statement.upper()
+            ):
+                committed.append(writer.record_position_close(
+                    event_id="snapshot-race-close",
+                    position_id="snapshot-race-position",
+                    qty="1",
+                    exit_price="110",
+                    exit_fee="0.055",
+                ))
+
+        ledger._conn.set_trace_callback(close_between_snapshot_queries)
+        snapshot = ledger.snapshot({"BTCUSDT": "110"})
+        ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(committed, [True])
+        # The writer committed after the snapshot's account-state read. Both
+        # fields must nevertheless describe the same pre-close database view.
+        self.assertEqual(snapshot["cash"], "99.9")
+        self.assertEqual(snapshot["open_position_count"], 1)
+        self.assertEqual(len(snapshot["open_positions"]), 1)
+        self.assertEqual(writer.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_integrity_verification_uses_one_read_view_during_cross_connection_write(self):
+        ledger = self.make_ledger("100")
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        committed = []
+
+        def append_between_integrity_queries(statement):
+            normalized = statement.lstrip().upper()
+            if (
+                not committed
+                and normalized.startswith("SELECT VALUE FROM META")
+            ):
+                committed.append(writer.record_position_open(
+                    event_id="integrity-race-open",
+                    position_id="integrity-race-position",
+                    symbol="BTCUSDT",
+                    side="LONG",
+                    qty="1",
+                    entry_price="100",
+                    entry_fee="0.1",
+                ))
+
+        ledger._conn.set_trace_callback(append_between_integrity_queries)
+        result = ledger.verify_integrity()
+        ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(committed, [True])
+        self.assertTrue(result)
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 1)
+        self.assertTrue(writer.verify_integrity())
 
     def test_missing_mark_never_reports_complete_equity(self):
         ledger = self.make_ledger("100")
@@ -2839,6 +2961,121 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.latest_risk_state(), newest_state)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_risk_state_utc_day_cannot_become_unknown_without_timestamps(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-day-known-first", state=state
+        ))
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-day-known-second", state=state
+        ))
+
+        unknown_day = dict(state)
+        unknown_day["utc_day"] = None
+        with self.assertRaisesRegex(
+            LedgerValidationError, "UTC day cannot become unknown"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-day-becomes-unknown", state=unknown_day
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def remove_day(payload):
+            payload["state"]["utc_day"] = None
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-day-known-second", remove_day
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "UTC day cannot become unknown after being established"
+        ):
+            ledger.verify_integrity()
+    def test_risk_state_daily_baseline_cannot_change_without_timestamps(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-baseline-first", state=state
+        ))
+        self.assertTrue(ledger.record_risk_state(
+            event_id="risk-baseline-second", state=state
+        ))
+
+        changed = dict(state)
+        changed["daily_start_equity"] = "90"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "daily baseline cannot change within a UTC day"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-baseline-changed", state=changed
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def change_daily_baseline(payload):
+            payload["state"]["daily_start_equity"] = "90"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-baseline-second", change_daily_baseline
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "daily baseline cannot change within a UTC day"
+        ):
+            ledger.verify_integrity()
+    def test_risk_state_without_timestamps_cannot_improve_equity(self):
+        ledger = self.make_ledger("100")
+        state = {
+            "current_equity": "100",
+            "peak_equity": "100",
+            "daily_start_equity": "100",
+            "utc_day": "2026-12-05",
+            "last_update_at": None,
+            "emergency_stop_latched": False,
+            "daily_loss_paused": False,
+        }
+        ledger.record_risk_state(event_id="risk-no-time-first", state=state)
+        ledger.record_risk_state(event_id="risk-no-time-second", state=state)
+
+        improved = dict(state)
+        improved["current_equity"] = "101"
+        improved["peak_equity"] = "101"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "same-timestamp risk-state equity cannot improve"
+        ):
+            ledger.record_risk_state(
+                event_id="risk-no-time-improvement", state=improved
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def improve_equity(payload):
+            payload["state"]["current_equity"] = "101"
+            payload["state"]["peak_equity"] = "101"
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "risk-no-time-second", improve_equity
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "same-timestamp risk-state equity cannot improve"
+        ):
+            ledger.verify_integrity()
     def test_same_timestamp_risk_snapshots_cannot_improve_across_instances(self):
         ledger = self.make_ledger("100")
         timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
@@ -3001,6 +3238,431 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertIsNone(ledger.get_event("close-rollback-event"))
         self.assertTrue(ledger.verify_integrity())
 
+    def test_replay_rejects_invalid_position_side_even_with_rebuilt_hash_chain(self):
+        ledger = self.make_ledger("100")
+        ledger.record_position_open(
+            event_id="invalid-side-open", position_id="invalid-side-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", stop_price="98",
+        )
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "invalid-side-open",
+            lambda payload: {**payload, "side": "SIDEWAYS"},
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Position-open side must be LONG or SHORT"
+        ):
+            ledger.verify_integrity()
+    def test_v2_execution_write_requires_book_snapshot_and_order_fill_evidence(self):
+        ledger = self.make_ledger("1000")
+        missing_book = self._symbol_execution_context("BTCUSDT")
+        missing_book["model_version"] = "paper-depth-v2"
+        with self.assertRaisesRegex(
+            LedgerValidationError, "requires a captured market snapshot"
+        ):
+            ledger.record_position_open(
+                event_id="v2-missing-book", position_id="v2-missing-book-position",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", stop_price="98",
+                execution_context=missing_book,
+                execution_context_fingerprint=self._context_fingerprint(missing_book),
+            )
+        captured_book = self._book_execution_context("BTCUSDT")
+        with self.assertRaisesRegex(
+            LedgerValidationError, "requires per-order fill slices"
+        ):
+            ledger.record_position_open(
+                event_id="v2-missing-fills", position_id="v2-missing-fills-position",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+                entry_fee="0.050025", stop_price="98",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_context=captured_book,
+                execution_context_fingerprint=self._context_fingerprint(captured_book),
+            )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+    def test_open_write_rejects_fill_price_absent_from_captured_ask_book(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        order_fill = self._execution_order_fill("BUY", price="100.10")
+        with self.assertRaisesRegex(
+            LedgerValidationError, "recorded fill price is absent from the executable book side"
+        ):
+            ledger.record_position_open(
+                event_id="off-book-entry", position_id="off-book-position",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.10",
+                entry_fee=order_fill[0]["fee_usdt"], stop_price="98",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_order_fills=order_fill, execution_context=context,
+                execution_context_fingerprint=fingerprint,
+            )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_replay_rejects_rehashed_entry_fill_price_absent_from_captured_book(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_open(
+            event_id="replay-off-book-entry", position_id="replay-off-book-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        bad_fill = self._execution_order_fill("BUY", price="100.10")[0]
+
+        def move_entry_off_book(payload):
+            payload["entry_price"] = "100.10"
+            payload["entry_fee"] = bad_fill["fee_usdt"]
+            payload["cash_delta"] = "-" + bad_fill["fee_usdt"]
+            payload["execution_order_fills"] = [bad_fill]
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-off-book-entry", move_entry_off_book
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "recorded fill price is absent from the executable book side"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_rehashed_entry_fill_exceeding_depth_participation(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_open(
+            event_id="replay-over-depth-entry", position_id="replay-over-depth-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        bad_fills = [
+            self._execution_order_fill("BUY", quantity="3")[0],
+            self._execution_order_fill("BUY", quantity="3")[0],
+        ]
+        context["config"]["allow_order_chunking"] = True
+
+        def exceed_depth(payload):
+            payload["qty"] = "6"
+            payload["requested_qty"] = "6"
+            payload["executable_qty"] = "6"
+            payload["execution_chunks"] = ["3", "3"]
+            payload["unfilled_qty"] = "0"
+            payload["entry_price"] = "100.05"
+            total_fee = sum((Decimal(item["fee_usdt"]) for item in bad_fills), Decimal("0"))
+            payload["entry_fee"] = format(total_fee, "f")
+            payload["cash_delta"] = "-" + format(total_fee, "f")
+            payload["execution_order_fills"] = bad_fills
+            payload["execution_context"] = context
+            payload["execution_context_fingerprint"] = self._context_fingerprint(context)
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-over-depth-entry", exceed_depth
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "recorded fills exceed captured depth participation"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_skipping_better_priced_available_book_depth(self):
+        ledger = self.make_ledger("1000")
+        context = self._book_execution_context("BTCUSDT")
+        context["market_snapshot"]["asks"].append(
+            {"price": "100.10", "quantity": "20"}
+        )
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_open(
+            event_id="skip-depth-entry", position_id="skip-depth-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        worse_fill = self._execution_order_fill("BUY", price="100.10")[0]
+
+        def skip_best_level(payload):
+            payload["entry_price"] = "100.10"
+            payload["entry_fee"] = worse_fill["fee_usdt"]
+            payload["cash_delta"] = "-" + worse_fill["fee_usdt"]
+            payload["execution_order_fills"] = [worse_fill]
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "skip-depth-entry", skip_best_level
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "skipped available better-priced book depth"
+        ):
+            ledger.verify_integrity()
+    def test_replay_rejects_fill_that_violates_captured_execution_policy(self):
+        cases = (
+            ("max_spread_bps", "5", "book wider than the configured spread limit"),
+            ("max_slippage_bps", "1", "exceeds the configured slippage limit"),
+            ("max_book_age_ms", 200, "beyond its freshness limit"),
+            ("taker_fee_rate", "0.0006", "fees do not match the captured execution policy"),
+        )
+        for index, (field, value, expected_error) in enumerate(cases):
+            with self.subTest(field=field):
+                path = os.path.join(self.temp.name, f"execution-policy-fill-{index}.sqlite3")
+                ledger = AccountingLedger(path, "paper-account", "1000")
+                self.addCleanup(ledger.close)
+                context = self._book_execution_context("BTCUSDT")
+                fingerprint = self._context_fingerprint(context)
+                event_id = f"execution-policy-fill-{index}"
+                ledger.record_position_open(
+                    event_id=event_id, position_id=f"execution-policy-position-{index}",
+                    symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+                    entry_fee="0.050025", stop_price="98",
+                    occurred_at="2026-12-06T16:00:00.100000Z",
+                    execution_order_fills=self._execution_order_fill("BUY"),
+                    execution_context=context, execution_context_fingerprint=fingerprint,
+                )
+
+                def tamper_policy(payload):
+                    payload["execution_context"]["config"][field] = value
+                    payload["execution_context_fingerprint"] = self._context_fingerprint(
+                        payload["execution_context"]
+                    )
+                    return payload
+
+                self.rewrite_event_payload_and_rebuild_chain(ledger, event_id, tamper_policy)
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    ledger.verify_integrity()
+    def test_replay_rejects_rehashed_close_fill_from_wrong_book_side(self):
+        ledger = self.make_ledger("1000")
+        ledger.record_position_open(
+            event_id="wrong-side-close-open", position_id="wrong-side-close-position",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+            entry_fee="0", stop_price="98",
+            occurred_at="2026-12-06T15:59:59.000000Z",
+        )
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        ledger.record_position_close(
+            event_id="wrong-side-close", position_id="wrong-side-close-position",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
+            execution_context=context, execution_context_fingerprint=fingerprint,
+        )
+        bad_fill = self._execution_order_fill("SELL", price="100.05")[0]
+
+        def move_close_to_ask(payload):
+            payload["exit_price"] = "100.05"
+            payload["exit_fee"] = bad_fill["fee_usdt"]
+            payload["execution_order_fills"] = [bad_fill]
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "wrong-side-close", move_close_to_ask
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "recorded fill price is absent from the executable book side"
+        ):
+            ledger.verify_integrity()
+    def test_open_write_rejects_reusing_book_side_when_execution_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        first_context = self._book_execution_context("BTCUSDT")
+        first_fingerprint = self._context_fingerprint(first_context)
+        ledger.record_position_open(
+            event_id="book-side-open-a", position_id="book-side-position-a",
+            symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+            entry_fee="0.050025", stop_price="98",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("BUY"),
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        changed_policy = self._book_execution_context("BTCUSDT")
+        changed_policy["config"]["max_book_age_ms"] = 3000
+        changed_fingerprint = self._context_fingerprint(changed_policy)
+        with self.assertRaisesRegex(
+            LedgerValidationError, "captured order-book side was already used"
+        ):
+            ledger.record_position_open(
+                event_id="book-side-open-b", position_id="book-side-position-b",
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100.05",
+                entry_fee="0.050025", stop_price="98",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_order_fills=self._execution_order_fill("BUY"),
+                execution_context=changed_policy,
+                execution_context_fingerprint=changed_fingerprint,
+            )
+        # The same captured book has separate bid and ask liquidity; an opposite
+        # execution side is allowed once, rather than globally blacklisting it.
+        ledger.record_position_open(
+            event_id="book-side-open-short", position_id="book-side-position-short",
+            symbol="BTCUSDT", side="SHORT", qty="1", entry_price="99.95",
+            entry_fee="0.049975", stop_price="102",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 2)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_concurrent_entries_across_connections_cannot_reuse_book_side(self):
+        ledger_a = self.make_ledger("1000")
+        ledger_b = AccountingLedger(self.path, "paper-account", "1000")
+        self.addCleanup(ledger_b.close)
+        context = self._book_execution_context("BTCUSDT")
+        fingerprint = self._context_fingerprint(context)
+        barrier = threading.Barrier(2)
+
+        def attempt(ledger, suffix):
+            barrier.wait(timeout=5)
+            try:
+                inserted = ledger.record_position_open(
+                    event_id=f"concurrent-book-open-{suffix}",
+                    position_id=f"concurrent-book-position-{suffix}",
+                    symbol="BTCUSDT", side="LONG", qty="1",
+                    entry_price="100.05", entry_fee="0.050025", stop_price="98",
+                    occurred_at="2026-12-06T16:00:00.100000Z",
+                    execution_order_fills=self._execution_order_fill("BUY"),
+                    execution_context=context,
+                    execution_context_fingerprint=fingerprint,
+                )
+                return ("OPENED" if inserted else "DUPLICATE", "")
+            except LedgerValidationError as exc:
+                return ("BLOCKED", str(exc))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = tuple(pool.map(
+                lambda item: attempt(*item),
+                ((ledger_a, "a"), (ledger_b, "b")),
+            ))
+        self.assertEqual(sorted(result[0] for result in results), ["BLOCKED", "OPENED"])
+        self.assertTrue(all(
+            "captured order-book side was already used" in message
+            for status, message in results if status == "BLOCKED"
+        ))
+        self.assertEqual(ledger_a.snapshot({})["open_position_count"], 1)
+        self.assertTrue(ledger_a.verify_integrity())
+        self.assertTrue(ledger_b.verify_integrity())
+    def test_replay_rejects_reuse_of_one_open_book_side_across_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        first_context = self._book_execution_context("BTCUSDT")
+        second_context = self._book_execution_context(
+            "BTCUSDT", captured_at="2026-12-06T16:00:01.000000Z"
+        )
+        second_context["config"]["max_book_age_ms"] = 3000
+        first_fingerprint = self._context_fingerprint(first_context)
+        second_fingerprint = self._context_fingerprint(second_context)
+        for event_id, position_id, context, fingerprint, occurred_at in (
+            ("replay-book-open-a", "replay-book-position-a", first_context, first_fingerprint, "2026-12-06T16:00:00.100000Z"),
+            ("replay-book-open-b", "replay-book-position-b", second_context, second_fingerprint, "2026-12-06T16:00:01.100000Z"),
+        ):
+            ledger.record_position_open(
+                event_id=event_id, position_id=position_id, symbol="BTCUSDT",
+                side="LONG", qty="1", entry_price="100.05", entry_fee="0.050025",
+                stop_price="98", occurred_at=occurred_at,
+                execution_order_fills=self._execution_order_fill("BUY"),
+                execution_context=context,
+                execution_context_fingerprint=fingerprint,
+            )
+        self.assertTrue(ledger.verify_integrity())
+
+        def reuse_first_book(payload):
+            payload["execution_context"] = first_context
+            payload["execution_context_fingerprint"] = first_fingerprint
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-book-open-b", reuse_first_book
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Captured order-book side was reused"
+        ):
+            ledger.verify_integrity()
+
+    def test_replay_rejects_reuse_of_one_close_book_side_across_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        for position_id in ("replay-close-side-a", "replay-close-side-b"):
+            ledger.record_position_open(
+                event_id=f"{position_id}-open", position_id=position_id,
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", stop_price="98",
+                occurred_at="2026-12-06T15:59:59.000000Z",
+            )
+        first_context = self._book_execution_context("BTCUSDT")
+        second_context = self._book_execution_context(
+            "BTCUSDT", captured_at="2026-12-06T16:00:01.000000Z"
+        )
+        second_context["config"]["max_book_age_ms"] = 3000
+        first_fingerprint = self._context_fingerprint(first_context)
+        second_fingerprint = self._context_fingerprint(second_context)
+        ledger.record_position_close(
+            event_id="replay-close-side-a-close", position_id="replay-close-side-a",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        ledger.record_position_close(
+            event_id="replay-close-side-b-close", position_id="replay-close-side-b",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:01.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
+            execution_context=second_context,
+            execution_context_fingerprint=second_fingerprint,
+        )
+        self.assertTrue(ledger.verify_integrity())
+
+        def reuse_first_book(payload):
+            payload["execution_context"] = first_context
+            payload["execution_context_fingerprint"] = first_fingerprint
+            return payload
+
+        self.rewrite_event_payload_and_rebuild_chain(
+            ledger, "replay-close-side-b-close", reuse_first_book
+        )
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "Captured order-book side was reused"
+        ):
+            ledger.verify_integrity()
+    def test_close_write_rejects_reusing_book_side_when_policy_changes(self):
+        ledger = self.make_ledger("1000")
+        for position_id in ("book-close-side-a", "book-close-side-b"):
+            ledger.record_position_open(
+                event_id=f"{position_id}-open", position_id=position_id,
+                symbol="BTCUSDT", side="LONG", qty="1", entry_price="100",
+                entry_fee="0", stop_price="98",
+                occurred_at="2026-12-06T15:59:59.000000Z",
+            )
+        first_context = self._book_execution_context("BTCUSDT")
+        first_fingerprint = self._context_fingerprint(first_context)
+        ledger.record_position_close(
+            event_id="book-close-side-a-close", position_id="book-close-side-a",
+            qty="1", exit_price="99.95", exit_fee="0.049975",
+            occurred_at="2026-12-06T16:00:00.100000Z",
+            execution_order_fills=self._execution_order_fill("SELL"),
+            execution_context=first_context,
+            execution_context_fingerprint=first_fingerprint,
+        )
+        changed_policy = self._book_execution_context("BTCUSDT")
+        changed_policy["config"]["max_book_age_ms"] = 3000
+        with self.assertRaisesRegex(
+            LedgerValidationError, "captured order-book side was already used"
+        ):
+            ledger.record_position_close(
+                event_id="book-close-side-b-close", position_id="book-close-side-b",
+                qty="1", exit_price="99.95", exit_fee="0.049975",
+                occurred_at="2026-12-06T16:00:00.100000Z",
+                execution_order_fills=self._execution_order_fill("SELL"),
+                execution_context=changed_policy,
+                execution_context_fingerprint=self._context_fingerprint(changed_policy),
+            )
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 1)
+        self.assertTrue(ledger.verify_integrity())
     def test_close_write_rejects_reusing_captured_book_context_across_positions(self):
         ledger = self.make_ledger("1000")
         for position_id in ("write-context-a", "write-context-b"):

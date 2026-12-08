@@ -1,6 +1,6 @@
 """Tests for immutable v10 risk controls."""
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import unittest
@@ -462,5 +462,30 @@ class RiskGovernorTests(unittest.TestCase):
         self.assertEqual(status.current_equity, __import__("decimal").Decimal("100"))
 
 
+    def test_restore_state_cannot_clear_active_risk_latches(self):
+        config = RiskConfig(
+            emergency_drawdown_pct="0.10",
+            max_daily_loss_pct="0.02",
+        )
+        start = datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc)
+        safe = RiskGovernor(config)
+        safe.update_equity("100", at=start)
+        older_safe_state = safe.state_dict()
+
+        governor = RiskGovernor(config)
+        active = governor.update_equity("80", at=start + timedelta(hours=1))
+        self.assertTrue(active.emergency_stop_latched)
+        self.assertTrue(active.daily_loss_paused)
+
+        governor.restore_state(older_safe_state)
+        restored = governor.state_dict()
+        self.assertTrue(restored["emergency_stop_latched"])
+        self.assertTrue(restored["daily_loss_paused"])
+
+        next_day = governor.update_equity(
+            "100", at=start + timedelta(days=1)
+        )
+        self.assertTrue(next_day.emergency_stop_latched)
+        self.assertFalse(next_day.daily_loss_paused)
 if __name__ == "__main__":
     unittest.main(verbosity=2)

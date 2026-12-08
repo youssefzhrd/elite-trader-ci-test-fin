@@ -236,7 +236,11 @@ class RiskGovernor:
             )
 
     def reset_emergency_stop(self, *, operator_approved: bool = False) -> None:
-        """Require explicit operator approval and recovery above the latch threshold."""
+        """Require a trusted in-process approval assertion and recovery above threshold.
+
+        `operator_approved` is not authentication or proof of operator identity. A future
+        remote host must validate an authenticated approval before calling this method.
+        """
         with self._lock:
             if operator_approved is not True:
                 raise PermissionError("Emergency-stop reset requires explicit operator approval")
@@ -305,10 +309,10 @@ class RiskGovernor:
             self.daily_start_equity = daily_start
             self._utc_day = restored_day
             self._last_update_at = restored_last_update
-            self.emergency_stop_latched = emergency or (
+            self.emergency_stop_latched = self.emergency_stop_latched or emergency or (
                 drawdown >= self.config.emergency_drawdown_pct
             )
-            self.daily_loss_paused = daily_paused or (
+            self.daily_loss_paused = self.daily_loss_paused or daily_paused or (
                 daily_loss >= self.config.max_daily_loss_pct
             )
 

@@ -11,10 +11,12 @@ from contextlib import contextmanager
 import json
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from pathlib import Path
 from typing import Any, Mapping, Optional
+from .risk import OpenPositionRisk, RiskConfig, RiskGovernor
 
 
 _ZERO_HASH = "0" * 64
@@ -71,6 +73,8 @@ def _validate_risk_state_transition(
 
     previous_day_raw = previous.get("utc_day")
     incoming_day_raw = incoming.get("utc_day")
+    if previous_day_raw is not None and incoming_day_raw is None:
+        raise error_type("risk-state UTC day cannot become unknown after being established")
     if previous_day_raw is not None and incoming_day_raw is not None:
         try:
             previous_day = date.fromisoformat(str(previous_day_raw))
@@ -535,6 +539,162 @@ def _normalize_execution_context_fingerprint(
     return value
 
 
+def _validate_execution_fill_against_market_snapshot(
+    execution_context: Optional[Mapping[str, Any]],
+    order_fills: Optional[list[dict[str, Any]]],
+    position_side: str,
+    *,
+    opening: bool,
+    occurred_at: str,
+    error_type: type[Exception] = LedgerValidationError,
+) -> None:
+    """Reconcile a recorded fill to the exact captured book and policy."""
+    if execution_context is None:
+        return
+    model_version = execution_context.get("model_version")
+    legacy_model = model_version in (None, "paper-depth-v1")
+    if "market_snapshot" not in execution_context:
+        if legacy_model:
+            return
+        raise error_type("versioned execution context requires a captured market snapshot")
+    if order_fills is None:
+        # v1 ledgers predate mandatory per-order fill slices. Preserve replay
+        # compatibility for those immutable historical events; v2 requires them.
+        if legacy_model:
+            return
+        raise error_type("captured market snapshot requires per-order fill slices")
+    if position_side not in ("LONG", "SHORT"):
+        raise error_type("execution fill position side must be LONG or SHORT")
+
+    config = execution_context["config"]
+    snapshot = execution_context["market_snapshot"]
+    execution_side = _execution_book_side(position_side, opening=opening)
+    bids = snapshot["bids"]
+    asks = snapshot["asks"]
+    best_bid = _decimal(bids[0]["price"], "captured best bid")
+    best_ask = _decimal(asks[0]["price"], "captured best ask")
+    midpoint = (best_bid + best_ask) / Decimal("2")
+    spread_bps = (best_ask - best_bid) / midpoint * Decimal("10000")
+    if spread_bps > Decimal(config["max_spread_bps"]):
+        raise error_type("recorded fill used a book wider than the configured spread limit")
+
+    captured_at = datetime.fromisoformat(snapshot["captured_at"].replace("Z", "+00:00"))
+    event_at = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+    elapsed = event_at - captured_at
+    if elapsed.total_seconds() < 0:
+        raise error_type("recorded fill occurred before its captured market snapshot")
+    elapsed_us = (
+        elapsed.days * 86_400_000_000
+        + elapsed.seconds * 1_000_000
+        + elapsed.microseconds
+    )
+    effective_age_ms = (elapsed_us + 999) // 1000 + config["assumed_latency_ms"]
+    if effective_age_ms > config["max_book_age_ms"]:
+        raise error_type("recorded fill used a market snapshot beyond its freshness limit")
+
+    levels = asks if execution_side == "BUY" else bids
+    level_prices = [_decimal(level["price"], "captured book level price") for level in levels]
+    level_quantities = [_decimal(level["quantity"], "captured book level quantity") for level in levels]
+    price_indices = {price: index for index, price in enumerate(level_prices)}
+    participation = Decimal(config["depth_participation_rate"])
+    rules = execution_context.get("symbol_rules")
+    step = None
+    if rules is not None:
+        tick = Decimal(rules["price_tick_size"])
+        min_price = Decimal(rules["min_price"])
+        max_price = Decimal(rules["max_price"])
+        min_qty = Decimal(rules["market_min_qty"])
+        max_qty = Decimal(rules["market_max_qty"])
+        step = Decimal(rules["market_step_size"])
+        min_notional = Decimal(rules["min_notional"])
+        mark_price = Decimal(snapshot["mark_price"])
+        for side_levels in (bids, asks):
+            for level in side_levels:
+                price = Decimal(level["price"])
+                if min_price > 0 and price < min_price:
+                    raise error_type("captured book violates the symbol minimum price filter")
+                if max_price > 0 and price > max_price:
+                    raise error_type("captured book violates the symbol maximum price filter")
+                if (price - min_price) % tick != 0:
+                    raise error_type("captured book violates the symbol price tick filter")
+
+    aggregate_by_level: dict[int, Decimal] = {}
+    total_quantity = Decimal("0")
+    total_notional = Decimal("0")
+    total_fee = Decimal("0")
+    previous_level_index = -1
+    prior_chunk_incomplete = False
+    if len(order_fills) > 1 and (
+        not config["allow_order_chunking"] or rules is None
+    ):
+        raise error_type("multiple execution chunks require enabled rules-aware chunking")
+    for order in order_fills:
+        requested = Decimal(order["requested_qty"])
+        filled = Decimal(order["filled_qty"])
+        total_fee += Decimal(order["fee_usdt"])
+        if prior_chunk_incomplete and filled > 0:
+            raise error_type("a later execution chunk filled after an earlier chunk was incomplete")
+        if filled < requested:
+            prior_chunk_incomplete = True
+        if rules is not None:
+            if requested < min_qty or (max_qty > 0 and requested > max_qty):
+                raise error_type("recorded execution chunk violates market quantity bounds")
+            if requested % step != 0:
+                raise error_type("recorded execution chunk violates market quantity step")
+            if requested * mark_price < min_notional:
+                raise error_type("recorded execution chunk violates minimum notional")
+        for fill_slice in order["fills"]:
+            price = Decimal(fill_slice["price"])
+            quantity = Decimal(fill_slice["quantity"])
+            level_index = price_indices.get(price)
+            if level_index is None:
+                raise error_type("recorded fill price is absent from the executable book side")
+            if level_index < previous_level_index:
+                raise error_type("recorded fill slices move backwards through book depth")
+            previous_level_index = level_index
+            if step is not None and quantity % step != 0:
+                raise error_type("recorded fill slice violates market quantity step")
+            aggregate_by_level[level_index] = (
+                aggregate_by_level.get(level_index, Decimal("0")) + quantity
+            )
+            total_quantity += quantity
+            total_notional += price * quantity
+
+    if total_quantity <= 0:
+        raise error_type("captured-book execution record has no filled quantity")
+
+    level_caps: list[Decimal] = []
+    for level_quantity in level_quantities:
+        cap = level_quantity * participation
+        if step is not None:
+            cap = (cap / step).to_integral_value(rounding=ROUND_DOWN) * step
+        level_caps.append(cap)
+    last_used_level = max(aggregate_by_level)
+    for index in range(last_used_level + 1):
+        used = aggregate_by_level.get(index, Decimal("0"))
+        cap = level_caps[index]
+        if used > cap:
+            raise error_type("recorded fills exceed captured depth participation")
+        if index < last_used_level and cap > 0 and used != cap:
+            raise error_type("recorded fills skipped available better-priced book depth")
+
+    average_price = total_notional / total_quantity
+    if execution_side == "BUY":
+        slippage_bps = (average_price - midpoint) / midpoint * Decimal("10000")
+    else:
+        slippage_bps = (midpoint - average_price) / midpoint * Decimal("10000")
+    if slippage_bps > Decimal(config["max_slippage_bps"]):
+        raise error_type("recorded fill exceeds the configured slippage limit")
+
+    expected_fee = total_notional * Decimal(config["taker_fee_rate"])
+    tolerance = max(
+        Decimal("1e-18"),
+        max(abs(expected_fee), abs(total_fee)) * Decimal("1e-18"),
+    )
+    if abs(total_fee - expected_fee) > tolerance:
+        raise error_type("recorded fill fees do not match the captured execution policy")
+
+
 _RISK_POLICY_DECIMAL_FIELDS = {
     "initial_balance",
     "risk_per_trade_pct",
@@ -617,6 +777,24 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _execution_market_snapshot_fingerprint(
+    execution_context: Optional[Mapping[str, Any]],
+) -> Optional[str]:
+    """Identify the captured book independently of mutable execution policy."""
+    if not isinstance(execution_context, Mapping):
+        return None
+    market_snapshot = execution_context.get("market_snapshot")
+    if market_snapshot is None:
+        return None
+    return hashlib.sha256(_canonical(market_snapshot).encode("utf-8")).hexdigest()
+
+
+def _execution_book_side(position_side: str, *, opening: bool) -> str:
+    if opening:
+        return "BUY" if position_side == "LONG" else "SELL"
+    return "SELL" if position_side == "LONG" else "BUY"
+
+
 def _utc_iso(value: Optional[str] = None) -> str:
     if value is None:
         return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
@@ -630,6 +808,180 @@ def _utc_iso(value: Optional[str] = None) -> str:
         raise LedgerValidationError("occurred_at must include an explicit timezone")
     return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
+
+def _normalize_risk_decision_context(
+    value: Any,
+    *,
+    symbol: str,
+    side: str,
+    stop_price: Optional[Decimal],
+    requested_qty: Decimal,
+    filled_qty: Decimal,
+    requested_notional: Optional[Decimal],
+    entry_price: Decimal,
+    entry_fee: Decimal,
+    execution_context: Optional[Mapping[str, Any]],
+    trusted_risk_config: Optional[Mapping[str, Any]] = None,
+    trusted_risk_state: Optional[Mapping[str, Any]] = None,
+    error_type: type[Exception] = LedgerValidationError,
+) -> Optional[dict[str, Any]]:
+    """Recompute and verify the exact risk decision that authorized an entry."""
+    model_version = execution_context.get("model_version") if isinstance(execution_context, Mapping) else None
+    if value is None:
+        if model_version == "paper-depth-v3":
+            raise error_type("paper-depth-v3 entry requires risk decision evidence")
+        return None
+    if not isinstance(value, dict) or set(value) != {"version", "config", "state", "inputs", "decision"}:
+        raise error_type("risk decision evidence has an invalid shape")
+    if value.get("version") != "risk-decision-v1":
+        raise error_type("risk decision evidence version is unsupported")
+    if model_version == "paper-depth-v3" and execution_context.get("market_snapshot") is None:
+        raise error_type("risk decision evidence requires a captured market snapshot")
+    if model_version == "paper-depth-v3" and trusted_risk_config is None:
+        raise error_type("paper-depth-v3 entry requires the durable risk policy configuration")
+    if model_version == "paper-depth-v3" and trusted_risk_state is None:
+        raise error_type("paper-depth-v3 entry requires the durable account risk state")
+    if stop_price is None:
+        raise error_type("risk decision evidence requires an initial protective stop")
+
+    config_data = value.get("config")
+    expected_config_keys = {
+        "initial_balance", "risk_per_trade_pct", "max_portfolio_stop_risk_pct",
+        "max_daily_loss_pct", "emergency_drawdown_pct", "max_leverage",
+        "min_notional", "max_daily_trades", "max_same_symbol", "correlation_limit",
+    }
+    state_data = value.get("state")
+    expected_state_keys = {
+        "current_equity", "peak_equity", "daily_start_equity", "utc_day",
+        "last_update_at", "emergency_stop_latched", "daily_loss_paused",
+    }
+    inputs = value.get("inputs")
+    expected_input_keys = {
+        "equity", "open_positions", "requested_notional",
+        "estimated_entry_fee_rate", "estimated_exit_fee_rate",
+        "daily_trade_count", "same_symbol_open_count", "correlated_open_count", "at",
+    }
+    stored_decision = value.get("decision")
+    expected_decision_keys = {
+        "approved", "reason", "symbol", "side", "notional_usdt", "quantity",
+        "stop_risk_usdt", "estimated_cost_usdt", "total_risk_usdt", "leverage",
+        "per_trade_budget_usdt", "portfolio_remaining_risk_usdt", "capped",
+    }
+    if not isinstance(config_data, dict) or set(config_data) != expected_config_keys:
+        raise error_type("risk decision configuration is incomplete or contains unknown fields")
+    if not isinstance(state_data, dict) or set(state_data) != expected_state_keys:
+        raise error_type("risk decision state is incomplete or contains unknown fields")
+    if not isinstance(inputs, dict) or set(inputs) != expected_input_keys:
+        raise error_type("risk decision inputs are incomplete or contain unknown fields")
+    if not isinstance(stored_decision, dict) or set(stored_decision) != expected_decision_keys:
+        raise error_type("risk decision output is incomplete or contains unknown fields")
+
+    try:
+        normalized_config = _normalize_risk_policy_config(config_data, error_type)
+        if trusted_risk_state is not None and dict(state_data) != dict(trusted_risk_state):
+            raise ValueError("risk decision state differs from the durable account risk state")
+        if trusted_risk_config is not None and normalized_config != dict(trusted_risk_config):
+            raise ValueError("risk decision configuration differs from the durable risk policy")
+        if model_version == "paper-depth-v3" and normalized_config != dict(trusted_risk_config or {}):
+            raise ValueError("risk decision configuration is not anchored to the durable policy")
+        config = RiskConfig(**normalized_config)
+        _validate_risk_state_against_policy(state_data, normalized_config, error_type)
+        governor = RiskGovernor(config)
+        governor.restore_state(state_data)
+        raw_open_positions = inputs["open_positions"]
+        if not isinstance(raw_open_positions, list) or len(raw_open_positions) > 10000:
+            raise ValueError("open-position risk inputs are invalid")
+        open_positions: list[OpenPositionRisk] = []
+        for item in raw_open_positions:
+            if not isinstance(item, dict) or set(item) != {"symbol", "risk_usdt", "notional_usdt"}:
+                raise ValueError("open-position risk input has an invalid shape")
+            open_positions.append(OpenPositionRisk(**item))
+        raw_at = inputs["at"]
+        if not isinstance(raw_at, str):
+            raise ValueError("risk decision timestamp is missing")
+        decision_at = datetime.fromisoformat(raw_at.replace("Z", "+00:00"))
+        if decision_at.tzinfo is None or decision_at.utcoffset() is None:
+            raise ValueError("risk decision timestamp must be timezone-aware")
+        input_equity = _decimal(inputs["equity"], "risk decision equity")
+        if input_equity != governor.current_equity:
+            raise ValueError("risk decision equity does not match its persisted state")
+        input_requested_notional = (
+            None if inputs["requested_notional"] is None
+            else _decimal(inputs["requested_notional"], "risk requested notional")
+        )
+        if input_requested_notional != requested_notional:
+            raise ValueError("risk requested notional does not match the position event")
+        entry_fee_rate = _decimal(inputs["estimated_entry_fee_rate"], "risk entry fee rate")
+        exit_fee_rate = _decimal(inputs["estimated_exit_fee_rate"], "risk exit fee rate")
+        execution_fee_rate = _decimal(
+            execution_context["config"]["taker_fee_rate"] if execution_context is not None else None,
+            "execution taker fee rate",
+        )
+        if entry_fee_rate != execution_fee_rate or exit_fee_rate != execution_fee_rate:
+            raise ValueError("risk fee assumptions differ from the execution fee policy")
+        if execution_context is None or "market_snapshot" not in execution_context:
+            raise ValueError("risk decision is missing its captured market reference")
+        snapshot = execution_context["market_snapshot"]
+        reference_entry = _decimal(
+            snapshot["asks"][0]["price"] if side == "LONG" else snapshot["bids"][0]["price"],
+            "risk reference entry price",
+        )
+        decision = governor.approve_entry(
+            symbol=symbol, side=side, entry_price=reference_entry, stop_price=stop_price,
+            equity=input_equity, open_positions=open_positions,
+            requested_notional=input_requested_notional,
+            estimated_entry_fee_rate=entry_fee_rate,
+            estimated_exit_fee_rate=exit_fee_rate,
+            daily_trade_count=inputs["daily_trade_count"],
+            same_symbol_open_count=inputs["same_symbol_open_count"],
+            correlated_open_count=inputs["correlated_open_count"],
+            at=decision_at,
+        )
+    except (TypeError, ValueError, KeyError, LedgerValidationError) as exc:
+        raise error_type(f"risk decision evidence cannot be reproduced: {exc}") from exc
+
+    if not decision.approved:
+        raise error_type("recorded position was not approved by its persisted risk decision")
+    if decision.symbol != symbol or decision.side != side:
+        raise error_type("recomputed risk decision identity does not match the position")
+    if decision.quantity != requested_qty:
+        raise error_type("risk-approved quantity does not match requested execution quantity")
+    if abs(decision.notional_usdt - requested_qty * reference_entry) > Decimal("1e-18"):
+        raise error_type("risk-approved notional does not reconcile to reference price and quantity")
+
+    decimal_decision_fields = (
+        "notional_usdt", "quantity", "stop_risk_usdt", "estimated_cost_usdt",
+        "total_risk_usdt", "leverage", "per_trade_budget_usdt",
+        "portfolio_remaining_risk_usdt",
+    )
+    if stored_decision.get("approved") is not True or stored_decision.get("capped") is not decision.capped:
+        raise error_type("stored risk decision approval flags do not match recomputation")
+    if stored_decision.get("reason") != decision.reason:
+        raise error_type("stored risk decision reason does not match recomputation")
+    if stored_decision.get("symbol") != decision.symbol or stored_decision.get("side") != decision.side:
+        raise error_type("stored risk decision identity does not match recomputation")
+    for field in decimal_decision_fields:
+        if _decimal(stored_decision.get(field), f"risk decision {field}") != getattr(decision, field):
+            raise error_type(f"stored risk decision {field} does not match recomputation")
+
+    existing_notional = sum((item.notional_usdt for item in open_positions), Decimal("0"))
+    actual_notional = entry_price * filled_qty if filled_qty > 0 else Decimal("0")
+    max_portfolio_notional = input_equity * config.max_leverage
+    tolerance = Decimal("0.00000001")
+    if existing_notional + actual_notional - max_portfolio_notional > tolerance:
+        raise error_type("actual entry fill exceeds the risk-approved portfolio leverage cap")
+    if side == "LONG":
+        actual_stop_loss = max(Decimal("0"), entry_price - stop_price) * filled_qty
+    else:
+        actual_stop_loss = max(Decimal("0"), stop_price - entry_price) * filled_qty
+    estimated_exit_fee = stop_price * filled_qty * exit_fee_rate
+    actual_total_risk = actual_stop_loss + entry_fee + estimated_exit_fee
+    if (
+        actual_total_risk - decision.per_trade_budget_usdt > tolerance
+        or actual_total_risk - decision.portfolio_remaining_risk_usdt > tolerance
+    ):
+        raise error_type("actual entry fill exceeds the persisted risk decision budget")
+    return value
 
 class AccountingLedger:
     """A single-account append-only ledger with idempotent events and replay checks.
@@ -659,17 +1011,46 @@ class AccountingLedger:
             check_same_thread=False,
         )
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.execute("PRAGMA busy_timeout = 10000")
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA synchronous = FULL")
         try:
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA busy_timeout = 10000")
+            self._enable_wal()
+            self._conn.execute("PRAGMA synchronous = FULL")
             self._create_schema()
             self._ensure_account(initial_balance)
             self.verify_integrity()
         except Exception:
             self._conn.close()
             raise
+
+    def _enable_wal(self) -> None:
+        # WAL mode negotiation can report SQLITE_BUSY immediately when multiple
+        # processes first open the same database; retry only this transient lock.
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+
+    @contextmanager
+    def read_transaction(self):
+        """Hold one consistent SQLite read view across multiple ledger queries."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     @contextmanager
     def atomic_write(self):
@@ -778,23 +1159,28 @@ class AccountingLedger:
         )
 
     def _ensure_account(self, initial_balance: Any | None) -> None:
+        # Acquire the write reservation before reading account identity. Without
+        # this, two first-open connections can both observe an empty database
+        # and race to create the same account metadata and initialization event.
         with self._lock:
-            stored_account = self._meta("account_id")
-            if stored_account is None:
-                existing_events = self._conn.execute(
-                    "SELECT COUNT(*) AS n FROM ledger_events"
-                ).fetchone()["n"]
-                if existing_events:
-                    raise LedgerIntegrityError("Events exist but account metadata is missing")
-                if initial_balance is None:
-                    raise LedgerValidationError(
-                        "initial_balance is required when creating a new ledger"
-                    )
-                balance = _decimal(initial_balance, "initial_balance")
-                if balance <= 0:
-                    raise LedgerValidationError("initial_balance must be positive")
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                stored_account = self._meta("account_id")
+                if stored_account is None:
+                    existing_events = self._conn.execute(
+                        "SELECT COUNT(*) AS n FROM ledger_events"
+                    ).fetchone()["n"]
+                    if existing_events:
+                        raise LedgerIntegrityError(
+                            "Events exist but account metadata is missing"
+                        )
+                    if initial_balance is None:
+                        raise LedgerValidationError(
+                            "initial_balance is required when creating a new ledger"
+                        )
+                    balance = _decimal(initial_balance, "initial_balance")
+                    if balance <= 0:
+                        raise LedgerValidationError("initial_balance must be positive")
                     self._set_meta("account_id", self.account_id)
                     self._set_meta("initial_balance", _fmt(balance))
                     self._set_meta("schema_version", _SCHEMA_VERSION)
@@ -815,48 +1201,55 @@ class AccountingLedger:
                         occurred_at=None,
                     )
                     self._conn.execute("COMMIT")
-                except Exception:
-                    self._conn.execute("ROLLBACK")
-                    raise
-                return
+                    return
 
-            if stored_account != self.account_id:
-                raise LedgerIntegrityError(
-                    f"Ledger belongs to account {stored_account!r}, not {self.account_id!r}"
-                )
-            stored_version = self._meta("schema_version")
-            if stored_version == "1":
-                columns = {
-                    str(row["name"])
-                    for row in self._conn.execute("PRAGMA table_info(positions)").fetchall()
-                }
-                self._conn.execute("BEGIN IMMEDIATE")
-                try:
-                    if "stop_price" not in columns:
-                        self._conn.execute("ALTER TABLE positions ADD COLUMN stop_price TEXT")
-                    if "stop_reason" not in columns:
-                        self._conn.execute("ALTER TABLE positions ADD COLUMN stop_reason TEXT")
-                    self._set_meta("schema_version", _SCHEMA_VERSION)
-                    self._conn.execute("COMMIT")
-                except Exception:
-                    self._conn.execute("ROLLBACK")
-                    raise
-            elif stored_version != _SCHEMA_VERSION:
-                raise LedgerIntegrityError("Unsupported accounting-ledger schema version")
-            stored_balance = _decimal(self._meta("initial_balance"), "stored initial_balance")
-            if initial_balance is not None:
-                requested = _decimal(initial_balance, "initial_balance")
-                if requested != stored_balance:
-                    raise LedgerValidationError(
-                        "Configured initial balance differs from the existing ledger; "
-                        "use an explicit migration, never silently reset the account"
+                if stored_account != self.account_id:
+                    raise LedgerIntegrityError(
+                        f"Ledger belongs to account {stored_account!r}, not {self.account_id!r}"
                     )
-            state = self._conn.execute(
-                "SELECT account_id FROM account_state WHERE account_id = ?",
-                (self.account_id,),
-            ).fetchone()
-            if state is None:
-                raise LedgerIntegrityError("Account projection is missing")
+                stored_version = self._meta("schema_version")
+                if stored_version == "1":
+                    columns = {
+                        str(row["name"])
+                        for row in self._conn.execute(
+                            "PRAGMA table_info(positions)"
+                        ).fetchall()
+                    }
+                    if "stop_price" not in columns:
+                        self._conn.execute(
+                            "ALTER TABLE positions ADD COLUMN stop_price TEXT"
+                        )
+                    if "stop_reason" not in columns:
+                        self._conn.execute(
+                            "ALTER TABLE positions ADD COLUMN stop_reason TEXT"
+                        )
+                    self._set_meta("schema_version", _SCHEMA_VERSION)
+                elif stored_version != _SCHEMA_VERSION:
+                    raise LedgerIntegrityError(
+                        "Unsupported accounting-ledger schema version"
+                    )
+
+                stored_balance = _decimal(
+                    self._meta("initial_balance"), "stored initial_balance"
+                )
+                if initial_balance is not None:
+                    requested = _decimal(initial_balance, "initial_balance")
+                    if requested != stored_balance:
+                        raise LedgerValidationError(
+                            "Configured initial balance differs from the existing ledger; "
+                            "use an explicit migration, never silently reset the account"
+                        )
+                state = self._conn.execute(
+                    "SELECT account_id FROM account_state WHERE account_id = ?",
+                    (self.account_id,),
+                ).fetchone()
+                if state is None:
+                    raise LedgerIntegrityError("Account projection is missing")
+                self._conn.execute("COMMIT")
+            except Exception:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
     def _event_exists(self, event_id: str) -> bool:
         return self._conn.execute(
@@ -922,6 +1315,56 @@ class AccountingLedger:
             ),
         )
 
+    def _assert_execution_book_side_unused_locked(
+        self, snapshot_fingerprint: str, execution_side: str
+    ) -> None:
+        """Reject reusing one captured book side across entries and exits.
+
+        The check runs inside the caller's SQLite write transaction, so separate
+        ledger connections cannot both consume the same captured liquidity.
+        """
+        rows = self._conn.execute(
+            "SELECT event_type, payload_json FROM ledger_events "
+            "WHERE event_type IN ('POSITION_OPENED', 'POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED') "
+            "ORDER BY sequence"
+        ).fetchall()
+        position_sides: dict[str, str] = {}
+        position_symbols: dict[str, str] = {}
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError) as exc:
+                raise LedgerIntegrityError("Position event payload is invalid JSON") from exc
+            event_type = row["event_type"]
+            if event_type == "POSITION_OPENED":
+                position_id = payload.get("position_id")
+                position_side = payload.get("side")
+                position_symbol = payload.get("symbol")
+                if (not isinstance(position_id, str) or not position_id
+                        or position_side not in ("LONG", "SHORT")
+                        or not isinstance(position_symbol, str) or not position_symbol):
+                    raise LedgerIntegrityError("Position-open identity is invalid")
+                position_sides[position_id] = position_side
+                position_symbols[position_id] = position_symbol
+                prior_execution_side = _execution_book_side(position_side, opening=True)
+                expected_symbol = position_symbol
+            else:
+                position_id = payload.get("position_id")
+                position_side = position_sides.get(position_id)
+                expected_symbol = position_symbols.get(position_id)
+                if position_side not in ("LONG", "SHORT") or expected_symbol is None:
+                    raise LedgerIntegrityError("Position close references an unknown position")
+                prior_execution_side = _execution_book_side(position_side, opening=False)
+            prior_context = _normalize_execution_context(
+                payload.get("execution_context"),
+                LedgerIntegrityError,
+                expected_symbol=expected_symbol,
+            )
+            prior_snapshot = _execution_market_snapshot_fingerprint(prior_context)
+            if prior_snapshot == snapshot_fingerprint and prior_execution_side == execution_side:
+                raise LedgerValidationError(
+                    "execution context was already used: captured order-book side was already used by another paper execution"
+                )
     def record_position_open(
         self,
         *,
@@ -941,6 +1384,7 @@ class AccountingLedger:
         execution_context: Any | None = None,
         execution_context_fingerprint: Any | None = None,
         requested_notional: Any | None = None,
+        risk_decision_context: Any | None = None,
     ) -> bool:
         """Record a new paper position. Returns False for a duplicate event_id."""
         if not isinstance(position_id, str) or not position_id.strip():
@@ -980,6 +1424,30 @@ class AccountingLedger:
                 raise LedgerValidationError("initial stop must be on the loss side of entry")
 
         timestamp = _utc_iso(occurred_at)
+        with self._lock:
+            risk_policy_row = self._conn.execute(
+                "SELECT payload_json FROM ledger_events "
+                "WHERE event_type = 'RISK_POLICY_CONFIGURED' ORDER BY sequence LIMIT 1"
+            ).fetchone()
+        risk_policy_payload = (
+            json.loads(risk_policy_row["payload_json"]) if risk_policy_row is not None else None
+        )
+        trusted_risk_config = (
+            _normalize_risk_policy_config(risk_policy_payload.get("config"))
+            if risk_policy_payload is not None else None
+        )
+        risk_decision_context_data = _normalize_risk_decision_context(
+            risk_decision_context, symbol=symbol.strip().upper(), side=side,
+            stop_price=stop, requested_qty=requested, filled_qty=quantity,
+            requested_notional=notional, entry_price=price, entry_fee=fee,
+            execution_context=execution_context_data,
+            trusted_risk_config=trusted_risk_config,
+            trusted_risk_state=self.latest_risk_state(),
+        )
+        _validate_execution_fill_against_market_snapshot(
+            execution_context_data, order_fills, side,
+            opening=True, occurred_at=timestamp,
+        )
         payload = {
             "position_id": position_id.strip(),
             "symbol": symbol.strip().upper(),
@@ -993,6 +1461,7 @@ class AccountingLedger:
             "execution_context_fingerprint": execution_context,
             "unfilled_qty": _fmt(requested - quantity),
             "requested_notional": _fmt(notional) if notional is not None else None,
+            "risk_decision_context": risk_decision_context_data,
             "entry_price": _fmt(price),
             "entry_fee": _fmt(fee),
             "cash_delta": _fmt(-fee),
@@ -1015,6 +1484,7 @@ class AccountingLedger:
                     normalized_existing.setdefault("execution_context_fingerprint", None)
                     normalized_existing.setdefault("unfilled_qty", "0")
                     normalized_existing.setdefault("requested_notional", None)
+                    normalized_existing.setdefault("risk_decision_context", None)
                     if existing_type == "POSITION_OPENED" and normalized_existing == payload:
                         if occurred_at is not None and self._existing_event_timestamp(event_id) != timestamp:
                             raise LedgerValidationError(
@@ -1023,6 +1493,14 @@ class AccountingLedger:
                         self._rollback_write_locked(nested_transaction, "position_open_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
+                market_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                    execution_context_data
+                )
+                if market_snapshot_fingerprint is not None:
+                    self._assert_execution_book_side_unused_locked(
+                        market_snapshot_fingerprint,
+                        _execution_book_side(side, opening=True),
+                    )
                 exists = self._conn.execute(
                     "SELECT 1 FROM positions WHERE position_id = ?",
                     (position_id.strip(),),
@@ -1114,6 +1592,10 @@ class AccountingLedger:
                 execution_context = _normalize_execution_context_fingerprint(
                     execution_context_fingerprint, execution_context_data
                 )
+                _validate_execution_fill_against_market_snapshot(
+                    execution_context_data, order_fills, row["side"],
+                    opening=False, occurred_at=timestamp,
+                )
                 existing_event = self._existing_event(event_id)
                 if existing_event is not None:
                     existing_type, existing_payload = existing_event
@@ -1151,7 +1633,19 @@ class AccountingLedger:
                         self._rollback_write_locked(nested_transaction, "position_close_write")
                         return False
                     raise LedgerValidationError("event_id was reused with different event content")
-                if execution_context is not None:
+                market_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                    execution_context_data
+                )
+                if market_snapshot_fingerprint is not None:
+                    if row["side"] not in ("LONG", "SHORT"):
+                        raise LedgerIntegrityError("Position side is invalid")
+                    self._assert_execution_book_side_unused_locked(
+                        market_snapshot_fingerprint,
+                        _execution_book_side(row["side"], opening=False),
+                    )
+                elif execution_context is not None:
+                    # Legacy contexts without a captured book retain the old
+                    # conservative fingerprint-based duplicate-close guard.
                     prior_close_rows = self._conn.execute(
                         "SELECT payload_json FROM ledger_events "
                         "WHERE event_type IN ('POSITION_PARTIALLY_CLOSED', 'POSITION_CLOSED')"
@@ -1607,7 +2101,11 @@ class AccountingLedger:
         occurred_at: Optional[str] = None,
         operator_approved: bool = False,
     ) -> bool:
-        """Append a durable risk snapshot; approval is recorded for emergency-latch resets."""
+        """Append a durable risk snapshot and record a trusted caller approval assertion.
+
+        The marker supports ledger replay; it is not cryptographic authentication or an
+        identity claim. Remote approval must be authenticated before reaching this API.
+        """
         if not isinstance(state, Mapping):
             raise LedgerValidationError("risk state must be a mapping")
         if not isinstance(operator_approved, bool):
@@ -1690,6 +2188,10 @@ class AccountingLedger:
                 if latest_row is not None:
                     latest_payload = json.loads(latest_row["payload_json"])
                     latest_state = latest_payload.get("state", {})
+                    previous_day_raw = (
+                        latest_state.get("utc_day") if isinstance(latest_state, dict) else None
+                    )
+                    incoming_day_raw = payload["state"].get("utc_day")
                     previous_raw = (
                         latest_state.get("last_update_at")
                         if isinstance(latest_state, dict) else None
@@ -1699,6 +2201,8 @@ class AccountingLedger:
                         raise LedgerValidationError(
                             "risk-state update timestamp cannot become unknown after being established"
                         )
+                    incoming_time: Optional[datetime] = None
+                    previous_time: Optional[datetime] = None
                     if incoming_raw is not None:
                         if not isinstance(incoming_raw, str):
                             raise LedgerValidationError(
@@ -1735,16 +2239,16 @@ class AccountingLedger:
                                 raise LedgerValidationError(
                                     "risk-state last_update_at cannot move backwards"
                                 )
-                        else:
-                            previous_time = None
-                        _validate_risk_state_transition(
-                            latest_state, payload["state"],
-                            error_type=LedgerValidationError,
-                            operator_approved=operator_approved,
-                            same_timestamp=(
-                                previous_time is not None and incoming_time == previous_time
-                            ),
-                        )
+                    _validate_risk_state_transition(
+                        latest_state, payload["state"],
+                        error_type=LedgerValidationError,
+                        operator_approved=operator_approved,
+                        same_timestamp=(
+                            (previous_time is None and incoming_time is None)
+                            or (previous_time is not None and incoming_time is not None
+                                and incoming_time == previous_time)
+                        ),
+                    )
 
                 self._insert_event_locked(
                     event_id, "RISK_STATE_SNAPSHOT", payload, timestamp
@@ -2297,13 +2801,26 @@ class AccountingLedger:
                 raise LedgerValidationError(f"mark price for {symbol} must be positive")
 
         with self._lock:
-            state = self._conn.execute(
-                "SELECT * FROM account_state WHERE account_id = ?",
-                (self.account_id,),
-            ).fetchone()
-            rows = self._conn.execute(
-                "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
-            ).fetchall()
+            # The account summary and open-position projection must come from
+            # one SQLite read snapshot. In autocommit mode, a second process
+            # could commit between these SELECTs and produce a mixed-time view.
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                state = self._conn.execute(
+                    "SELECT * FROM account_state WHERE account_id = ?",
+                    (self.account_id,),
+                ).fetchone()
+                rows = self._conn.execute(
+                    "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
+                ).fetchall()
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
 
         initial = _decimal(state["initial_balance"], "initial_balance")
         cash = _decimal(state["cash"], "cash")
@@ -2441,6 +2958,15 @@ class AccountingLedger:
             "event_hash": str(row["event_hash"]),
         }
 
+    @property
+    def event_head_hash(self) -> str:
+        """Return the latest event hash from the caller's current read snapshot."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            return str(row["event_hash"]) if row is not None else _ZERO_HASH
+
     def events(self) -> list[dict[str, Any]]:
         """Return a read-only copy of the ordered event stream."""
         with self._lock:
@@ -2525,7 +3051,23 @@ class AccountingLedger:
         return remaining if side == "LONG" else -remaining
 
     def verify_integrity(self) -> bool:
-        """Verify the hash chain and replay both account and position projections."""
+        """Verify events and projections against one consistent SQLite read view."""
+        with self._lock:
+            owns_transaction = not self._conn.in_transaction
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                result = self._verify_integrity_locked()
+                if owns_transaction:
+                    self._conn.execute("COMMIT")
+                return result
+            except Exception:
+                if owns_transaction and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    def _verify_integrity_locked(self) -> bool:
+        """Replay the event chain and compare every projection within the caller's read view."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM ledger_events ORDER BY sequence"
@@ -2549,6 +3091,7 @@ class AccountingLedger:
             previous_risk_state: Optional[dict[str, Any]] = None
             applied_funding_sources: set[tuple[str, str]] = set()
             used_close_execution_contexts: set[str] = set()
+            used_execution_book_sides: set[tuple[str, str]] = set()
             correlation_policy_config: Optional[dict[str, Any]] = None
             risk_policy_config: Optional[dict[str, Any]] = None
             risk_states_for_policy: list[dict[str, Any]] = []
@@ -2590,6 +3133,9 @@ class AccountingLedger:
                     position_id = str(payload["position_id"])
                     if position_id in replayed_positions:
                         raise LedgerIntegrityError("Duplicate position-open event")
+                    position_side = payload.get("side")
+                    if position_side not in ("LONG", "SHORT"):
+                        raise LedgerIntegrityError("Position-open side must be LONG or SHORT")
                     fee = _decimal(payload["entry_fee"], "entry_fee")
                     quantity = _decimal(payload["qty"], "qty")
                     requested_quantity = _decimal(
@@ -2617,7 +3163,7 @@ class AccountingLedger:
                     if raw_requested_notional is not None and _decimal(raw_requested_notional, "requested_notional") <= 0:
                         raise LedgerIntegrityError("Entry-event requested notional is invalid")
                     entry_price = _decimal(payload["entry_price"], "entry_price")
-                    _normalize_execution_order_fills(
+                    normalized_order_fills = _normalize_execution_order_fills(
                         payload.get("execution_order_fills"),
                         chunks,
                         quantity,
@@ -2635,8 +3181,41 @@ class AccountingLedger:
                         execution_context,
                         LedgerIntegrityError,
                     )
+                    _validate_execution_fill_against_market_snapshot(
+                        execution_context, normalized_order_fills, position_side,
+                        opening=True, occurred_at=str(row["occurred_at"]),
+                        error_type=LedgerIntegrityError,
+                    )
+                    open_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                        execution_context
+                    )
+                    if open_snapshot_fingerprint is not None:
+                        book_side_key = (
+                            open_snapshot_fingerprint,
+                            _execution_book_side(position_side, opening=True),
+                        )
+                        if book_side_key in used_execution_book_sides:
+                            raise LedgerIntegrityError(
+                                "Captured order-book side was reused across paper executions"
+                            )
+                        used_execution_book_sides.add(book_side_key)
                     raw_stop = payload.get("stop_price")
                     stop_price = _decimal(raw_stop, "stop_price") if raw_stop is not None else None
+                    _normalize_risk_decision_context(
+                        payload.get("risk_decision_context"),
+                        symbol=str(payload["symbol"]), side=position_side,
+                        stop_price=stop_price, requested_qty=requested_quantity,
+                        filled_qty=quantity,
+                        requested_notional=(
+                            _decimal(raw_requested_notional, "requested_notional")
+                            if raw_requested_notional is not None else None
+                        ),
+                        entry_price=entry_price, entry_fee=fee,
+                        execution_context=execution_context,
+                        trusted_risk_config=risk_policy_config,
+                        trusted_risk_state=previous_risk_state,
+                        error_type=LedgerIntegrityError,
+                    )
                     if _decimal(payload["cash_delta"], "open cash_delta") != -fee:
                         raise LedgerIntegrityError("Position-open cash delta does not reconcile")
                     if quantity <= 0 or entry_price <= 0 or fee < 0:
@@ -2718,7 +3297,7 @@ class AccountingLedger:
                         raise LedgerIntegrityError("Close-event requested, executable, and filled quantities do not reconcile")
                     exit_price = _decimal(payload["exit_price"], "exit_price")
                     exit_fee = _decimal(payload["exit_fee"], "exit_fee")
-                    _normalize_execution_order_fills(
+                    normalized_order_fills = _normalize_execution_order_fills(
                         payload.get("execution_order_fills"),
                         chunks,
                         quantity,
@@ -2736,7 +3315,25 @@ class AccountingLedger:
                         execution_context,
                         LedgerIntegrityError,
                     )
-                    if close_execution_fingerprint is not None:
+                    _validate_execution_fill_against_market_snapshot(
+                        execution_context, normalized_order_fills, position["side"],
+                        opening=False, occurred_at=close_at,
+                        error_type=LedgerIntegrityError,
+                    )
+                    close_snapshot_fingerprint = _execution_market_snapshot_fingerprint(
+                        execution_context
+                    )
+                    if close_snapshot_fingerprint is not None:
+                        book_side_key = (
+                            close_snapshot_fingerprint,
+                            _execution_book_side(position["side"], opening=False),
+                        )
+                        if book_side_key in used_execution_book_sides:
+                            raise LedgerIntegrityError(
+                                "Captured order-book side was reused across paper executions"
+                            )
+                        used_execution_book_sides.add(book_side_key)
+                    elif close_execution_fingerprint is not None:
                         if close_execution_fingerprint in used_close_execution_contexts:
                             raise LedgerIntegrityError(
                                 "Captured execution context was reused for multiple closes on one symbol"
@@ -2927,6 +3524,7 @@ class AccountingLedger:
                             state, risk_policy_config, LedgerIntegrityError
                         )
                     raw_day = state.get("utc_day")
+
                     if raw_day is not None:
                         try:
                             date.fromisoformat(str(raw_day))
@@ -2957,14 +3555,16 @@ class AccountingLedger:
                         raise LedgerIntegrityError(
                             "Risk-state timestamps moved backwards during replay"
                         )
-                    if parsed_last_update is not None and previous_risk_state is not None:
+                    if previous_risk_state is not None:
                         _validate_risk_state_transition(
                             previous_risk_state, state,
                             error_type=LedgerIntegrityError,
                             operator_approved=operator_approved,
                             same_timestamp=(
-                                previous_risk_state_update_at is not None
-                                and parsed_last_update == previous_risk_state_update_at
+                                (previous_risk_state_update_at is None and parsed_last_update is None)
+                                or (previous_risk_state_update_at is not None
+                                    and parsed_last_update is not None
+                                    and parsed_last_update == previous_risk_state_update_at)
                             ),
                         )
                     if parsed_last_update is not None:
