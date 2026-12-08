@@ -1133,3 +1133,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Serialization is explicit and allowlisted. Unknown market-health keys, API keys, secrets, passwords, and tokens are not serialized; unsupported value types and non-finite numbers fail closed.
 - Added tests for schema sections/version, JSON round-trip, secret-field exclusion, non-finite values, and type validation.
 - This is not yet an HTTP server or finished Windows/iPhone UI. The next product layer is a read-only local API boundary and responsive frontend, followed by packaging/security/device tests.
+
+
+## 2026-12-09 bounded advance — restore PR CI coverage
+- Dedicated branch: `feature/restore-pr-ci-coverage`
+- Base main SHA inspected: `144998c65185f27300cf7833279b158702120eab`
+- Existing open PRs inspected: #1, #2, #3, #4, and #5; PR #5 head `5fef26954a6da59c97a4e0a79b2f8d00e8d78e23` had no workflow run because the workflow only triggered on pushes to `main`.
+- Change commit: `4ca4fe4edf8424ab364c10127f3e44cb519c6213`
+- Changed file: `.github/workflows/v10-paper-core-tests.yml`
+- Change: run isolated paper-core CI on `pull_request` to `main` and on `feature/**` / `fix/**` pushes; include `tests_v10_operator_http.py` in compile and unittest coverage.
+- Validation: GitHub workflow dispatch/push validation is pending for the new branch commit; no local shell was available in this connector run, so completion is not claimed.
+- Safety: no main-branch change, no merge/deploy, no live-order code, credentials, or guard weakening.
+- Remaining risk: workflow YAML must be confirmed by a successful GitHub Actions run on the branch/PR.
+- Next task: inspect the new workflow run and fix any CI failures before adding more operator functionality.
