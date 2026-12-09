@@ -61,3 +61,6 @@ __all__ += ["PortfolioReplayResult", "PortfolioReplayRunner"]
 
 from .operator_api import DASHBOARD_API_SCHEMA_VERSION, DashboardSerializationError, snapshot_to_dict, snapshot_to_json
 __all__ += ["DASHBOARD_API_SCHEMA_VERSION", "DashboardSerializationError", "snapshot_to_dict", "snapshot_to_json"]
+
+from .operator_http import OperatorHttpServer, OperatorHttpServerError
+__all__ += ["OperatorHttpServer", "OperatorHttpServerError"]

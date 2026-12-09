@@ -39,7 +39,7 @@ class PaperExecutionTests(unittest.TestCase):
             market_max_qty=Decimal(max_qty),
             market_step_size=Decimal(step),
             min_notional=Decimal(min_notional),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
 
     def assert_order_fill_allocation_reconciles(self, fill):

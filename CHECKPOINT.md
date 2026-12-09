@@ -1133,3 +1133,48 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Serialization is explicit and allowlisted. Unknown market-health keys, API keys, secrets, passwords, and tokens are not serialized; unsupported value types and non-finite numbers fail closed.
 - Added tests for schema sections/version, JSON round-trip, secret-field exclusion, non-finite values, and type validation.
 - This is not yet an HTTP server or finished Windows/iPhone UI. The next product layer is a read-only local API boundary and responsive frontend, followed by packaging/security/device tests.
+
+
+## 2026-12-09 bounded advance — restore PR CI coverage
+- Dedicated branch: `feature/restore-pr-ci-coverage`
+- Base main SHA inspected: `144998c65185f27300cf7833279b158702120eab`
+- Existing open PRs inspected: #1, #2, #3, #4, and #5; PR #5 head `5fef26954a6da59c97a4e0a79b2f8d00e8d78e23` had no workflow run because the workflow only triggered on pushes to `main`.
+- Change commit: `4ca4fe4edf8424ab364c10127f3e44cb519c6213`
+- Changed file: `.github/workflows/v10-paper-core-tests.yml`
+- Change: run isolated paper-core CI on `pull_request` to `main` and on `feature/**` / `fix/**` pushes; include `tests_v10_operator_http.py` in compile and unittest coverage.
+- Validation: GitHub workflow dispatch/push validation is pending for the new branch commit; no local shell was available in this connector run, so completion is not claimed.
+- Safety: no main-branch change, no merge/deploy, no live-order code, credentials, or guard weakening.
+- Remaining risk: workflow YAML must be confirmed by a successful GitHub Actions run on the branch/PR.
+- Next task: inspect the new workflow run and fix any CI failures before adding more operator functionality.
+
+
+## 2026-12-10 bounded advance — fix PR CI failures and restore operator HTTP coverage
+- Dedicated branch: `feature/restore-pr-ci-coverage`
+- Base main SHA inspected: `144998c65185f27300cf7833279b158702120eab`
+- Existing open PRs inspected before changes: #1, #2, #3, #4, #5, and #6.
+- Prior CI run inspected: `48174059114` failed on both Python 3.12 and 3.15 because the branch workflow referenced missing operator HTTP files/tests and several symbol-rule freshness fixtures used fixed 2026-12-05 timestamps that were stale relative to the run date.
+- Changed files:
+  - `elite_trader_v10/operator_http.py`
+  - `tests_v10_operator_http.py`
+  - `elite_trader_v10/__init__.py`
+  - `tests_v10_execution.py`
+  - `tests_v10_engine.py`
+- Implementation/test commits:
+  - `501696d36648a82d173cc3a6393c0f9e215ee22a`
+  - `23766a0af6006b17222be6e047b6c7f86fc59d8e`
+  - `18644469a9242cb21d1766d22987494884b1e6d0`
+  - `ae6a1a372956fe590d6942a21b8ae5fbf65e1e6d`
+  - `b733c4b4c5f5ee6a5e4bd9d17c98a2029b0ed2ba`
+- Changes:
+  - Added the loopback-only, read-only operator HTTP implementation and focused regression tests to the CI branch.
+  - Exported the operator HTTP server types from the package.
+  - Replaced stale fixed rule-fetch timestamps in affected execution/engine tests with fresh UTC timestamps while preserving the production freshness guard.
+- Validation:
+  - Prior CI failure was reproduced from GitHub logs and diagnosed.
+  - A new workflow run for the current head is not yet available; completion is not claimed.
+- Safety:
+  - No main-branch change, merge, deploy, credentials, live order submission, or no-live-orders/RiskGovernor weakening.
+- Remaining risk:
+  - The next GitHub Actions run must confirm the repaired branch across Python 3.12 and 3.15, including the operator HTTP tests and 25/25 concurrency stress loop.
+- Next task:
+  - Inspect the new CI run for this branch head; fix any remaining failures and update this checkpoint with the verified run.
