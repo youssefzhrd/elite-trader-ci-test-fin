@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir source
           curl --fail --location --retry 3 \
-            https://api.github.com/repos/youssefzhrd/elite-trader-ci-test-fin/tarball/${GITHUB_SHA} \
+            https://api.github.com/repos/youssefzhrd/elite-trader-ci-test-fin/tarball/${{ github.event.pull_request.head.sha || github.sha }} \
             | tar -xz --strip-components=1 -C source
       - uses: actions/setup-python@v5
         with:
