@@ -1188,3 +1188,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Safety: paper-only CI change; no live-order code, credentials, merge, deployment, or safety-guard weakening.
 - Remaining risk: GitHub-hosted CI must confirm the source archive resolves and the existing Python 3.12/3.15 unit and 25x concurrency jobs pass.
 - Next task: create the draft PR, inspect its workflow run, and fix any remaining CI failures.
+
+
+## 2026-12-11 follow-up — diagnose and correct CI freshness fixture failures
+- PR #7 run inspected: GitHub Actions run `48667342866` failed on both Python 3.12 and 3.15 after the source-archive fix succeeded.
+- Failure diagnosis: 23 failures and 1 error came from test fixtures pinned to `datetime(2026, 12, 5, 12:00 UTC)`; the production symbol-rule freshness guard correctly rejected them as future/stale relative to the run clock, masking the intended assertions.
+- Changed files: `tests_v10_engine.py`, `tests_v10_execution.py`.
+- Change commits: `18ceaf483b98603bb0132710c22d5f61bb0e98a3`, `768324aad12b9b29d359b15de03683d713789c65`.
+- Change: use fresh `datetime.now(timezone.utc)` for shared fixture clocks while preserving explicit naive/future/stale timestamp tests.
+- Validation: new GitHub Actions run is pending; completion is not claimed until both Python versions pass all unit tests and the 25x concurrency stress loop.
+- Safety: paper-only test-fixture maintenance; no live-order code, credentials, merge, deployment, or safety-guard weakening.
+- Next task: inspect the next PR #7 CI run and fix any remaining production/test regressions.
