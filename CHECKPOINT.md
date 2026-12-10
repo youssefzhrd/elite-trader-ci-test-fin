@@ -1178,3 +1178,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
   - The next GitHub Actions run must confirm the repaired branch across Python 3.12 and 3.15, including the operator HTTP tests and 25/25 concurrency stress loop.
 - Next task:
   - Inspect the new CI run for this branch head; fix any remaining failures and update this checkpoint with the verified run.
+
+
+## 2026-12-11 bounded advance — make PR CI fetch the tested source commit
+- Dedicated branch: `feature/ci-source-sha-followup`, based on `feature/restore-pr-ci-coverage` after inspecting current `main`, open PRs, checkpoint, workflow, and branch comparison.
+- Changed file: `.github/workflows/v10-paper-core-tests.yml`.
+- Change: the archive download now uses `github.event.pull_request.head.sha || github.sha`, so pull-request runs fetch the actual tested head commit instead of the synthetic merge SHA; push and manual runs continue to use `github.sha`.
+- Validation: workflow syntax and behavior require GitHub Actions confirmation; no local shell execution is available in this connector run. Completion is not claimed until the new branch/PR run passes.
+- Safety: paper-only CI change; no live-order code, credentials, merge, deployment, or safety-guard weakening.
+- Remaining risk: GitHub-hosted CI must confirm the source archive resolves and the existing Python 3.12/3.15 unit and 25x concurrency jobs pass.
+- Next task: create the draft PR, inspect its workflow run, and fix any remaining CI failures.
