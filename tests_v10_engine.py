@@ -26,7 +26,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = os.path.join(self.temp.name, "paper-engine.sqlite3")
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
         self.execution = PaperExecutionSimulator(
             ExecutionConfig(
                 taker_fee_rate="0.0005",
