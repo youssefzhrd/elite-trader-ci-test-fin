@@ -3990,7 +3990,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             market_max_qty=Decimal("10"),
             market_step_size=Decimal("0.1"),
             min_notional=Decimal("5"),
-            fetched_at=datetime.now(timezone.utc),
+            fetched_at=self.now - timedelta(milliseconds=100),
         )
         refreshed_execution = PaperExecutionSimulator(
             original_execution.config,
@@ -4383,7 +4383,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         persisted = ledger.latest_risk_state()
         self.assertEqual(
             persisted["last_update_at"],
-            "2026-12-05T12:00:01.000000Z",
+            newest.isoformat().replace("+00:00", "Z"),
         )
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
