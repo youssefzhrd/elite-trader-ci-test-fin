@@ -8,8 +8,8 @@ from elite_trader_v10.operator_http import OperatorHttpServer, OperatorHttpServe
 
 
 class OperatorHttpServerTests(unittest.TestCase):
-    def _server(self, provider=None):
-        return OperatorHttpServer(provider or (lambda: object()))
+    def _server(self, provider=None, *, host="127.0.0.1", port=0):
+        return OperatorHttpServer(provider or (lambda: object()), host=host, port=port)
 
     def test_loopback_only_and_validation(self):
         with self.assertRaises(OperatorHttpServerError):
