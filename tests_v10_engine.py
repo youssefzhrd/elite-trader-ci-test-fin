@@ -656,7 +656,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("0.6"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=datetime.now(timezone.utc) + timedelta(milliseconds=500),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         class RefreshedRules:
             def get_all_symbol_rules(self):
