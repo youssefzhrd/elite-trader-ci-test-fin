@@ -1199,3 +1199,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Validation: new GitHub Actions run is pending; completion is not claimed until both Python versions pass all unit tests and the 25x concurrency stress loop.
 - Safety: paper-only test-fixture maintenance; no live-order code, credentials, merge, deployment, or safety-guard weakening.
 - Next task: inspect the next PR #7 CI run and fix any remaining production/test regressions.
+
+
+## 2026-12-12 follow-up — correct remaining PR CI regressions
+- PR #7 CI run inspected: `48667581871` failed on both Python 3.12 and 3.15 after the archive-source fix succeeded.
+- Diagnosed failures: one future-dated changed-rules fixture, one operator HTTP test-helper signature mismatch, one restart timestamp assertion still pinned to the old fixed fixture clock, and one idempotent retry test using refreshed rules that changed the execution context even though the fill was intended to remain equivalent.
+- Changed files: `tests_v10_engine.py`, `tests_v10_operator_http.py`.
+- Corrections: keep the changed-rules fixture safely fresh; make the HTTP test helper explicitly accept host/port so loopback validation exercises the real constructor; update the restart assertion to compare against the runtime fixture timestamp; and align the retry fixture with the intended unchanged execution context before asserting `ALREADY_RECORDED`.
+- Validation: fixes pushed; next GitHub Actions run is required. Completion is not claimed until both Python versions pass unit tests and the 25/25 concurrency stress loop.
+- Safety: paper-only test maintenance; no main-branch change, merge, deployment, credentials, live-order code, no-live-orders guard, or RiskGovernor weakening.
+- Next task: inspect the new CI run and fix any remaining failures before proceeding with further operator-product work.
