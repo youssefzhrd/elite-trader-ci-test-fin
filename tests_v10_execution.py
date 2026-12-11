@@ -14,7 +14,7 @@ from elite_trader_v10.execution import (
 
 class PaperExecutionTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
 
     def make_book(self, bids=None, asks=None, captured_at=None):
         return OrderBookSnapshot(
@@ -39,7 +39,7 @@ class PaperExecutionTests(unittest.TestCase):
             market_max_qty=Decimal(max_qty),
             market_step_size=Decimal(step),
             min_notional=Decimal(min_notional),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
 
     def assert_order_fill_allocation_reconciles(self, fill):

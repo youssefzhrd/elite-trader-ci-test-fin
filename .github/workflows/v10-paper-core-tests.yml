@@ -2,6 +2,8 @@ name: Elite Trader v10 isolated paper-core tests
 
 on:
   push:
+    branches: [main, 'feature/**', 'fix/**']
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -22,7 +24,7 @@ jobs:
         run: |
           mkdir source
           curl --fail --location --retry 3 \
-            https://api.github.com/repos/youssefzhrd/elite-trader-ci-test-fin/tarball/${GITHUB_SHA} \
+            https://api.github.com/repos/youssefzhrd/elite-trader-ci-test-fin/tarball/${{ github.event.pull_request.head.sha || github.sha }} \
             | tar -xz --strip-components=1 -C source
       - uses: actions/setup-python@v5
         with:
@@ -31,7 +33,7 @@ jobs:
         run: python --version && python -m pip --version
       - name: Compile runtime and test modules
         working-directory: source
-        run: python -m compileall -q elite_trader_v10 tests_v10_accounting.py tests_v10_risk.py tests_v10_execution.py tests_v10_engine.py tests_v10_market_data.py tests_v10_scanner.py tests_v10_intelligence.py tests_v10_strategies.py tests_v10_candidates.py tests_v10_journal.py tests_v10_pipeline.py tests_v10_handoff.py tests_v10_performance.py tests_v10_validation.py tests_v10_research.py tests_v10_lifecycle.py tests_v10_operator_dashboard.py tests_v10_replay.py tests_v10_historical_data.py tests_v10_portfolio_replay.py tests_v10_operator_api.py tests_v10_no_live_orders.py
+        run: python -m compileall -q elite_trader_v10 tests_v10_accounting.py tests_v10_risk.py tests_v10_execution.py tests_v10_engine.py tests_v10_market_data.py tests_v10_scanner.py tests_v10_intelligence.py tests_v10_strategies.py tests_v10_candidates.py tests_v10_journal.py tests_v10_pipeline.py tests_v10_handoff.py tests_v10_performance.py tests_v10_validation.py tests_v10_research.py tests_v10_lifecycle.py tests_v10_operator_dashboard.py tests_v10_replay.py tests_v10_historical_data.py tests_v10_portfolio_replay.py tests_v10_operator_api.py tests_v10_operator_http.py tests_v10_no_live_orders.py
       - name: Run isolated paper-core tests
         working-directory: source
         run: |
@@ -57,6 +59,7 @@ jobs:
             tests_v10_historical_data \
             tests_v10_portfolio_replay \
             tests_v10_operator_api \
+            tests_v10_operator_http \
             tests_v10_no_live_orders
       - name: Repeat concurrent-entry stress test 25 times
         working-directory: source

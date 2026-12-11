@@ -26,7 +26,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = os.path.join(self.temp.name, "paper-engine.sqlite3")
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
         self.execution = PaperExecutionSimulator(
             ExecutionConfig(
                 taker_fee_rate="0.0005",
@@ -182,7 +182,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("200"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -334,7 +334,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -538,7 +538,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -600,7 +600,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -656,7 +656,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("0.6"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now + timedelta(milliseconds=500),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         class RefreshedRules:
             def get_all_symbol_rules(self):
@@ -684,7 +684,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -727,7 +727,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("0.6"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=50),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=50),
         )
         class RefreshedRules:
             def get_all_symbol_rules(self):
@@ -752,7 +752,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -893,7 +893,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.01"), market_max_qty=Decimal("1000"),
             market_step_size=Decimal("0.01"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -1883,7 +1883,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("1000"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(require_symbol_rules=True),
@@ -1948,7 +1948,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -1988,7 +1988,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.6"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.05"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -2028,7 +2028,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(require_symbol_rules=True),
@@ -2113,7 +2113,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.01"), market_max_qty=Decimal("100"),
             market_step_size=Decimal("0.01"), min_notional=Decimal("1"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(
@@ -3952,7 +3952,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             market_max_qty=Decimal("10"),
             market_step_size=Decimal("0.1"),
             min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         original_execution = PaperExecutionSimulator(
             replace(
@@ -3990,7 +3990,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             market_max_qty=Decimal("10"),
             market_step_size=Decimal("0.1"),
             min_notional=Decimal("5"),
-            fetched_at=self.now,
+            fetched_at=self.now - timedelta(milliseconds=100),
         )
         refreshed_execution = PaperExecutionSimulator(
             original_execution.config,
@@ -4013,7 +4013,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             market_max_qty=Decimal("10"),
             market_step_size=Decimal("0.05"),
             min_notional=Decimal("5"),
-            fetched_at=self.now - timedelta(milliseconds=100),
+            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
         )
         changed_execution = PaperExecutionSimulator(
             original_execution.config,
@@ -4383,7 +4383,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         persisted = ledger.latest_risk_state()
         self.assertEqual(
             persisted["last_update_at"],
-            "2026-12-05T12:00:01.000000Z",
+            newest.isoformat().replace("+00:00", "Z"),
         )
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
