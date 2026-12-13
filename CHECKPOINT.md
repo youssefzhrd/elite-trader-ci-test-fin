@@ -1209,3 +1209,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Validation: fixes pushed; next GitHub Actions run is required. Completion is not claimed until both Python versions pass unit tests and the 25/25 concurrency stress loop.
 - Safety: paper-only test maintenance; no main-branch change, merge, deployment, credentials, live-order code, no-live-orders guard, or RiskGovernor weakening.
 - Next task: inspect the new CI run and fix any remaining failures before proceeding with further operator-product work.
+
+
+## 2026-12-14 bounded advance — rerun failed PR validation
+- Inspected current main checkpoint, open PRs, and the latest available PR #7 CI state before acting.
+- Re-ran failed jobs for GitHub Actions run `48895407213` using the repository's existing workflow; rerun request accepted by GitHub.
+- Validation status: rerun is queued/in progress and no result is available yet; completion is not claimed.
+- No source/runtime changes were made in this run.
+- Safety: no main-branch change, merge, deploy, credentials, live order submission, no-live-orders guard, or RiskGovernor weakening.
+- Remaining risk: the rerun must confirm whether the two reported regressions reproduce on Python 3.12 and 3.15, plus the concurrency stress checks.
+- Next task: inspect the rerun result, fix any reproduced regression on the dedicated feature branch, and update this checkpoint with the exact verified outcome.
