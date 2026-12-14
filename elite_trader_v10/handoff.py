@@ -252,7 +252,7 @@ class PaperCandidateExecutor:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "PROTECTIVE_STOP_UNAVAILABLE"
             )
-        timestamp = at or pipeline_result.scan_cycle.created_at
+        timestamp = at or datetime.now(timezone.utc)
         if not isinstance(timestamp, datetime) or timestamp.tzinfo is None:
             raise ValueError("paper handoff timestamp must be timezone-aware")
         prices = dict(mark_prices or {})
