@@ -951,6 +951,24 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(recovered[0]["status"], "LEDGER_EVENT_FOUND")
         self.assertFalse(self.executor.reconciliation_required)
 
+    def test_engine_pre_execution_fence_rejects_non_boolean_result(self):
+        with self.assertRaisesRegex(ValueError, "must return a boolean"):
+            self.engine.open_position(
+                event_id="invalid-engine-fence-result",
+                position_id="invalid-engine-fence-position",
+                book=self.cycle.results["BTCUSDT"].order_book,
+                side="LONG",
+                stop_price="110",
+                market_data_fresh=True,
+                mark_prices={"BTCUSDT": "115"},
+                requested_notional="20",
+                at=self.cycle.created_at,
+                pre_execution_guard=lambda: "yes",
+            )
+        self.assertEqual(
+            self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0,
+        )
+
     def test_expired_handoff_lease_fences_engine_call(self):
         original_open = self.engine.open_position
         original_owns = self.journal.owns_lease
