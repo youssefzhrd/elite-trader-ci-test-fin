@@ -86,56 +86,62 @@ class OperatorHostSecurityTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows host bootstrap requires DPAPI")
     def test_challenge_rejects_stale_or_unsafe_dashboard_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
-            host = OperatorHostSecurity.create_windows(Path(directory) / "EliteTrader")
             fixture = OperatorDashboardBuilderTestsFixture()
             try:
-                host.initialize_first_operator(
-                    "operator", "correct horse battery staple", "local-operator-1",
-                    now_ms=1_800_000_000_000,
-                )
-                token = host.authenticate(
-                    "operator", "correct horse battery staple", now_ms=1_800_000_000_001,
-                )
-                candidate_executor = PaperCandidateExecutor(fixture.journal)
                 builder = OperatorDashboardBuilder(
-                    fixture.ledger, fixture.journal, candidate_executor=candidate_executor,
+                    fixture.ledger, fixture.journal,
+                    candidate_executor=PaperCandidateExecutor(fixture.journal),
                 )
                 now_ms = 1_800_000_000_100
                 fresh = builder.build(
                     pipeline_result=fixture.pipeline_result, allow_unvalidated_paper=True,
                     generated_at_ms=now_ms,
                 )
-                candidate = next(item for item in fresh.candidates if item.can_submit_paper)
-                stale = replace(fresh, generated_at_ms=now_ms - 60_001)
-                with self.assertRaisesRegex(OperatorHostSecurityError, "stale or future-dated"):
-                    host.issue_approval_challenge(
-                        token, stale, fixture.pipeline_result, candidate.candidate_id,
-                        event_id="stale-snapshot-event", position_id="stale-snapshot-position",
-                        requested_notional="20", now_ms=now_ms,
-                    )
-                unsafe = replace(
-                    fresh, health=replace(fresh.health, ledger_integrity=False),
+                current = {"snapshot": fresh, "pipeline": fixture.pipeline_result}
+                provider = lambda: (current["snapshot"], current["pipeline"])
+                host = OperatorHostSecurity.create_windows(
+                    Path(directory) / "EliteTrader", snapshot_context_provider=provider,
                 )
-                with self.assertRaisesRegex(OperatorHostSecurityError, "safety gates"):
-                    host.issue_approval_challenge(
-                        token, unsafe, fixture.pipeline_result, candidate.candidate_id,
-                        event_id="unsafe-snapshot-event", position_id="unsafe-snapshot-position",
-                        requested_notional="20", now_ms=now_ms,
+                try:
+                    host.initialize_first_operator(
+                        "operator", "correct horse battery staple", "local-operator-1",
+                        now_ms=now_ms - 2,
                     )
-                blocked_candidates = tuple(
-                    replace(item, can_submit_paper=False) if item.candidate_id == candidate.candidate_id else item
-                    for item in fresh.candidates
-                )
-                blocked = replace(fresh, candidates=blocked_candidates)
-                with self.assertRaisesRegex(OperatorHostSecurityError, "not eligible"):
-                    host.issue_approval_challenge(
-                        token, blocked, fixture.pipeline_result, candidate.candidate_id,
-                        event_id="blocked-snapshot-event", position_id="blocked-snapshot-position",
-                        requested_notional="20", now_ms=now_ms,
+                    token = host.authenticate(
+                        "operator", "correct horse battery staple", now_ms=now_ms - 1,
                     )
+                    candidate = next(item for item in fresh.candidates if item.can_submit_paper)
+                    stale = replace(fresh, generated_at_ms=now_ms - 60_001)
+                    with self.assertRaisesRegex(OperatorHostSecurityError, "no longer current"):
+                        host.issue_approval_challenge(
+                            token, stale, fixture.pipeline_result, candidate.candidate_id,
+                            event_id="stale-snapshot-event", position_id="stale-snapshot-position",
+                            requested_notional="20", now_ms=now_ms,
+                        )
+                    unsafe = replace(fresh, health=replace(fresh.health, ledger_integrity=False))
+                    current["snapshot"] = unsafe
+                    with self.assertRaisesRegex(OperatorHostSecurityError, "safety gates"):
+                        host.issue_approval_challenge(
+                            token, unsafe, fixture.pipeline_result, candidate.candidate_id,
+                            event_id="unsafe-snapshot-event", position_id="unsafe-snapshot-position",
+                            requested_notional="20", now_ms=now_ms,
+                        )
+                    blocked_candidates = tuple(
+                        replace(item, can_submit_paper=False) if item.candidate_id == candidate.candidate_id else item
+                        for item in fresh.candidates
+                    )
+                    blocked = replace(fresh, candidates=blocked_candidates)
+                    current["snapshot"] = blocked
+                    with self.assertRaisesRegex(OperatorHostSecurityError, "not eligible"):
+                        host.issue_approval_challenge(
+                            token, blocked, fixture.pipeline_result, candidate.candidate_id,
+                            event_id="blocked-snapshot-event", position_id="blocked-snapshot-position",
+                            requested_notional="20", now_ms=now_ms,
+                        )
+                finally:
+                    host.close()
             finally:
                 fixture.close()
-                host.close()
 
     @unittest.skipUnless(os.name == "nt", "Windows host bootstrap requires DPAPI")
     def test_restart_reloads_credentials_but_never_restores_old_sessions(self):
