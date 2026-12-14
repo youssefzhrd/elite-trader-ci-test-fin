@@ -65,4 +65,4 @@ jobs:
         run: python -m compileall -q elite_trader_v10 tests_v10_*.py
       - name: Verify current-user DPAPI key protection, reload and tamper rejection
         working-directory: source
-        run: python -m unittest -v tests_v10_operator_key_store
+        run: python -m unittest -v tests_v10_operator_key_store tests_v10_operator_host
