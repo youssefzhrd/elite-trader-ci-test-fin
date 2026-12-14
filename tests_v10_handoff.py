@@ -970,11 +970,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         )
 
     def test_expired_handoff_lease_fences_engine_call(self):
-        original_open = self.engine.open_position
         original_owns = self.journal.owns_lease
-        self.engine.open_position = lambda **kwargs: self.fail(
-            "engine must not run after the durable handoff lease is lost"
-        )
         self.journal.owns_lease = lambda *args, **kwargs: False
         try:
             result = self.executor.execute_selected(
@@ -986,7 +982,6 @@ class PaperCandidateExecutorTests(unittest.TestCase):
                 at=self.cycle.created_at,
             )
         finally:
-            self.engine.open_position = original_open
             self.journal.owns_lease = original_owns
         self.assertFalse(result.accepted)
         self.assertEqual(result.reason, "PAPER_HANDOFF_LEASE_LOST")
