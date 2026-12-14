@@ -1350,3 +1350,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The docs/checkpoint-only head `e780c28304344fbca0119b509e154b5843299212` also passed push run `49190411084` and PR run `49190415958` on both runtimes (494 tests each; 25/25 stress each).
 - Latest verified runtime/test change is green on both Python versions. The frontend plan and LAN security design are documentation only; no app or LAN transport is implemented.
 - Next: continue the API/schema security audit and ensure the dashboard contract has explicit version compatibility tests before frontend implementation.
+
+
+## 2026-12-14 follow-up — lock the operator API v1 field contract
+- Added `test_schema_v1_field_allowlists_are_stable` to assert exact top-level, account, snapshot, health, and per-item field sets for the versioned dashboard JSON contract. The fixture now includes a real open paper position with a mark price, so the position serializer is exercised rather than only checking an empty list.
+- Test commit: `4d1888e8d5294acfaf982a187709ebed6520ca37`.
+- Push run `49190691544`: Python 3.12 and 3.15 both passed all 495 unit tests and 25/25 concurrency repetitions.
+- PR run `49190696326`: Python 3.12 and 3.15 both passed all 495 unit tests and 25/25 concurrency repetitions.
+- The schema contract is now explicitly locked for v1. Any intentional field change requires a versioned API schema update and corresponding client compatibility tests.
+- Next: inspect remaining dashboard field provenance/health freshness semantics, then add API consumer contract tests before any frontend implementation.
