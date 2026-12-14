@@ -168,11 +168,10 @@ class PaperCandidateExecutor:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "STRATEGY_RETIRED"
             )
-        if evaluation.validation_status == "PAPER_APPROVED":
-            if self.lifecycle_manager is None or not self.lifecycle_manager.is_paper_approved(evaluation.strategy_id):
-                return self._record_preflight_block(
-                    pipeline_result, candidate_id, event_id, "PAPER_APPROVAL_NOT_CURRENT"
-                )
+        if evaluation.validation_status == "NEGATIVE_HISTORICAL_EXPECTANCY":
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "NEGATIVE_HISTORICAL_EXPECTANCY"
+            )
         if evaluation.validation_status == "PAPER_APPROVED":
             if self.lifecycle_manager is None or not self.lifecycle_manager.is_paper_approved(evaluation.strategy_id):
                 return self._record_preflight_block(
