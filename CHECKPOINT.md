@@ -1842,6 +1842,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Workflow fix commit `28999e657f757a5e8a32de91288f29ce4be49076` passed both CI triggers: push run `49340149253` and PR run `49340162912`. All three jobs passed in each run: Python 3.12, Python 3.15, and Windows DPAPI.
 - Windows job logs now show the Python `glob`/ `py_compile` discovery command executing successfully; the previous `Can't list 'tests_v10_*.py'` false-positive is gone. Both Windows jobs ran 9 host/DPAPI tests with 2 platform-inapplicable skips.
 - Both Linux unit-test jobs completed the full discovered suite (578 tests, 7 Windows-only skips) and all 25/25 concurrency repetitions. The workflow fix changes validation only; no product code changed.
-- Follow-up checkpoint documentation commit: `c149ca5e7c01de9b895922f50e9e1547f8b82a6e`. Its push CI run `49340215152` was still running at the time of this update; the docs-only head must be checked again before claiming its own CI is green. The PR CI for the workflow fix is green.
+- Follow-up checkpoint documentation commit `c149ca5e7c01de9b895922f50e9e1547f8b82a6e` passed push CI run `49340215152`: Python 3.12 and 3.15 and Windows DPAPI jobs all completed successfully. The PR CI for the workflow fix is green.
 - PR #7 remains open, draft, and unmerged. The latest PR head is `c149ca5e7c01de9b895922f50e9e1547f8b82a6e`; the branch is 232 commits ahead and 0 behind `main`. Do not resolve any mergeability/base conflict automatically.
 - Next: verify the docs-only head's push CI, then continue the approved-scope security audit. Full Windows app, iPhone app, secure pairing, and installer remain blocked by the absence of a runnable application/runtime in this mirror.
+
+## 2026-12-14 — latest checkpoint head validation completed
+- Checkpoint head `e5b74837b04b9256b038b1aad7217344e7b6c1dc` passed push CI run `49340402238`: Python 3.12 and 3.15 full suites and concurrency checks passed; Windows DPAPI job passed.
+- Windows job log for this exact head confirms the corrected Python glob/py_compile command executed, followed by 9 host/DPAPI tests with 2 platform-specific skips. No `Can't list 'tests_v10_*.py'` warning remains.
+- This confirms the workflow fix and its checkpoint follow-up. The next checkpoint commit will trigger its own CI; do not assume that run is green until inspected.
