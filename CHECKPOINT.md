@@ -1389,3 +1389,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49191078240`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
 - Updated the frontend plan to require treating `stale` as an independent freshness gate and unknown/missing status as UNKNOWN/UNAVAILABLE, not healthy.
 - Next: verify that snapshot timestamps and source-data timestamps are kept distinct in the API and specify polling/disconnection behavior for desktop/iPhone consumers.
+
+
+## 2026-12-14 follow-up — separate snapshot generation from source freshness
+- Extended the health timestamp test to assert `snapshot.generated_at_ms` remains distinct from `last_success_at` and `last_data_at`; the latter serialize independently as timezone-aware ISO-8601 timestamps.
+- Test commit: `a62f2e23406d29db9c6bcdecc00eecd5f88b7a64`.
+- Push run `49191209287`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
+- PR run `49191213744`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
+- Frontend freshness/disconnect behavior update commit: `e79228e23270eb075e94ff38ddb2fe409a209a54`; push run `49191221212` and PR run `49191229233` both completed successfully.
+- Frontend clients must show server snapshot-generation time separately from source-data timestamps, visibly age cached snapshots while disconnected, clear warnings only after a fresh integrity-valid response, and use bounded foreground polling with exponential backoff/jitter.
+- Next: review dashboard projection integrity/error states and add tests that serializer/HTTP fail closed when the underlying ledger or journal is unavailable; do not show partial data as healthy.
