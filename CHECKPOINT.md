@@ -2044,3 +2044,9 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Updated `docs/OPERATOR_APPROVAL_SECURITY_DESIGN.md` with the required future-host teardown order: stop HTTP and require worker drain; close host/session manager and wait for approval commit/revocation; only then close shared journal and ledger. A drain timeout or host-close failure blocks persistence teardown.
 - Commits: test `16d74fe6584871965f13a5de54e801c3da732ffa`; design note `b8fa161144e09af6b2fab324d153554efc882b0b`.
 - The updated checkpoint/documentation head `a69a71e1bd7f62e7c344a340c7e0f3df2917c121` passed push CI `49413386449` and PR CI `49413390791`: **599 tests** on Python 3.12 and 3.15 (7 skips each), 25/25 concurrency stress, and 9 Windows DPAPI/host tests (2 platform skips). Windows test-module compilation was confirmed in logs.
+
+## 2026-12-14 — lease/shutdown checkpoint head CI verified
+- Checkpoint head `5eaea9567141fc954f683d78ca620c51c0faf93d` passed push run `49413597940` and PR run `49413605704`; all three jobs passed on both triggers.
+- Python 3.12 and 3.15 each ran **599 tests** (7 platform skips) and passed **25/25** concurrency repetitions. Windows DPAPI/host validation ran 9 tests successfully (2 platform-inapplicable skips); package and test-module compilation passed.
+- PR #7 remains open, draft, and unmerged. No live orders, API credentials, LAN exposure, merge, or deployment.
+- **Next:** continue backend paper-core lifecycle and recovery audit only where this mirror has real source; actual Windows app composition, frontend, iPhone app, secure pairing, and installer remain blocked by absent application source.
