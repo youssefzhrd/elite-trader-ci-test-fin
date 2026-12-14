@@ -11,7 +11,7 @@ import os
 import json
 from functools import wraps
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 from types import MappingProxyType
 import threading
 import uuid
@@ -470,10 +470,18 @@ class PaperTradingEngine:
         same_symbol_open_count: Optional[int] = None,
         correlated_open_count: Optional[int] = None,
         at=None,
+        pre_execution_guard: Optional[Callable[[], bool]] = None,
     ) -> PaperEngineResult:
         side = str(side).upper()
         if side not in ("LONG", "SHORT"):
             raise ValueError("side must be LONG or SHORT")
+        if pre_execution_guard is not None:
+            if not callable(pre_execution_guard):
+                raise ValueError("pre_execution_guard must be callable")
+            if not pre_execution_guard():
+                return PaperEngineResult(
+                    False, "HANDOFF_FENCE_REJECTED", position_id=position_id,
+                )
         book_is_fresh, freshness_reason, _ = self.execution.book_freshness(
             book, now=at
         )
