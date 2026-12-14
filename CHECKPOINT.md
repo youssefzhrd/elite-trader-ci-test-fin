@@ -1380,3 +1380,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49190955550`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
 - API contract checks now cover stable v1 field allowlists with a populated position, credential/unknown-health-field exclusion, non-finite values, and timezone-aware timestamp serialization.
 - Next: review dashboard source timestamps and stale-data semantics end-to-end; ensure the UI contract can distinguish stale, unavailable, incomplete, and healthy data without inferring health from a single status string.
+
+
+## 2026-12-14 follow-up — verify stale/unavailable health projection
+- Extended the credential-exclusion health test to prove that safe operational signals (`status=UNAVAILABLE`, `stale=true`, `freshness=STALE`, `age_seconds`, success timestamp, failure count, and error count) survive serialization while API keys/secrets/passwords/tokens and unknown fields remain excluded.
+- Test commit: `84bfb73f7a45c6d901782e948119ef846b50abcd`.
+- Push run `49191072504`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
+- PR run `49191078240`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
+- Updated the frontend plan to require treating `stale` as an independent freshness gate and unknown/missing status as UNKNOWN/UNAVAILABLE, not healthy.
+- Next: verify that snapshot timestamps and source-data timestamps are kept distinct in the API and specify polling/disconnection behavior for desktop/iPhone consumers.
