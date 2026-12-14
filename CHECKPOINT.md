@@ -1,6 +1,6 @@
 # Elite Trader v10 — Session Checkpoint
 
-Checkpoint refreshed: 2026-12-05
+Checkpoint refreshed: 2026-12-14
 
 ## Non-negotiable collaboration instruction
 **Do not ask the user to say “next” or “continue.”** Work continuously through the agreed roadmap:
@@ -25,12 +25,13 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 
 ## Product progress board (separate workstreams)
-- **Backend paper core:** implemented in this isolated mirror; current verified source includes accounting/journal, risk governor, paper execution, candidate handoff, reconciliation, and read-only operator projection. Latest verified test matrix: 528 tests per runtime (Python 3.12 and 3.15) plus 25/25 concurrency stress repetitions.
-- **Operator API and backend security:** loopback-only, read-only HTTP boundary with bounded workers, timeouts, JSON error contract, strict serialization, handoff leases, and freshness checks. Per-trade authenticated approval enforcement remains unfinished.
-- **Windows desktop frontend:** not started in this mirror.
-- **iPhone app:** not started in this mirror.
-- **Secure home-Wi-Fi transport/device pairing:** not implemented; server must remain loopback-only.
-- **Installer, direct download, and QR-based iPhone onboarding:** not started.
+- **Backend paper core:** implemented in this isolated mirror; includes accounting/journal, independent RiskGovernor, paper execution, candidate handoff, reconciliation, and read-only operator projection. Latest verified suite: 578 tests per Linux runtime (Python 3.12 and 3.15), 7 Windows-only tests skipped on Linux, plus 25/25 concurrency stress repetitions. The Windows runner separately passes the 9 applicable DPAPI/host tests (2 platform-inapplicable tests skipped).
+- **Operator API and backend security:** loopback-only read-only HTTP, bounded workers, strict serialization, approval authority, DPAPI key store, credential store, expiring sessions, host bootstrap, and snapshot-bound approval enforcement are implemented as components. The real app lifecycle does not instantiate them; no submit route exists.
+- **Windows desktop application:** blocked/not started; this repository has no runnable application entry point or real runtime composition.
+- **Frontend:** tracked as its own product chapter; no production UI exists.
+- **iPhone application:** blocked/not started; no app, pairing, TLS pinning, or device verification exists.
+- **Secure home-Wi-Fi transport/device pairing:** design only; server must remain loopback-only.
+- **Windows installer, direct download, iOS distribution and QR onboarding:** not started.
 - This repository is a CI mirror, not a finished distributable Elite Trader application. Backend test counts do not imply frontend or whole-product completion.
 
 ## Latest verified code state
@@ -1827,3 +1828,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Integration-boundary audit: `README.md` explicitly identifies this repository as an isolated CI mirror, not a runnable trading application. `docs/OPERATOR_FRONTEND_PLAN.md` explicitly records that no runnable desktop/mobile app exists. The package exposes the paper core, dashboard projection, loopback HTTP service, and Windows host-security primitives, but there is no application entry point that owns the live scanner/pipeline/engine lifecycle and composes the trusted snapshot provider with the host. Therefore the host security bootstrap is tested as a component, not yet wired into a real Windows operator application.
 - No speculative/mock dashboard or disconnected shell was added. No code/runtime behavior changed in this checkpoint-only update. Paper-only, no-live-orders guard, independent RiskGovernor, loopback-only transport, and all existing state remain unchanged.
 - **Next highest-risk task:** obtain/identify the authoritative full application/runtime source within the approved project boundary, then design the concrete composition seam for startup/shutdown, persistent ledger/journal ownership, scanner/pipeline snapshots, session lifecycle, and the read-only operator API. Do not build a pretend app in this isolated mirror. If this mirror remains the only approved source, keep desktop/iPhone/installer chapters explicitly blocked rather than inventing a runtime.
+
+## 2026-12-14 — Windows CI test-compilation glob corrected
+- Re-read this checkpoint, then verified PR #7 remains open/draft/unmerged on `feature/ci-source-sha-followup`. PR head before this change was `860124adc11ae989c99b8e7ed1950ae1bf61838b`; branch was 230 commits ahead / 0 behind `main`.
+- Verified head `860124adc11ae989c99b8e7ed1950ae1bf61838b` with push CI `49339764367` and PR CI `49339779933`: both completed successfully. Python 3.12 and 3.15 each ran **578 tests**, with **7 platform-specific skips**, and passed **25/25** concurrency stress repetitions. Windows DPAPI/host job ran **9 tests**, passed all applicable tests, with 2 non-Windows-only skips.
+- Windows log inspection exposed a false-positive compile step: PowerShell passed the literal `tests_v10_*.py` argument to `compileall`, which printed `Can't list 'tests_v10_*.py'` but returned success. The Windows job therefore did not compile test modules as intended.
+- Fixed `.github/workflows/v10-paper-core-tests.yml` in commit `28999e657f757a5e8a32de91288f29ce4be49076`: compile the package separately, discover test modules with Python's `glob`, assert at least one module exists, and compile each discovered module with `py_compile.compile(..., doraise=True)`. This is a CI correctness fix; no trading/runtime behavior changed.
+- Validation for `28999e657f757a5e8a32de91288f29ce4be49076` is pending at checkpoint write time. Do not count it as passed until both push and PR workflows complete successfully and Windows logs confirm test-module compilation.
+- Runtime integration blocker reconfirmed from README, API contract, frontend plan, and approval design: this SHA-1 repository is explicitly an isolated paper-core CI mirror. It has no runnable app entry point or host-owned scanner/pipeline/engine lifecycle; Windows DPAPI/session components are only unit/integration-tested as components. Do not create a disconnected/mock UI or enable authenticated HTTP submit, LAN, or iPhone access to disguise this gap.
+- **Next task:** verify the workflow fix on both push and PR runs, then continue auditing the remaining backend security/CI gaps while keeping the real Windows application, iPhone app, secure pairing, and installer as separate blocked chapters until a genuine runtime source exists in this approved repository.
