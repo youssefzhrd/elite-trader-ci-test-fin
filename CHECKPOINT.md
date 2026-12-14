@@ -1713,3 +1713,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Workflow run `49198143607` completed successfully on Python 3.12 and 3.15: each passed **537/537 unit tests**, compile checks, and **25/25** concurrency stress repetitions.
 - The latest added recovery regression is `test_restart_reconciles_durable_engine_event_once` (commit `4a7c5a24f3a9034b43aae97facefc9826eceb8dc`).
 - No merge or deployment. PR #7 remains draft. Continue from the latest feature-branch head; do not switch to the main/private repository.
+
+
+## 2026-12-14 — engine-exception journal outage survives restart without losing reconciliation
+- Added `test_engine_exception_with_failed_result_write_survives_restart`: inject an engine exception before ledger mutation, then fail the durable journal result append. The executor raises `PaperHandoffJournalError` and retains pending state; a newly constructed executor rediscovers the pending request after restart, reconciles it as `NO_LEDGER_EVENT`, and writes exactly one durable result.
+- Regression commit: `d33ec863d06483f7975dfc383d990ebf4cbac721`.
+- CI run `49316837272` completed successfully: Python 3.12 and 3.15 each passed **538/538 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- PR #7 remains open, draft, unmerged, and mergeable. Paper-only and loopback-only boundaries remain unchanged.
+- Next: continue crash-window validation around journal request persistence and ledger mutation, then implement a real host-side authenticated approval authority. Do not treat the dashboard's `operator_approval_required` display flag or strategy-level paper promotion as per-trade operator authorization; submit actions and LAN access stay disabled until approval proof is verified and atomically consumed.
