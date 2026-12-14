@@ -1662,3 +1662,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Final CI run `49197241981` completed successfully: Python 3.12 and 3.15 each passed **532/532 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
 - PR #7 remains open and draft; GitHub currently reports it mergeable. This does not authorize merging; the PR remains an isolated paper-core validation mirror.
 - Next: continue checking integrity verification and recovery boundaries across journal/ledger coordination, then resume operator API authorization and the separately tracked Windows frontend, iPhone app, secure home-Wi-Fi pairing, and installer/QR workstreams. Keep the operator service loopback-only and read-only until authentication and approval enforcement are complete.
+
+
+## 2026-12-14 — validate journal-to-ledger identity during pending handoff recovery
+- Audit found that `reconcile_pending()` previously treated any ledger event with the requested engine event ID as evidence that the paper execution had completed. It did not verify that the event was a `POSITION_OPENED` record matching the original request's position ID, symbol, and side.
+- Hardened reconciliation to require exactly one canonical durable request (`paper-request:<engine_event_id>`), verify any found ledger event is a matching `POSITION_OPENED` record, prepare all result records before writing, and append the reconciliation results in one atomic journal batch. Mismatched or ambiguous evidence now raises `PaperHandoffJournalError` and leaves the request pending; no false completion is written.
+- Added `test_reconciliation_rejects_non_position_ledger_event`, which deliberately points a pending request at the ledger's unrelated account-initialization event and proves reconciliation rejects it without appending a result or clearing pending state.
+- Commits: implementation `599ff167eb635fedb8ff6cfdfe68ab6316621990`; regression test `3d3da8daa2ca5dd49c215b92a46876291eaf6910`.
+- CI run `49197452107` completed successfully: Python 3.12 and 3.15 each passed **533/533 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- PR #7 remains open and draft; paper-only and loopback-only boundaries remain unchanged.
+- Next: add a matching-position/symbol/side mismatch regression using an actual `POSITION_OPENED` ledger event, then continue reviewing concurrent journal/ledger recovery and operator approval enforcement. Do not expose the HTTP service beyond loopback or start mobile/LAN access before authentication and authorization gates are implemented.
