@@ -10,6 +10,7 @@ from types import MappingProxyType
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.execution import ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator
 from elite_trader_v10.handoff import PaperCandidateExecutor, PaperHandoffJournalError
+from elite_trader_v10.operator_approval import OperatorApprovalAuthority
 from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.strategies import StrategyEvaluator, StrategyRegistry
@@ -19,6 +20,41 @@ from elite_trader_v10.pipeline import DecisionPipeline
 from elite_trader_v10.risk import RiskConfig, RiskGovernor
 from tests_v10_intelligence import make_cycle
 
+
+
+class _ApprovedTestExecutor(PaperCandidateExecutor):
+    """Test adapter that simulates an authenticated operator's explicit approval."""
+    def __init__(self, journal, lifecycle_manager=None):
+        self.test_authority = OperatorApprovalAuthority(b"integration-test-only-key-material-" * 2)
+        super().__init__(
+            journal, lifecycle_manager, approval_authority=self.test_authority,
+            principal_id="test-operator", session_id="test-session",
+        )
+
+    def execute_selected(self, pipeline_result, candidate_id, engine, **kwargs):
+        snapshot_id = kwargs.setdefault("snapshot_id", "test-snapshot")
+        event_id = kwargs.get("event_id", "")
+        position_id = kwargs.get("position_id", "")
+        requested_notional = kwargs.get("requested_notional")
+        at = kwargs.get("at") or datetime.now(timezone.utc)
+        now_ms = int(at.timestamp() * 1000)
+        assertion = None
+        try:
+            claims = self.build_approval_claims(
+                pipeline_result, candidate_id, snapshot_id=snapshot_id,
+                event_id=event_id, position_id=position_id,
+                requested_notional=requested_notional,
+            )
+            challenge = self.test_authority.issue_challenge(
+                "test-operator", "test-session", claims, now_ms=now_ms,
+            )
+            assertion = self.test_authority.approve_challenge(
+                challenge, "test-operator", "test-session", now_ms=now_ms,
+            )
+        except (ValueError, TypeError):
+            pass
+        kwargs["approval_assertion"] = assertion
+        return super().execute_selected(pipeline_result, candidate_id, engine, **kwargs)
 
 class PaperCandidateExecutorTests(unittest.TestCase):
     def setUp(self):
@@ -55,7 +91,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         item = replace(item, order_book=book)
         self.cycle = replace(cycle, results=MappingProxyType({"BTCUSDT": item}))
         self.pipeline_result = DecisionPipeline(journal=self.journal).run(self.cycle)
-        self.executor = PaperCandidateExecutor(self.journal)
+        self.executor = _ApprovedTestExecutor(self.journal)
         selected = [
             x for x in self.pipeline_result.candidate_batch.records
             if x.disposition == "SELECTED"
@@ -70,6 +106,18 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             pass
         self.ledger.close()
         self.temp.cleanup()
+
+
+    def test_missing_operator_approval_blocks_real_executor_before_engine_call(self):
+        raw_executor = PaperCandidateExecutor(self.journal)
+        result = raw_executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="missing-operator-approval", position_id="missing-approval-position",
+            requested_notional="20", allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "OPERATOR_APPROVAL_AUTHORITY_UNAVAILABLE")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
     def test_unvalidated_candidate_requires_explicit_paper_research_opt_in(self):
         result = self.executor.execute_selected(
@@ -166,7 +214,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             reason="Strategy retired after validation review",
             retired_at_ms=int(self.cycle.created_at.timestamp() * 1000) + 1,
         )
-        executor = PaperCandidateExecutor(self.journal, lifecycle_manager=manager)
+        executor = _ApprovedTestExecutor(self.journal, lifecycle_manager=manager)
         result = executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
             event_id="stale-retired-candidate", position_id="stale-retired-position",
@@ -214,7 +262,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             x for x in pipeline_result.candidate_batch.records
             if x.disposition == "SELECTED"
         )
-        result = PaperCandidateExecutor(
+        result = _ApprovedTestExecutor(
             self.journal, lifecycle_manager=manager
         ).execute_selected(
             pipeline_result, candidate.candidate_id, self.engine,
@@ -236,7 +284,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             for item in self.pipeline_result.evaluations
         )
         forged = replace(self.pipeline_result, evaluations=evaluations)
-        result = PaperCandidateExecutor(self.journal).execute_selected(
+        result = _ApprovedTestExecutor(self.journal).execute_selected(
             forged, self.candidate_id, self.engine,
             event_id="forged-paper-approval", position_id="forged-paper-position",
         )
@@ -586,7 +634,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
 
         # A new executor models process restart after the ledger commit but
         # before the journal result was published.
-        recovered_executor = PaperCandidateExecutor(self.journal)
+        recovered_executor = _ApprovedTestExecutor(self.journal)
         self.assertTrue(recovered_executor.reconciliation_required)
         reconciled = recovered_executor.reconcile_pending(self.engine)
         self.assertEqual(len(reconciled), 1)
@@ -597,7 +645,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertFalse(recovered_executor.reconciliation_required)
 
         event_count = self.journal.event_count
-        restarted_again = PaperCandidateExecutor(self.journal)
+        restarted_again = _ApprovedTestExecutor(self.journal)
         self.assertFalse(restarted_again.reconciliation_required)
         self.assertEqual(restarted_again.reconcile_pending(self.engine), ())
         self.assertEqual(self.journal.event_count, event_count)
@@ -639,7 +687,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
         self.journal.append = original_append
 
-        recovered = PaperCandidateExecutor(self.journal)
+        recovered = _ApprovedTestExecutor(self.journal)
         self.assertTrue(recovered.reconciliation_required)
         outcomes = recovered.reconcile_pending(self.engine)
         self.assertEqual(len(outcomes), 1)
@@ -659,7 +707,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             {"engine_event_id": "orphan-engine-event", "candidate_id": "old-candidate"},
             int(self.cycle.created_at.timestamp() * 1000),
         ))
-        executor = PaperCandidateExecutor(self.journal)
+        executor = _ApprovedTestExecutor(self.journal)
         self.assertTrue(executor.reconciliation_required)
         blocked = executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
