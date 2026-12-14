@@ -849,6 +849,100 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(self.journal.verify_integrity())
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_reconciliation_rejects_a_different_ledger_instance(self):
+        self.journal.append(JournalAppend(
+            "paper-request:wrong-ledger-instance",
+            "PAPER_EXECUTION_REQUEST",
+            {
+                **self._ledger_binding(),
+                "engine_event_id": "wrong-ledger-instance",
+                "candidate_id": "wrong-ledger-candidate",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        other_path = self.root / "other-ledger.sqlite3"
+        other_ledger = AccountingLedger(other_path, "handoff-account", "100")
+        self.addCleanup(other_ledger.close)
+        other_engine = PaperTradingEngine(
+            other_ledger,
+            RiskGovernor(RiskConfig(
+                initial_balance="100",
+                risk_per_trade_pct="0.01",
+                max_portfolio_stop_risk_pct="0.05",
+                max_daily_loss_pct="0.50",
+                emergency_drawdown_pct="0.50",
+            )),
+            PaperExecutionSimulator(ExecutionConfig(
+                max_spread_bps="30",
+                max_slippage_bps="50",
+                max_book_age_ms=1000,
+                assumed_latency_ms=0,
+                depth_participation_rate="1",
+            )),
+        )
+        with self.assertRaisesRegex(
+            PaperHandoffJournalError,
+            "different or unbound accounting ledger",
+        ):
+            self.executor.reconcile_pending(other_engine)
+        self.assertFalse(any(
+            event.event_id == "paper-result:wrong-ledger-instance"
+            for event in self.journal.read()
+        ))
+
+    def test_reconciliation_fails_closed_if_ledger_head_changed_without_engine_event(self):
+        engine_event_id = "orphan-after-unrelated-ledger-write"
+        self.journal.append(JournalAppend(
+            f"paper-request:{engine_event_id}",
+            "PAPER_EXECUTION_REQUEST",
+            {
+                **self._ledger_binding(),
+                "engine_event_id": engine_event_id,
+                "candidate_id": "orphan-after-write-candidate",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        self.ledger.record_position_open(
+            event_id="unrelated-ledger-write-after-request",
+            position_id="unrelated-ledger-position",
+            symbol="BTCUSDT", side="LONG", qty="0.01",
+            entry_price="115", entry_fee="0", stop_price="110",
+            occurred_at=self.cycle.created_at,
+        )
+        with self.assertRaisesRegex(
+            PaperHandoffJournalError,
+            "ledger changed after the pending request",
+        ):
+            self.executor.reconcile_pending(self.engine)
+        self.assertFalse(any(
+            event.event_id == f"paper-result:{engine_event_id}"
+            for event in self.journal.read()
+        ))
+
+    def test_expired_handoff_lease_fences_engine_call(self):
+        original_open = self.engine.open_position
+        original_owns = self.journal.owns_lease
+        self.engine.open_position = lambda **kwargs: self.fail(
+            "engine must not run after the durable handoff lease is lost"
+        )
+        self.journal.owns_lease = lambda *args, **kwargs: False
+        try:
+            result = self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="expired-lease-must-not-execute",
+                position_id="expired-lease-position",
+                requested_notional="20",
+                allow_unvalidated_paper=True,
+                at=self.cycle.created_at,
+            )
+        finally:
+            self.engine.open_position = original_open
+            self.journal.owns_lease = original_owns
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "PAPER_HANDOFF_LEASE_LOST")
+        self.assertTrue(result.reconciliation_required)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_reconciliation_cannot_race_an_active_handoff_lease(self):
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         self.assertTrue(self.journal.acquire_lease(
