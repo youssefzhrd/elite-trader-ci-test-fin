@@ -16,26 +16,29 @@ class OperatorHostSecurityTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows host bootstrap requires DPAPI")
     def test_first_run_login_challenge_and_session_executor_are_composed(self):
         with tempfile.TemporaryDirectory() as directory:
-            host = OperatorHostSecurity.create_windows(Path(directory) / "EliteTrader")
+            fixture = OperatorDashboardBuilderTestsFixture()
             try:
-                self.assertTrue(host.first_run_required)
-                host.initialize_first_operator(
-                    "operator", "correct horse battery staple", "local-operator-1",
-                    now_ms=1_800_000_000_000,
+                snapshot = OperatorDashboardBuilder(
+                    fixture.ledger, fixture.journal,
+                    candidate_executor=PaperCandidateExecutor(fixture.journal),
+                ).build(
+                    pipeline_result=fixture.pipeline_result,
+                    allow_unvalidated_paper=True,
+                    generated_at_ms=1_800_000_000_000,
                 )
-                self.assertFalse(host.first_run_required)
-                token = host.authenticate(
-                    "operator", "correct horse battery staple", now_ms=1_800_000_000_001,
+                provider = lambda: (snapshot, fixture.pipeline_result)
+                host = OperatorHostSecurity.create_windows(
+                    Path(directory) / "EliteTrader", snapshot_context_provider=provider,
                 )
-                fixture = OperatorDashboardBuilderTestsFixture()
                 try:
-                    snapshot = OperatorDashboardBuilder(
-                        fixture.ledger, fixture.journal,
-                        candidate_executor=PaperCandidateExecutor(fixture.journal),
-                    ).build(
-                        pipeline_result=fixture.pipeline_result,
-                        allow_unvalidated_paper=True,
-                        generated_at_ms=1_800_000_000_000,
+                    self.assertTrue(host.first_run_required)
+                    host.initialize_first_operator(
+                        "operator", "correct horse battery staple", "local-operator-1",
+                        now_ms=1_800_000_000_000,
+                    )
+                    self.assertFalse(host.first_run_required)
+                    token = host.authenticate(
+                        "operator", "correct horse battery staple", now_ms=1_800_000_000_001,
                     )
                     candidate = next(item for item in snapshot.candidates if item.can_submit_paper)
                     challenge = host.issue_approval_challenge(
@@ -59,22 +62,26 @@ class OperatorHostSecurityTests(unittest.TestCase):
                     )
                     self.assertEqual(executor.principal_id, principal)
                     self.assertEqual(executor.session_id, session)
+                    self.assertTrue(executor.approval_snapshot_validator(
+                        snapshot.snapshot_id, fixture.pipeline_result, candidate.candidate_id,
+                        now_ms=1_800_000_000_005,
+                    ))
                     record = host.authority.consumption_record(
                         assertion, claims, principal, session, now_ms=1_800_000_000_005,
                     )
                     self.assertEqual(record.event_type, "OPERATOR_APPROVAL_CONSUMED")
+                    host.replace_password(
+                        "operator", "correct horse battery staple", "new secure passphrase 2026",
+                        now_ms=1_800_000_000_006,
+                    )
+                    with self.assertRaisesRegex(OperatorSessionError, "invalid or expired"):
+                        host.sessions.require_session(token, now_ms=1_800_000_000_007)
+                    self.assertIsNone(host.credentials.verify("operator", "correct horse battery staple"))
+                    self.assertEqual(host.credentials.verify("operator", "new secure passphrase 2026"), "local-operator-1")
                 finally:
-                    fixture.close()
-                host.replace_password(
-                    "operator", "correct horse battery staple", "new secure passphrase 2026",
-                    now_ms=1_800_000_000_006,
-                )
-                with self.assertRaisesRegex(OperatorSessionError, "invalid or expired"):
-                    host.sessions.require_session(token, now_ms=1_800_000_000_007)
-                self.assertIsNone(host.credentials.verify("operator", "correct horse battery staple"))
-                self.assertEqual(host.credentials.verify("operator", "new secure passphrase 2026"), "local-operator-1")
+                    host.close()
             finally:
-                host.close()
+                fixture.close()
 
     @unittest.skipUnless(os.name == "nt", "Windows host bootstrap requires DPAPI")
     def test_challenge_rejects_stale_or_unsafe_dashboard_snapshot(self):
