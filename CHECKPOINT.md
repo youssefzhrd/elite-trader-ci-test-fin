@@ -1408,3 +1408,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49191353564`: Python 3.12 and 3.15 both passed all 497 tests and 25/25 concurrency repetitions.
 - Extended the frontend plan with explicit backend-authoritative safety display gates for paper-only state, ledger/journal integrity, accounting completeness/missing marks, reconciliation, and operator approval. Documentation commit: `7311ef6d18ebcb7742cd411409ac0cb044713448`; CI validation pending.
 - Next: add an HTTP/API consumer contract test for integrity-failed snapshots, then verify frontend status semantics against all dashboard health flags.
+
+
+## 2026-12-14 follow-up — expose integrity-failed dashboard state over HTTP
+- Added `test_dashboard_endpoint_preserves_integrity_failure_state`: when ledger integrity fails, `GET /dashboard` still returns the structured health snapshot (HTTP 200), but ledger integrity/accounting completeness/paper execution are false and equity is null. This distinguishes a readable diagnostic snapshot from a healthy trading state.
+- Test commit: `4ac379b90cbf05b90b650b91ad99268ea316fffc`.
+- Push run `49191488391`: Python 3.12 and 3.15 both passed all 498 tests and 25/25 concurrency repetitions.
+- PR run `49191495830`: Python 3.12 and 3.15 both passed all 498 tests and 25/25 concurrency repetitions.
+- Frontend safety-gate documentation commit `7311ef6d18ebcb7742cd411409ac0cb044713448` passed push run `49191427855` and PR run `49191432258`.
+- Next: inspect full API data provenance and define consumer-side tests for stale market-data, incomplete accounting, journal failure, and reconciliation-required states through the HTTP route.
