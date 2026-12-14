@@ -26,11 +26,13 @@ class _ApprovedTestExecutor(PaperCandidateExecutor):
     """Test adapter that simulates an authenticated operator's explicit approval."""
     def __init__(self, journal, lifecycle_manager=None):
         self.test_authority = OperatorApprovalAuthority(b"integration-test-only-key-material-" * 2)
+        self._test_now = datetime.now(timezone.utc)
         super().__init__(
             journal, lifecycle_manager, approval_authority=self.test_authority,
             principal_id="test-operator", session_id="test-session",
             approval_session_validator=lambda principal, session, *, now_ms: True,
             approval_snapshot_validator=lambda snapshot_id, pipeline, candidate_id, *, now_ms: True,
+            clock=lambda: self._test_now,
         )
 
     def execute_selected(self, pipeline_result, candidate_id, engine, **kwargs):
@@ -38,9 +40,9 @@ class _ApprovedTestExecutor(PaperCandidateExecutor):
         event_id = kwargs.get("event_id", "")
         position_id = kwargs.get("position_id", "")
         requested_notional = kwargs.get("requested_notional")
-        # Test approvals are issued against wall-clock time, independently of
-        # the optional paper-engine simulation timestamp passed to the handoff.
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        at = kwargs.get("at") or datetime.now(timezone.utc)
+        self._test_now = at
+        now_ms = int(at.timestamp() * 1000)
         assertion = None
         try:
             claims = self.build_approval_claims(
@@ -303,6 +305,9 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         expired_assertion = self.executor.test_authority.approve_challenge(
             challenge, "test-operator", "test-session", now_ms=old_now_ms,
         )
+        # Bypass the test adapter's simulated clock: a real host uses its own
+        # wall clock and must reject this expired assertion despite `at`.
+        self.executor._test_now = datetime.now(timezone.utc)
         result = PaperCandidateExecutor.execute_selected(
             self.executor, self.pipeline_result, self.candidate_id, self.engine,
             event_id="backdated-approval", position_id="backdated-position",
