@@ -42,6 +42,7 @@ class OperatorHttpServerTests(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 503)
                 self.assertEqual(json.loads(ctx.exception.read()), {"error": "server_busy"})
                 self.assertEqual(ctx.exception.headers["Connection"], "close")
+                ctx.exception.close()
             finally:
                 server._server._worker_slots.release()
 
@@ -76,6 +77,7 @@ class OperatorHttpServerTests(unittest.TestCase):
                     self.assertEqual(
                         json.loads(ctx.exception.read()), {"error": "forbidden"}
                     )
+                    ctx.exception.close()
 
     def test_cross_origin_request_is_rejected(self):
         with self._server() as server:
@@ -92,6 +94,7 @@ class OperatorHttpServerTests(unittest.TestCase):
                     self.assertEqual(
                         json.loads(ctx.exception.read()), {"error": "forbidden"}
                     )
+                    ctx.exception.close()
 
     def test_cross_site_fetch_metadata_is_rejected(self):
         with self._server() as server:
@@ -103,6 +106,7 @@ class OperatorHttpServerTests(unittest.TestCase):
             with self.assertRaises(HTTPError) as ctx:
                 urlopen(request, timeout=2)
         self.assertEqual(ctx.exception.code, 403)
+        ctx.exception.close()
 
     def test_loopback_origin_is_allowed(self):
         with self._server() as server:
@@ -281,6 +285,7 @@ class OperatorHttpServerTests(unittest.TestCase):
                     json.loads(ctx.exception.read()), {"error": "read_only"}
                 )
                 self.assertEqual(ctx.exception.headers["Connection"], "close")
+                ctx.exception.close()
 
     def test_provider_failure_fails_closed(self):
         with self._server(lambda: (_ for _ in ()).throw(RuntimeError("boom"))) as server:
@@ -288,12 +293,14 @@ class OperatorHttpServerTests(unittest.TestCase):
                 urlopen(f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2)
         self.assertEqual(ctx.exception.code, 503)
         self.assertEqual(json.loads(ctx.exception.read()), {"error": "dashboard_unavailable"})
+        ctx.exception.close()
 
     def test_provider_failure_does_not_disclose_exception_details(self):
         with self._server(lambda: (_ for _ in ()).throw(RuntimeError("secret-internal-detail"))) as server:
             with self.assertRaises(HTTPError) as ctx:
                 urlopen(f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2)
         self.assertNotIn(b"secret-internal-detail", ctx.exception.read())
+        ctx.exception.close()
 
 
 if __name__ == "__main__":
