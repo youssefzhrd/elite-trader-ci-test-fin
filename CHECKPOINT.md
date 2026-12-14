@@ -1279,3 +1279,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest test-file commit: `374159b759039351a2a7ded8bc7b51ca15aed343`.
 - CI for this commit is pending; no pass is claimed.
 - Next: inspect both Python versions and the 25-run stress loop. If green, enumerate repository test modules and reconcile the user's separately reported 542-test total against the 490-case isolated paper-core suite.
+
+
+## 2026-12-14 verification — deterministic engine fixtures passed
+- Test fixture sweep commit: `374159b759039351a2a7ded8bc7b51ca15aed343`; changed `tests_v10_engine.py` only, replacing all 15 wall-clock symbol-rule timestamps with the suite's injected `self.now` clock.
+- Push workflow `49189413589`: Python 3.12 and Python 3.15 both passed all 490 unit tests and all 25/25 concurrency stress repetitions.
+- PR workflow `49189419282`: Python 3.12 and Python 3.15 both passed all 490 unit tests and all 25/25 concurrency stress repetitions.
+- The previously failing max-quantity and tick-size diagnostics now pass without changing production freshness validation.
+- Latest source validation is green on both supported CI runtimes. The 542 total mentioned in the user's prior conversation remains a separate inventory-reconciliation item: this workflow explicitly executes 490 tests from 23 named modules; do not conflate CI selection with total repo-wide test inventory.
+- Next engineering task: enumerate the full test inventory and reconcile 542 vs 490; then continue operator boundary hardening. Maintain loopback-only HTTP until authenticated pairing, TLS, token revocation, and request fencing are designed and covered by tests.
