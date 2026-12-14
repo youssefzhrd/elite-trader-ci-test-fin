@@ -299,6 +299,17 @@ class DecisionJournal:
             ).fetchall()
             return tuple(self._row_to_event(row) for row in rows)
 
+    def tail(self, *, limit: int = 10) -> tuple[JournalEvent, ...]:
+        """Return the newest events in ascending sequence order from one read."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise JournalValidationError("limit must be between 1 and 10000")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM decision_events ORDER BY sequence DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return tuple(self._row_to_event(row) for row in reversed(rows))
+
     def verify_integrity(self) -> bool:
         with self._lock:
             rows = self._conn.execute(
