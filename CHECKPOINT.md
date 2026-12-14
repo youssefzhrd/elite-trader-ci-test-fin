@@ -1653,3 +1653,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Test addition commit: `e8c43cea814448c63d21c0da19dc2e3b3bcf754c`; import correction commit: `2b9765a81df6f48ff11adad65c83371120df9fe6`.
 - PR #7 remains open and draft; no merge, deployment, LAN exposure, credentials, or live order path was introduced. This is isolated paper-core validation only.
 - Next: add an end-to-end regression using a genuinely tampered on-disk ledger (not a mocked verifier) and prove a real engine mutation is blocked before any ledger/risk change. After that, continue backend/operator API hardening before starting the separately tracked Windows frontend, iPhone app, secure home-Wi-Fi pairing, and installer/QR delivery workstreams.
+
+
+## 2026-12-14 — real on-disk ledger tampering blocks paper-engine entry
+- Added `test_engine_mutation_rejects_tampered_on_disk_ledger` in `tests_v10_engine.py`. The regression deliberately removes the append-only update trigger in the test fixture, tampers with the persisted initialization-event payload without updating its hash, then attempts a real `PaperTradingEngine.open_position`.
+- The engine's integrity gate raises `LedgerIntegrityError: Ledger event hash mismatch` before any entry event or position is created. The test also verifies the in-memory risk state is unchanged and that the corrupted ledger remains detectable by an explicit integrity replay.
+- Commit: `e700882f617053c7466580fba02055dc15cae9ea`.
+- Final CI run `49197241981` completed successfully: Python 3.12 and 3.15 each passed **532/532 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- PR #7 remains open and draft; GitHub currently reports it mergeable. This does not authorize merging; the PR remains an isolated paper-core validation mirror.
+- Next: continue checking integrity verification and recovery boundaries across journal/ledger coordination, then resume operator API authorization and the separately tracked Windows frontend, iPhone app, secure home-Wi-Fi pairing, and installer/QR workstreams. Keep the operator service loopback-only and read-only until authentication and approval enforcement are complete.
