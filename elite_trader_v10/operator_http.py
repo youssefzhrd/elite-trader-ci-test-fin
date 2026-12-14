@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from threading import RLock, Thread
+from threading import BoundedSemaphore, RLock, Thread
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
@@ -15,6 +15,54 @@ from .operator_api import snapshot_to_json
 from .operator_dashboard import OperatorDashboardSnapshot
 
 DashboardProvider = Callable[[], OperatorDashboardSnapshot]
+
+
+
+class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Threaded server with a hard worker cap and bounded socket waits."""
+
+    daemon_threads = True
+    request_queue_size = 16
+
+    def __init__(self, address, handler, *, max_workers: int, socket_timeout: float):
+        self._worker_slots = BoundedSemaphore(max_workers)
+        self._socket_timeout = socket_timeout
+        super().__init__(address, handler)
+
+    def get_request(self):
+        request, client_address = super().get_request()
+        request.settimeout(self._socket_timeout)
+        return request, client_address
+
+    def process_request(self, request, client_address):
+        if not self._worker_slots.acquire(blocking=False):
+            try:
+                body = b'{"error":"server_busy"}'
+                headers = (
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json; charset=utf-8\r\n"
+                    b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n"
+                    b"Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+                )
+                request.sendall(headers + body)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._worker_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._worker_slots.release()
+
+
 
 
 class OperatorHttpServerError(ValueError):
@@ -137,6 +185,8 @@ class OperatorHttpServer:
         *,
         host: str = "127.0.0.1",
         port: int = 0,
+        max_workers: int = 16,
+        socket_timeout: float = 3.0,
     ) -> None:
         if not callable(dashboard_provider):
             raise TypeError("dashboard_provider must be callable")
@@ -146,8 +196,14 @@ class OperatorHttpServer:
             )
         if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535:
             raise ValueError("port must be an integer in range 0..65535")
+        if isinstance(max_workers, bool) or not isinstance(max_workers, int) or not 1 <= max_workers <= 128:
+            raise ValueError("max_workers must be an integer in range 1..128")
+        if isinstance(socket_timeout, bool) or not isinstance(socket_timeout, (int, float)) or not 0.1 <= socket_timeout <= 30:
+            raise ValueError("socket_timeout must be a number in range 0.1..30 seconds")
         self._lock = RLock()
-        self._server = ThreadingHTTPServer((host, port), _Handler)
+        self._server = _BoundedThreadingHTTPServer(
+            (host, port), _Handler, max_workers=max_workers, socket_timeout=float(socket_timeout)
+        )
         self._server.dashboard_provider = dashboard_provider
         self._thread: Optional[Thread] = None
         self._started = False
