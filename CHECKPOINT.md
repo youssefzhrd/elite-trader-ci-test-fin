@@ -1399,3 +1399,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Frontend freshness/disconnect behavior update commit: `e79228e23270eb075e94ff38ddb2fe409a209a54`; push run `49191221212` and PR run `49191229233` both completed successfully.
 - Frontend clients must show server snapshot-generation time separately from source-data timestamps, visibly age cached snapshots while disconnected, clear warnings only after a fresh integrity-valid response, and use bounded foreground polling with exponential backoff/jitter.
 - Next: review dashboard projection integrity/error states and add tests that serializer/HTTP fail closed when the underlying ledger or journal is unavailable; do not show partial data as healthy.
+
+
+## 2026-12-14 follow-up — dashboard integrity fail-closed regression
+- Added `test_ledger_integrity_failure_disables_accounting_and_paper_controls`: a ledger integrity exception must suppress equity, mark accounting incomplete, disable paper execution, and prevent every candidate from being paper-submittable.
+- Test commit: `228d7fd96ea6a5b619327548f79f7c27cac274b9`.
+- Push run `49191348382`: Python 3.12 and 3.15 both passed all 497 tests and 25/25 concurrency repetitions.
+- PR run `49191353564`: Python 3.12 and 3.15 both passed all 497 tests and 25/25 concurrency repetitions.
+- Extended the frontend plan with explicit backend-authoritative safety display gates for paper-only state, ledger/journal integrity, accounting completeness/missing marks, reconciliation, and operator approval. Documentation commit: `7311ef6d18ebcb7742cd411409ac0cb044713448`; CI validation pending.
+- Next: add an HTTP/API consumer contract test for integrity-failed snapshots, then verify frontend status semantics against all dashboard health flags.
