@@ -240,6 +240,17 @@ class OperatorSessionManager:
                 return True, result
         return False, None
 
+    def run_and_invalidate_sessions(self, action: Callable[[], Any]) -> Any:
+        """Serialize a credential-changing action with approvals, then revoke all sessions."""
+        if not callable(action):
+            raise TypeError("action must be callable")
+        with self._lock:
+            if self._closed:
+                raise OperatorSessionError("operator session manager is closed")
+            result = action()
+            self._sessions.clear()
+            return result
+
     def invalidate_all_sessions(self) -> None:
         with self._lock:
             self._sessions.clear()
