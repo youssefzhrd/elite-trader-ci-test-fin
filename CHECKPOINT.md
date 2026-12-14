@@ -1473,3 +1473,17 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Checkpoint-only head `b876b1e86cd61f52f12eebc433c2f2c27a8e5831` passed push run `49192904843` and PR run `49192909719` on both runtimes.
 - Operator boundary remains intentionally unauthenticated and loopback-only. No LAN binding, TLS listener, pairing, iOS client, Windows UI, installer, or QR install artifact is implemented.
 - Next: inspect current PR checks and repository state, then resume from this checkpoint with the next highest-risk backend/API item; keep the frontend as a separate unfinished product chapter.
+
+
+## 2026-12-14 follow-up — bound local operator HTTP resource use
+- Security review found the loopback-only HTTP server still used unbounded ThreadingHTTPServer worker creation and had no accepted-socket timeout. Although it was not LAN-exposed, a local client could exhaust threads or hold workers with slow/incomplete requests.
+- Replaced it with a bounded threaded server: maximum 16 concurrent workers by default (configurable only within 1..128), bounded listen backlog, 3-second accepted-socket timeout by default (validated 0.1..30 seconds), daemon worker threads, and immediate JSON 503 server_busy with connection close when saturated.
+- Added regressions for overload rejection and invalid worker/timeout settings. The overload test deterministically occupies the sole worker slot and verifies the next request is rejected without spawning another worker.
+- Implementation commit: a401b4f408253242da8b91628f5bde6f18e88b73.
+- Test commit: 0ce3a854aa482eb9c8b547be59adc12ea372afa0.
+- Push run 49193291825: Python 3.12 and 3.15 both passed all 513 discovered tests and 25/25 concurrency repetitions.
+- PR run 49193298326: Python 3.12 and 3.15 both passed all 513 discovered tests and 25/25 concurrency repetitions.
+- Logs explicitly show both new HTTP resource-boundary tests passed on both runtimes. No live-order path or RiskGovernor behavior was changed.
+- Test inventory: recursive tree at tested branch contains 23 tests_v10_*.py modules, all auto-discovered by CI. The currently verified count is 513 unique unittest cases per runtime. The user's earlier 542 figure is not represented in this mirror's current tree and remains an unverified count from a broader/older source; do not conflate it with the 513 verified cases.
+- PR remains draft. Server remains IPv4-loopback-only and unauthenticated; no LAN bind, TLS, pairing, mobile access, or frontend implementation is enabled.
+- Next: continue backend API/transport audit; before any LAN implementation, implement and test authenticated TLS pairing, token lifecycle/revocation, network-interface fencing, and the full negative matrix. The Windows/iPhone frontend remains a separate unimplemented product workstream.
