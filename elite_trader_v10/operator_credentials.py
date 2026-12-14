@@ -224,6 +224,10 @@ class OperatorCredentialStore:
             except OSError as exc:
                 raise OperatorCredentialStoreError("operator credentials could not be replaced") from exc
 
+    def validate_integrity(self) -> bool:
+        """Validate an existing credential record; missing record means first run."""
+        return self._read_record() is not None
+
     @property
     def initialized(self) -> bool:
         return self.path.exists() and self.path.is_file() and not self.path.is_symlink()
