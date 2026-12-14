@@ -39,6 +39,9 @@ The current repository is an isolated paper-core CI mirror. It contains no runna
 - A client-side button state is never proof of eligibility. The backend rechecks candidate state, market freshness, ledger/journal integrity, accounting marks, lifecycle, and risk at action time.
 - Treat the health fields as separate signals: `status` (provider state), `stale` (boolean freshness gate), `freshness` (category), `age_seconds`, `last_success_at`, `last_data_at`, `consecutive_failures`, and `error_count`. Do not infer freshness from `status` alone.
 - If `stale=true`, data is stale even if a provider status string says HEALTHY. If status/freshness is missing or unknown, render UNKNOWN/UNAVAILABLE rather than green. Preserve the snapshot generation timestamp separately from source-data timestamps.
+- Keep `snapshot.generated_at_ms` (when the server built the projection) separate from source timestamps such as `last_success_at` and `last_data_at`. A newly generated snapshot can still contain stale source data.
+- On disconnect, retain the last snapshot only with a prominent disconnected/stale indicator and a visibly advancing age; never label cached values live. On reconnect, fetch a fresh snapshot and clear the warning only after a successful, integrity-valid response.
+- Poll only while the client is active/foreground, use a bounded cadence aligned to the backend update rate, and apply exponential backoff with jitter after failures. Do not spin or silently fall back to a different network.
 - Stale, disconnected, incomplete, or integrity-failed data must be visibly distinguished from healthy live updates. No optimistic success for an action until the server confirms it.
 - No UI can enable real exchange orders. The independent `RiskGovernor` and no-live-orders guard remain authoritative.
 
