@@ -271,6 +271,23 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_executor_refreshes_external_pending_journal_state_before_handoff(self):
+        self.journal.append(JournalAppend(
+            "paper-request:external-pending-after-init", "PAPER_EXECUTION_REQUEST",
+            {"engine_event_id": "external-pending-after-init", "candidate_id": "other-candidate"},
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="must-wait-for-external-reconciliation",
+            position_id="blocked-by-external-reconciliation",
+            allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "JOURNAL_RECONCILIATION_REQUIRED")
+        self.assertTrue(result.reconciliation_required)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
