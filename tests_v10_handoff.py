@@ -1017,6 +1017,33 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(result.reconciliation_required)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_reconciliation_fails_closed_if_lease_is_replaced_before_ledger_scan(self):
+        engine_event_id = "lease-replaced-during-reconciliation"
+        self.journal.append(JournalAppend(
+            f"paper-request:{engine_event_id}", "PAPER_EXECUTION_REQUEST",
+            {
+                **self._ledger_binding(),
+                "engine_event_id": engine_event_id,
+                "candidate_id": "lease-replaced-candidate",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+        original_renew = self.journal.renew_lease
+        self.journal.renew_lease = lambda *args, **kwargs: False
+        try:
+            with self.assertRaisesRegex(
+                PaperHandoffJournalError,
+                "lease expired or was replaced",
+            ):
+                self.executor.reconcile_pending(self.engine)
+        finally:
+            self.journal.renew_lease = original_renew
+        self.assertFalse(any(
+            event.event_id == f"paper-result:{engine_event_id}"
+            for event in self.journal.read()
+        ))
+        self.assertTrue(self.executor.reconciliation_required)
+
     def test_reconciliation_cannot_race_an_active_handoff_lease(self):
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         self.assertTrue(self.journal.acquire_lease(
