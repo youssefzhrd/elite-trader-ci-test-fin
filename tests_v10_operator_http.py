@@ -8,8 +8,11 @@ from elite_trader_v10.operator_http import OperatorHttpServer, OperatorHttpServe
 
 
 class OperatorHttpServerTests(unittest.TestCase):
-    def _server(self, provider=None, *, host="127.0.0.1", port=0):
-        return OperatorHttpServer(provider or (lambda: object()), host=host, port=port)
+    def _server(self, provider=None, *, host="127.0.0.1", port=0, max_workers=16, socket_timeout=3.0):
+        return OperatorHttpServer(
+            provider or (lambda: object()), host=host, port=port,
+            max_workers=max_workers, socket_timeout=socket_timeout,
+        )
 
     def test_loopback_only_and_validation(self):
         for host in ("0.0.0.0", "::1"):
@@ -29,6 +32,28 @@ class OperatorHttpServerTests(unittest.TestCase):
         server.close()
         with self.assertRaisesRegex(RuntimeError, "server is closed"):
             server.start()
+
+    def test_worker_limit_rejects_excess_requests_without_spawning_workers(self):
+        with self._server(max_workers=1) as server:
+            self.assertTrue(server._server._worker_slots.acquire(blocking=False))
+            try:
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen("http://127.0.0.1:%s/healthz" % server.address[1], timeout=2)
+                self.assertEqual(ctx.exception.code, 503)
+                self.assertEqual(json.loads(ctx.exception.read()), {"error": "server_busy"})
+                self.assertEqual(ctx.exception.headers["Connection"], "close")
+            finally:
+                server._server._worker_slots.release()
+
+    def test_worker_and_socket_timeout_configuration_is_validated(self):
+        with self.assertRaises(ValueError):
+            self._server(max_workers=0)
+        with self.assertRaises(ValueError):
+            self._server(max_workers=True)
+        with self.assertRaises(ValueError):
+            self._server(socket_timeout=0)
+        with self.assertRaises(ValueError):
+            self._server(socket_timeout=float("inf"))
 
     def test_untrusted_host_header_is_rejected(self):
         with self._server() as server:
