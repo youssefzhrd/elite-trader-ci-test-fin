@@ -1,5 +1,6 @@
 """Security tests for local operator authentication and session-bound approval."""
 import unittest
+from threading import Event, Thread
 
 from elite_trader_v10.operator_approval import OperatorApprovalAuthority
 from elite_trader_v10.operator_session import OperatorSessionError, OperatorSessionManager
@@ -96,6 +97,62 @@ class OperatorSessionManagerTests(unittest.TestCase):
         self.assertTrue(self.manager.validate_identity(principal, session, now_ms=self.now + 2))
         self.manager.logout(token)
         self.assertFalse(self.manager.validate_identity(principal, session, now_ms=self.now + 3))
+
+    def test_logout_is_serialized_after_inflight_approval_consumption(self):
+        token = self._login()
+        principal, session = self.manager.approval_identity(token, now_ms=self.now + 1)
+        action_entered = Event()
+        allow_commit = Event()
+        logout_started = Event()
+        logout_finished = Event()
+        outcome = []
+
+        def commit():
+            action_entered.set()
+            self.assertTrue(allow_commit.wait(timeout=3))
+            return "journal-committed"
+
+        def consume():
+            outcome.append(self.manager.execute_if_identity_active(
+                principal, session, now_ms=self.now + 2, action=commit,
+            ))
+
+        def logout():
+            logout_started.set()
+            self.manager.logout(token)
+            logout_finished.set()
+
+        consumer = Thread(target=consume)
+        revoker = Thread(target=logout)
+        consumer.start()
+        self.assertTrue(action_entered.wait(timeout=3))
+        revoker.start()
+        self.assertTrue(logout_started.wait(timeout=3))
+        self.assertFalse(logout_finished.wait(timeout=0.05))
+        allow_commit.set()
+        consumer.join(timeout=3)
+        revoker.join(timeout=3)
+
+        self.assertFalse(consumer.is_alive())
+        self.assertFalse(revoker.is_alive())
+        self.assertEqual(outcome, [(True, "journal-committed")])
+        self.assertTrue(logout_finished.is_set())
+        self.assertFalse(self.manager.validate_identity(
+            principal, session, now_ms=self.now + 3,
+        ))
+
+    def test_revoked_session_cannot_run_approval_consumption_callback(self):
+        token = self._login()
+        principal, session = self.manager.approval_identity(token, now_ms=self.now + 1)
+        self.manager.logout(token)
+        called = []
+        active, result = self.manager.execute_if_identity_active(
+            principal, session, now_ms=self.now + 2,
+            action=lambda: called.append(True),
+        )
+        self.assertFalse(active)
+        self.assertIsNone(result)
+        self.assertEqual(called, [])
 
     def test_invalidate_all_sessions_revokes_every_identity(self):
         first = self._login()
