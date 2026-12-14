@@ -2319,31 +2319,14 @@ class AccountingLedger:
             if price <= 0:
                 raise LedgerValidationError(f"mark price for {symbol} must be positive")
 
-        with self._lock:
-            nested_transaction = self._conn.in_transaction
-            if nested_transaction:
-                self._conn.execute("SAVEPOINT ledger_snapshot_read")
-            else:
-                self._conn.execute("BEGIN")
-            try:
-                state = self._conn.execute(
-                    "SELECT * FROM account_state WHERE account_id = ?",
-                    (self.account_id,),
-                ).fetchone()
-                rows = self._conn.execute(
-                    "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
-                ).fetchall()
-                if nested_transaction:
-                    self._conn.execute("RELEASE SAVEPOINT ledger_snapshot_read")
-                else:
-                    self._conn.execute("COMMIT")
-            except Exception:
-                if nested_transaction:
-                    self._conn.execute("ROLLBACK TO SAVEPOINT ledger_snapshot_read")
-                    self._conn.execute("RELEASE SAVEPOINT ledger_snapshot_read")
-                elif self._conn.in_transaction:
-                    self._conn.execute("ROLLBACK")
-                raise
+        with self.read_transaction():
+            state = self._conn.execute(
+                "SELECT * FROM account_state WHERE account_id = ?",
+                (self.account_id,),
+            ).fetchone()
+            rows = self._conn.execute(
+                "SELECT * FROM positions WHERE status = 'OPEN' ORDER BY opened_at, position_id"
+            ).fetchall()
 
         initial = _decimal(state["initial_balance"], "initial_balance")
         cash = _decimal(state["cash"], "cash")
