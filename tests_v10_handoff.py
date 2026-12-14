@@ -29,6 +29,7 @@ class _ApprovedTestExecutor(PaperCandidateExecutor):
         super().__init__(
             journal, lifecycle_manager, approval_authority=self.test_authority,
             principal_id="test-operator", session_id="test-session",
+            approval_session_validator=lambda principal, session, *, now_ms: True,
         )
 
     def execute_selected(self, pipeline_result, candidate_id, engine, **kwargs):
@@ -137,6 +138,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         wrong_session = PaperCandidateExecutor(
             self.journal, approval_authority=self.executor.test_authority,
             principal_id="test-operator", session_id="different-session",
+            approval_session_validator=lambda principal, session, *, now_ms: True,
         )
         result = wrong_session.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
