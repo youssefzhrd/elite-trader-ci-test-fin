@@ -119,6 +119,61 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(result.reason, "OPERATOR_APPROVAL_AUTHORITY_UNAVAILABLE")
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+
+    def test_assertion_for_another_session_is_rejected_by_executor(self):
+        timestamp = self.cycle.created_at
+        now_ms = int(timestamp.timestamp() * 1000)
+        claims = self.executor.build_approval_claims(
+            self.pipeline_result, self.candidate_id, snapshot_id="session-bound-snapshot",
+            event_id="session-bound-event", position_id="session-bound-position",
+            requested_notional="20",
+        )
+        challenge = self.executor.test_authority.issue_challenge(
+            "test-operator", "test-session", claims, now_ms=now_ms,
+        )
+        assertion = self.executor.test_authority.approve_challenge(
+            challenge, "test-operator", "test-session", now_ms=now_ms,
+        )
+        wrong_session = PaperCandidateExecutor(
+            self.journal, approval_authority=self.executor.test_authority,
+            principal_id="test-operator", session_id="different-session",
+        )
+        result = wrong_session.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="session-bound-event", position_id="session-bound-position",
+            requested_notional="20", snapshot_id="session-bound-snapshot",
+            approval_assertion=assertion, allow_unvalidated_paper=True, at=timestamp,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "OPERATOR_APPROVAL_INVALID")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
+    def test_approval_consumption_and_request_roll_back_together(self):
+        timestamp = self.cycle.created_at
+        self.journal._conn.execute(
+            "CREATE TRIGGER fail_paper_request BEFORE INSERT ON decision_events "
+            "WHEN NEW.event_id = 'paper-request:approval-atomic-failure' "
+            "BEGIN SELECT RAISE(ABORT, 'injected request insert failure'); END"
+        )
+        with self.assertRaises(PaperHandoffJournalError):
+            self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="approval-atomic-failure", position_id="approval-atomic-position",
+                requested_notional="20", allow_unvalidated_paper=True, at=timestamp,
+            )
+        events = self.journal.read()
+        self.assertFalse(any(
+            event.event_type == "OPERATOR_APPROVAL_CONSUMED" for event in events
+        ))
+        self.assertFalse(any(
+            event.event_type == "PAPER_EXECUTION_REQUEST"
+            and event.payload.get("engine_event_id") == "approval-atomic-failure"
+            for event in events
+        ))
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+        self.assertTrue(self.journal.verify_integrity())
+
+
     def test_unvalidated_candidate_requires_explicit_paper_research_opt_in(self):
         result = self.executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
