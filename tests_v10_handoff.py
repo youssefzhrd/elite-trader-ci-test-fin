@@ -438,6 +438,51 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(self.journal.verify_integrity())
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_reconciliation_rejects_mismatched_open_position_identity(self):
+        book = self.cycle.results["BTCUSDT"].order_book
+        opened = self.engine.open_position(
+            event_id="recovery-identity-engine-event",
+            position_id="actual-position-id",
+            book=book,
+            side="LONG",
+            stop_price="110",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "115"},
+            requested_notional="20",
+            at=self.cycle.created_at,
+        )
+        self.assertTrue(opened.accepted, opened.reason)
+
+        self.journal.append(JournalAppend(
+            "paper-request:recovery-identity-engine-event",
+            "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": "recovery-identity-engine-event",
+                "candidate_id": "recovery-candidate",
+                "position_id": "different-position-id",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+
+        with self.assertRaisesRegex(
+            PaperHandoffJournalError,
+            "ledger event does not match the pending paper execution request",
+        ):
+            self.executor.reconcile_pending(self.engine)
+
+        self.assertTrue(self.executor.reconciliation_required)
+        self.assertEqual(
+            self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1
+        )
+        self.assertFalse(any(
+            event.event_id == "paper-result:recovery-identity-engine-event"
+            for event in self.journal.read()
+        ))
+        self.assertTrue(self.journal.verify_integrity())
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
