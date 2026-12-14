@@ -12,6 +12,7 @@ from .journal import DecisionJournal, JournalAppend
 from .lifecycle import StrategyLifecycleManager
 from .paper_engine import PaperEngineResult, PaperTradingEngine
 from .pipeline import DecisionPipelineResult
+from .operator_approval import OperatorApprovalAuthority, OperatorApprovalError
 
 
 class PaperHandoffError(RuntimeError):
@@ -37,14 +38,32 @@ class PaperCandidateExecutor:
     """Explicit paper-only handoff. It delegates all sizing and approval to PaperTradingEngine."""
 
     def __init__(
-        self, journal: DecisionJournal, lifecycle_manager: Optional[StrategyLifecycleManager] = None
+        self,
+        journal: DecisionJournal,
+        lifecycle_manager: Optional[StrategyLifecycleManager] = None,
+        *,
+        approval_authority: Optional[OperatorApprovalAuthority] = None,
+        principal_id: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> None:
         if not isinstance(journal, DecisionJournal):
             raise TypeError("DecisionJournal is required")
         if lifecycle_manager is not None and not isinstance(lifecycle_manager, StrategyLifecycleManager):
             raise TypeError("lifecycle_manager must be a StrategyLifecycleManager")
+        if approval_authority is not None and not isinstance(approval_authority, OperatorApprovalAuthority):
+            raise TypeError("approval_authority must be an OperatorApprovalAuthority")
+        if approval_authority is None and (principal_id is not None or session_id is not None):
+            raise ValueError("principal_id and session_id require an approval authority")
+        if approval_authority is not None and (
+            not isinstance(principal_id, str) or not principal_id.strip()
+            or not isinstance(session_id, str) or not session_id.strip()
+        ):
+            raise ValueError("authenticated principal_id and session_id are required with approval authority")
         self.journal = journal
         self.lifecycle_manager = lifecycle_manager
+        self.approval_authority = approval_authority
+        self.principal_id = principal_id
+        self.session_id = session_id
         self._pending_engine_event_ids = self._find_pending_requests()
 
     def _all_events(self):
@@ -112,6 +131,51 @@ class PaperCandidateExecutor:
             )
         return None
 
+    @staticmethod
+    def build_approval_claims(
+        pipeline_result: DecisionPipelineResult,
+        candidate_id: str,
+        *,
+        snapshot_id: str,
+        event_id: str,
+        position_id: str,
+        requested_notional: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return the exact signed claims required for a selected paper handoff."""
+        if not isinstance(pipeline_result, DecisionPipelineResult):
+            raise TypeError("pipeline_result must be a DecisionPipelineResult")
+        if not isinstance(snapshot_id, str) or not snapshot_id.strip():
+            raise ValueError("snapshot_id must be a non-empty caller-supplied identifier")
+        record = next(
+            (item for item in pipeline_result.candidate_batch.records
+             if item.candidate_id == candidate_id and item.disposition == "SELECTED"),
+            None,
+        )
+        if record is None:
+            raise ValueError("candidate is not selected in this pipeline result")
+        evaluation = next(
+            (item for item in pipeline_result.evaluations
+             if item.evaluation_id == record.evaluation_id),
+            None,
+        )
+        if evaluation is None or evaluation.stop_price is None:
+            raise ValueError("selected candidate has no approvable source evaluation")
+        return {
+            "snapshot_id": snapshot_id.strip(),
+            "scan_cycle_id": pipeline_result.scan_cycle_id,
+            "candidate_id": candidate_id,
+            "evaluation_id": evaluation.evaluation_id,
+            "engine_event_id": event_id,
+            "position_id": position_id,
+            "strategy_id": evaluation.strategy_id,
+            "strategy_version": str(evaluation.strategy_version),
+            "symbol": record.symbol,
+            "timeframe": record.timeframe,
+            "side": evaluation.direction,
+            "stop_price": str(evaluation.stop_price),
+            "requested_notional": None if requested_notional is None else str(requested_notional),
+        }
+
     def execute_selected(
         self,
         pipeline_result: DecisionPipelineResult,
@@ -121,6 +185,8 @@ class PaperCandidateExecutor:
         event_id: str,
         position_id: str,
         requested_notional: Any | None = None,
+        approval_assertion: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
         mark_prices: Optional[Mapping[str, Any]] = None,
         at=None,
         allow_unvalidated_paper: bool = False,
@@ -146,8 +212,10 @@ class PaperCandidateExecutor:
             return self._execute_selected(
                 pipeline_result, candidate_id, engine,
                 event_id=event_id, position_id=position_id,
-                requested_notional=requested_notional, mark_prices=mark_prices,
-                at=at, allow_unvalidated_paper=allow_unvalidated_paper,
+                requested_notional=requested_notional,
+                approval_assertion=approval_assertion, snapshot_id=snapshot_id,
+                mark_prices=mark_prices, at=at,
+                allow_unvalidated_paper=allow_unvalidated_paper,
             )
         finally:
             try:
@@ -293,11 +361,45 @@ class PaperCandidateExecutor:
                 "unvalidated_paper_opt_in": allow_unvalidated_paper,
             },
         )
+        if self.approval_authority is None or not self.principal_id or not self.session_id:
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_AUTHORITY_UNAVAILABLE"
+            )
+        if not isinstance(approval_assertion, str) or not approval_assertion:
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_REQUIRED"
+            )
+        if not isinstance(snapshot_id, str) or not snapshot_id.strip():
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_SNAPSHOT_REQUIRED"
+            )
         try:
-            self.journal.append(request)
+            approval_claims = self.build_approval_claims(
+                pipeline_result, candidate_id, snapshot_id=snapshot_id,
+                event_id=event_id, position_id=position_id,
+                requested_notional=requested_notional,
+            )
+            approval_consumption = self.approval_authority.consumption_record(
+                approval_assertion, approval_claims, self.principal_id, self.session_id,
+                now_ms=int(timestamp.timestamp() * 1000),
+            )
+        except (OperatorApprovalError, ValueError, TypeError):
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_INVALID"
+            )
+        request = JournalAppend(
+            event_id=request.event_id,
+            event_type=request.event_type,
+            occurred_at_ms=request.occurred_at_ms,
+            payload={**dict(request.payload),
+                     "snapshot_id": snapshot_id.strip(),
+                     "approval_consumption_event_id": approval_consumption.event_id},
+        )
+        try:
+            self.journal.append_batch((approval_consumption, request))
         except Exception as exc:
             raise PaperHandoffJournalError(
-                "paper-engine handoff request was not durably journaled; engine was not called"
+                "approval consumption and paper request were not atomically journaled; engine was not called"
             ) from exc
         self._pending_engine_event_ids.add(event_id)
 
