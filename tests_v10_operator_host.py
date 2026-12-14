@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 from elite_trader_v10.operator_host import OperatorHostSecurity, OperatorHostSecurityError
@@ -13,6 +14,10 @@ from tests_v10_operator_api import OperatorDashboardBuilderTestsFixture
 
 
 class OperatorHostSecurityTests(unittest.TestCase):
+    @staticmethod
+    def _clock(now_ms):
+        return lambda: datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+
     @unittest.skipUnless(os.name == "nt", "Windows host bootstrap requires DPAPI")
     def test_first_run_login_challenge_and_session_executor_are_composed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -30,25 +35,25 @@ class OperatorHostSecurityTests(unittest.TestCase):
                 provider = lambda: (current["snapshot"], current["pipeline"])
                 host = OperatorHostSecurity.create_windows(
                     Path(directory) / "EliteTrader", snapshot_context_provider=provider,
+                    clock=self._clock(1_800_000_000_001),
                 )
                 try:
                     self.assertTrue(host.first_run_required)
                     host.initialize_first_operator(
                         "operator", "correct horse battery staple", "local-operator-1",
-                        now_ms=1_800_000_000_000,
                     )
                     self.assertFalse(host.first_run_required)
                     token = host.authenticate(
-                        "operator", "correct horse battery staple", now_ms=1_800_000_000_001,
+                        "operator", "correct horse battery staple",
                     )
                     candidate = next(item for item in snapshot.candidates if item.can_submit_paper)
                     challenge = host.issue_approval_challenge(
                         token, snapshot, fixture.pipeline_result, candidate.candidate_id,
                         event_id="engine-1", position_id="position-1",
-                        requested_notional="20", now_ms=1_800_000_000_001,
+                        requested_notional="20",
                     )
                     assertion = host.approve_challenge(
-                        token, challenge, now_ms=1_800_000_000_002,
+                        token, challenge,
                     )
                     claims = PaperCandidateExecutor.build_approval_claims(
                         fixture.pipeline_result, candidate.candidate_id,
@@ -59,7 +64,7 @@ class OperatorHostSecurityTests(unittest.TestCase):
                         token, now_ms=1_800_000_000_003,
                     )
                     executor = host.executor_for_session(
-                        fixture.journal, token, now_ms=1_800_000_000_004,
+                        fixture.journal, token,
                     )
                     self.assertEqual(executor.principal_id, principal)
                     self.assertEqual(executor.session_id, session)
@@ -80,7 +85,6 @@ class OperatorHostSecurityTests(unittest.TestCase):
                     self.assertEqual(record.event_type, "OPERATOR_APPROVAL_CONSUMED")
                     host.replace_password(
                         "operator", "correct horse battery staple", "new secure passphrase 2026",
-                        now_ms=1_800_000_000_006,
                     )
                     with self.assertRaisesRegex(OperatorSessionError, "invalid or expired"):
                         host.sessions.require_session(token, now_ms=1_800_000_000_007)
@@ -109,14 +113,14 @@ class OperatorHostSecurityTests(unittest.TestCase):
                 provider = lambda: (current["snapshot"], current["pipeline"])
                 host = OperatorHostSecurity.create_windows(
                     Path(directory) / "EliteTrader", snapshot_context_provider=provider,
+                    clock=self._clock(now_ms),
                 )
                 try:
                     host.initialize_first_operator(
                         "operator", "correct horse battery staple", "local-operator-1",
-                        now_ms=now_ms - 2,
                     )
                     token = host.authenticate(
-                        "operator", "correct horse battery staple", now_ms=now_ms - 1,
+                        "operator", "correct horse battery staple",
                     )
                     candidate = next(item for item in fresh.candidates if item.can_submit_paper)
                     stale = replace(fresh, generated_at_ms=now_ms - 60_001)
@@ -124,7 +128,7 @@ class OperatorHostSecurityTests(unittest.TestCase):
                         host.issue_approval_challenge(
                             token, stale, fixture.pipeline_result, candidate.candidate_id,
                             event_id="stale-snapshot-event", position_id="stale-snapshot-position",
-                            requested_notional="20", now_ms=now_ms,
+                            requested_notional="20",
                         )
                     unsafe = replace(fresh, health=replace(fresh.health, ledger_integrity=False))
                     current["snapshot"] = unsafe
@@ -132,7 +136,7 @@ class OperatorHostSecurityTests(unittest.TestCase):
                         host.issue_approval_challenge(
                             token, unsafe, fixture.pipeline_result, candidate.candidate_id,
                             event_id="unsafe-snapshot-event", position_id="unsafe-snapshot-position",
-                            requested_notional="20", now_ms=now_ms,
+                            requested_notional="20",
                         )
                     blocked_candidates = tuple(
                         replace(item, can_submit_paper=False) if item.candidate_id == candidate.candidate_id else item
@@ -144,7 +148,7 @@ class OperatorHostSecurityTests(unittest.TestCase):
                         host.issue_approval_challenge(
                             token, blocked, fixture.pipeline_result, candidate.candidate_id,
                             event_id="blocked-snapshot-event", position_id="blocked-snapshot-position",
-                            requested_notional="20", now_ms=now_ms,
+                            requested_notional="20",
                         )
                 finally:
                     host.close()
@@ -155,22 +159,21 @@ class OperatorHostSecurityTests(unittest.TestCase):
     def test_restart_reloads_credentials_but_never_restores_old_sessions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "EliteTrader"
-            first = OperatorHostSecurity.create_windows(root)
+            first = OperatorHostSecurity.create_windows(root, clock=self._clock(1_800_000_000_000))
             first.initialize_first_operator(
                 "operator", "correct horse battery staple", "local-operator-1",
-                now_ms=1_800_000_000_000,
             )
             old_token = first.authenticate(
-                "operator", "correct horse battery staple", now_ms=1_800_000_000_001,
+                "operator", "correct horse battery staple",
             )
             first.close()
-            restarted = OperatorHostSecurity.create_windows(root)
+            restarted = OperatorHostSecurity.create_windows(root, clock=self._clock(1_800_000_000_003))
             try:
                 self.assertFalse(restarted.first_run_required)
                 with self.assertRaises(OperatorSessionError):
                     restarted.sessions.require_session(old_token, now_ms=1_800_000_000_002)
                 new_token = restarted.authenticate(
-                    "operator", "correct horse battery staple", now_ms=1_800_000_000_003,
+                    "operator", "correct horse battery staple",
                 )
                 self.assertTrue(new_token)
             finally:
@@ -180,10 +183,9 @@ class OperatorHostSecurityTests(unittest.TestCase):
     def test_missing_dpapi_key_with_existing_credentials_refuses_regeneration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "EliteTrader"
-            host = OperatorHostSecurity.create_windows(root)
+            host = OperatorHostSecurity.create_windows(root, clock=self._clock(1_800_000_000_000))
             host.initialize_first_operator(
                 "operator", "correct horse battery staple", "local-operator-1",
-                now_ms=1_800_000_000_000,
             )
             host.close()
             (root / "operator-approval.dpapi").unlink()
@@ -194,10 +196,9 @@ class OperatorHostSecurityTests(unittest.TestCase):
     def test_tampered_credential_record_refuses_host_startup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "EliteTrader"
-            host = OperatorHostSecurity.create_windows(root)
+            host = OperatorHostSecurity.create_windows(root, clock=self._clock(1_800_000_000_000))
             host.initialize_first_operator(
                 "operator", "correct horse battery staple", "local-operator-1",
-                now_ms=1_800_000_000_000,
             )
             host.close()
             import json
