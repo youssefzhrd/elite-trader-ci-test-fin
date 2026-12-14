@@ -11,6 +11,8 @@ from .operator_approval import OperatorApprovalAuthority
 from .operator_credentials import OperatorCredentialStore
 from .operator_key_store import WindowsDPAPIKeyStore
 from .operator_session import OperatorSessionManager
+from .operator_dashboard import OperatorDashboardSnapshot
+from .pipeline import DecisionPipelineResult
 
 
 class OperatorHostSecurityError(RuntimeError):
@@ -70,8 +72,61 @@ class OperatorHostSecurity:
     def logout(self, session_token: str) -> None:
         self.sessions.logout(session_token)
 
-    def issue_approval_challenge(self, session_token: str, claims, *, now_ms: int) -> str:
-        return self.sessions.issue_approval_challenge(session_token, claims, now_ms=now_ms)
+    def issue_approval_challenge(
+        self, session_token: str, snapshot: OperatorDashboardSnapshot,
+        pipeline_result: DecisionPipelineResult, candidate_id: str, *,
+        event_id: str, position_id: str, requested_notional=None, now_ms: int,
+        ttl_ms: int = 60_000,
+    ) -> str:
+        """Issue approval only from a recent, integrity-valid server snapshot."""
+        if not isinstance(snapshot, OperatorDashboardSnapshot):
+            raise OperatorHostSecurityError("a server-built dashboard snapshot is required")
+        if not isinstance(pipeline_result, DecisionPipelineResult):
+            raise OperatorHostSecurityError("a current decision pipeline result is required")
+        if (
+            isinstance(now_ms, bool) or not isinstance(now_ms, int)
+            or now_ms < snapshot.generated_at_ms
+            or now_ms - snapshot.generated_at_ms > 60_000
+        ):
+            raise OperatorHostSecurityError("dashboard snapshot is stale or future-dated")
+        health = snapshot.health
+        if not (
+            health.paper_only is True and health.live_trading_enabled is False
+            and health.ledger_integrity is True and health.journal_integrity is True
+            and health.accounting_complete is True and not health.missing_mark_symbols
+            and health.reconciliation_required is False
+            and health.paper_execution_enabled is True
+            and health.operator_approval_required is True
+        ):
+            raise OperatorHostSecurityError("dashboard safety gates do not permit operator review")
+        candidate = next(
+            (item for item in snapshot.candidates if item.candidate_id == candidate_id),
+            None,
+        )
+        if candidate is None or candidate.can_submit_paper is not True or candidate.disposition != "SELECTED":
+            raise OperatorHostSecurityError("candidate is not eligible for operator review in this snapshot")
+        try:
+            claims = PaperCandidateExecutor.build_approval_claims(
+                pipeline_result, candidate_id, snapshot_id=snapshot.snapshot_id,
+                event_id=event_id, position_id=position_id,
+                requested_notional=requested_notional,
+            )
+        except (TypeError, ValueError) as exc:
+            raise OperatorHostSecurityError("candidate approval claims could not be built") from exc
+        if any((
+            getattr(candidate, field) != value
+            for field, value in (
+                ("evaluation_id", claims["evaluation_id"]),
+                ("strategy_id", claims["strategy_id"]),
+                ("symbol", claims["symbol"]),
+                ("timeframe", claims["timeframe"]),
+                ("direction", claims["side"]),
+            )
+        )):
+            raise OperatorHostSecurityError("snapshot candidate does not match the pipeline evaluation")
+        return self.sessions.issue_approval_challenge(
+            session_token, claims, now_ms=now_ms, ttl_ms=ttl_ms,
+        )
 
     def approve_challenge(self, session_token: str, challenge: str, *, now_ms: int) -> str:
         return self.sessions.approve_challenge(session_token, challenge, now_ms=now_ms)
