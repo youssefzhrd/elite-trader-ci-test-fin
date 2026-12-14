@@ -555,6 +555,60 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             "DROP TRIGGER fail_second_reconciliation_result"
         )
 
+    def test_restart_reconciles_durable_engine_event_once(self):
+        engine_event_id = "restart-recovery-engine-event"
+        position_id = "restart-recovery-position"
+        self.journal.append(JournalAppend(
+            f"paper-request:{engine_event_id}",
+            "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": engine_event_id,
+                "candidate_id": "restart-recovery-candidate",
+                "position_id": position_id,
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+
+        opened = self.engine.open_position(
+            event_id=engine_event_id,
+            position_id=position_id,
+            book=self.cycle.results["BTCUSDT"].order_book,
+            side="LONG",
+            stop_price="110",
+            market_data_fresh=True,
+            mark_prices={"BTCUSDT": "115"},
+            requested_notional="20",
+            at=self.cycle.created_at,
+        )
+        self.assertTrue(opened.accepted, opened.reason)
+
+        # A new executor models process restart after the ledger commit but
+        # before the journal result was published.
+        recovered_executor = PaperCandidateExecutor(self.journal)
+        self.assertTrue(recovered_executor.reconciliation_required)
+        reconciled = recovered_executor.reconcile_pending(self.engine)
+        self.assertEqual(len(reconciled), 1)
+        self.assertEqual(reconciled[0]["status"], "LEDGER_EVENT_FOUND")
+        self.assertEqual(
+            reconciled[0]["ledger_event"]["payload"]["position_id"], position_id
+        )
+        self.assertFalse(recovered_executor.reconciliation_required)
+
+        event_count = self.journal.event_count
+        restarted_again = PaperCandidateExecutor(self.journal)
+        self.assertFalse(restarted_again.reconciliation_required)
+        self.assertEqual(restarted_again.reconcile_pending(self.engine), ())
+        self.assertEqual(self.journal.event_count, event_count)
+        result_events = [
+            event for event in self.journal.read()
+            if event.event_id == f"paper-result:{engine_event_id}"
+        ]
+        self.assertEqual(len(result_events), 1)
+        self.assertTrue(self.journal.verify_integrity())
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
