@@ -1731,3 +1731,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI run `49317250048` completed successfully: Python 3.12 and 3.15 each passed **546/546 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
 - IMPORTANT LIMITATION: this is the approval cryptographic core and durable-consumption primitive only. It is not yet wired into `PaperCandidateExecutor` or an authenticated host session manager, and does not close the per-trade approval gap. No submit endpoint or LAN listener is enabled; dashboard remains read-only. Do not represent this as end-to-end authorization.
 - Next: integrate the authority into the executor so every paper handoff requires a verified assertion by default; construct the expected claims from the live pipeline and generated execution IDs; atomically append approval consumption plus canonical request before calling the engine. Add missing/expired/wrong-principal/replay/concurrency/restart tests through the real executor path. Then implement authenticated host sessions and OS-protected key retrieval.
+
+
+## 2026-12-14 — concurrent one-time approval consumption
+- Added a two-connection race regression for one signed assertion presented concurrently with two distinct paper execution requests.
+- The test proves SQLite journal serialization permits exactly one atomic approval-consumption + request batch; the competing request is rejected as a replay conflict, leaving exactly one consumption record and one request.
+- Test commit: `a377fdb20167608a37a6d85a7cd065f2094e2dad`.
+- CI lookup immediately after commit returned no push or pull-request workflow run yet; do not mark this change green until a matching run completes.
+- This validates the journal-level one-time-consumption race only. The approval authority is still not integrated into `PaperCandidateExecutor`; all user-facing submit actions remain disabled, and the operator API remains read-only/loopback-only.
+- Next: verify CI for the concurrency regression, then integrate approval verification and atomic consumption into the executor with missing/expired/wrong-session/replay tests through the actual handoff path.
