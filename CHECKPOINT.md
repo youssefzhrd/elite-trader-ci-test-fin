@@ -1340,3 +1340,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49190291406`: Python 3.12 and 3.15 both passed all 494 unit tests and 25/25 concurrency repetitions.
 - Added `docs/OPERATOR_FRONTEND_PLAN.md` (commit `ac4bdaeffa5cef3cc9709be5c3c284a200fcfe70`) to define Windows desktop and iPhone as separate delivery tracks, including screens, data freshness/integrity UX, read-only first release, packaging/device acceptance gates, and iOS QR/signing constraints. This is a plan only; no frontend code or installable build exists.
 - Next: keep the local API loopback-only; review the frontend contract against actual operator snapshot fields and test schema stability. Then select the Windows/iOS technology and implement the first screen only after a real product application repository/build target is established.
+
+
+## 2026-12-14 follow-up — verify all write-method rejection paths
+- Expanded the existing write-method regression to exercise POST, PUT, and DELETE; each must return JSON 405 `read_only` and `Connection: close`.
+- Test commit: `ace546bf77fb9dd93ca8fec251993dba59487695`.
+- Push run `49190473529`: Python 3.12 and 3.15 both passed all 494 tests and 25/25 concurrency repetitions.
+- PR run `49190478129`: Python 3.12 and 3.15 both passed all 494 tests and 25/25 concurrency repetitions.
+- The docs/checkpoint-only head `e780c28304344fbca0119b509e154b5843299212` also passed push run `49190411084` and PR run `49190415958` on both runtimes (494 tests each; 25/25 stress each).
+- Latest verified runtime/test change is green on both Python versions. The frontend plan and LAN security design are documentation only; no app or LAN transport is implemented.
+- Next: continue the API/schema security audit and ensure the dashboard contract has explicit version compatibility tests before frontend implementation.
