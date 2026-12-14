@@ -1617,3 +1617,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Explicit at remains an injectable simulation/test clock. Production callers must not pass a backdated timestamp; the operator API contract and future authenticated client must keep execution timestamps server-generated.
 - Source head 610971d12e2c10ffe0add2367b1d431af8d1fca7 passed push run 49196127914 and PR run 49196135150: 528 tests on Python 3.12/3.15 and 25/25 concurrency stress repetitions in all four jobs.
 - The checkpoint-only head 951cf6fbb42dce8aee8fb90d5a60b58bc444df0a has its own validation workflow; wait for it before declaring the newest PR head green.
+
+
+## 2026-12-14 follow-up — operator approval security design
+- Added docs/OPERATOR_APPROVAL_SECURITY_DESIGN.md as a proposed security gate for per-trade approvals, one-time candidate-bound assertions, authenticated principal/session binding, nonce replay prevention, durable atomic consumption, and device pairing/revocation requirements.
+- This is a design document, not an implementation. The per-trade approval gap remains open: operator_approval_required is true, but PaperCandidateExecutor does not yet require authenticated approval proof. No submit endpoint, LAN listener, or mobile pairing is enabled.
+- Design document commit: 3f2250633522f5b9ef9c5e2400f3260825c1e04b.
+- Latest design-doc head 3f2250633522f5b9ef9c5e2400f3260825c1e04b passed push run 49196372153 and PR run 49196377211: 528 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions in all four jobs.
+- Next: implement the host-side authenticated operator session and approval authority before any action route; use OS-protected key storage, and test approval expiry/replay/candidate binding plus restart and revocation. Until then, the UI stays read-only.
