@@ -114,6 +114,21 @@ class OperatorHttpServerTests(unittest.TestCase):
             with urlopen(request, timeout=2) as response:
                 self.assertEqual(response.status, 200)
 
+    def test_unsupported_method_uses_minimal_hardened_json_error(self):
+        with self._server() as server:
+            request = Request(
+                f"http://127.0.0.1:{server.address[1]}/healthz",
+                method="PATCH",
+            )
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(request, timeout=2)
+            self.assertEqual(ctx.exception.code, 501)
+            self.assertEqual(json.loads(ctx.exception.read()), {"error": "http_error"})
+            self.assertEqual(ctx.exception.headers["Cache-Control"], "no-store")
+            self.assertEqual(ctx.exception.headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(ctx.exception.headers["X-Frame-Options"], "DENY")
+            self.assertEqual(ctx.exception.headers["Connection"], "close")
+
     def test_health_endpoint_is_paper_only(self):
         with self._server() as server:
             with urlopen(f"http://127.0.0.1:{server.address[1]}/healthz", timeout=2) as response:
