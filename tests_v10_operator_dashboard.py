@@ -206,6 +206,45 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         second = builder.build(pipeline_result=self.pipeline_result, generated_at_ms=1800000000006)
         self.assertEqual(first.snapshot_id, second.snapshot_id)
 
+    def test_snapshot_id_fingerprints_the_projection_not_a_later_ledger_head(self):
+        builder = OperatorDashboardBuilder(self.ledger, self.journal)
+        generated_at_ms = 1800000000011
+        baseline = builder.build(
+            pipeline_result=self.pipeline_result,
+            generated_at_ms=generated_at_ms,
+        )
+        original_snapshot = self.ledger.snapshot
+
+        def snapshot_then_append(mark_prices=None):
+            projection = original_snapshot(mark_prices)
+            self.ledger.record_position_open(
+                event_id="dashboard-racing-ledger-write",
+                position_id="dashboard-racing-position",
+                symbol="BTCUSDT",
+                side="LONG",
+                qty="0.1",
+                entry_price="100",
+                entry_fee="0.1",
+                stop_price="98",
+                occurred_at="2026-12-14T00:00:00+00:00",
+            )
+            return projection
+
+        self.ledger.snapshot = snapshot_then_append
+        try:
+            raced = builder.build(
+                pipeline_result=self.pipeline_result,
+                generated_at_ms=generated_at_ms,
+            )
+        finally:
+            self.ledger.snapshot = original_snapshot
+
+        self.assertEqual(raced.open_position_count, 0)
+        self.assertEqual(raced.snapshot_id, baseline.snapshot_id)
+        self.assertEqual(
+            original_snapshot({"BTCUSDT": "100"})["open_position_count"], 1
+        )
+
     def test_dashboard_contract_exposes_no_credentials_or_direct_execution_methods(self):
         builder = OperatorDashboardBuilder(self.ledger, self.journal)
         snapshot = builder.build(generated_at_ms=1800000000007)
