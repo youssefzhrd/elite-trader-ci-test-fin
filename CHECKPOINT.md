@@ -1921,3 +1921,10 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Checkpoint commit `598bb6cc12d2d0a0931fbcf33b94bac5e6053849` passed push CI `49342886362` and PR CI `49342901913`; all three jobs passed on both triggers.
 - Each Python 3.12/3.15 run executed **582 tests** (7 platform-specific skips) and completed **25/25** concurrency repetitions. Windows job compiled the runtime and all discovered test modules, then ran **9** DPAPI/host tests (2 non-Windows-only skips). Logs confirm the corrected glob-based compile command and no false-positive warning.
 - This validates the scanner deep-immutability changes and all prior scanner fingerprint/journal idempotency tests at the current checkpoint code.
+
+## 2026-12-14 — operator runtime composition contract documented
+- Added `docs/OPERATOR_RUNTIME_COMPOSITION.md` (commit `bb1a12f94476d72229d5607d4d2fc74c83ecd9db`; exact adapter-name correction `6ac7b4a0a9747c9f81cbe7d15f05a491aa5c8ee0`).
+- The contract maps existing components and ownership, fail-closed startup, existing ledger/journal preservation, independent RiskGovernor injection, scanner/pipeline orchestration, snapshot-bound operator approval, paper handoff, bounded shutdown/recovery, and mandatory integration tests.
+- It explicitly states the document is not an application implementation and does not authorize a fake UI, LAN/mobile access, or write endpoints. Desktop UI, frontend, iPhone, secure pairing, and installer remain separate product chapters and unimplemented.
+- This is a documentation-only architecture artifact; no trading/runtime code or persisted user state changed. CI for the latest docs head is pending; package/test CI still runs to guard against accidental repository breakage.
+- **Next:** verify the current docs/checkpoint CI head, then continue only when an actual application host exists in this approved repository; until then, keep application-dependent work blocked and focus on safe backend validation.
