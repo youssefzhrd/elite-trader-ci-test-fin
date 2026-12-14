@@ -25,6 +25,9 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = "EliteTraderOperator/1"
     protocol_version = "HTTP/1.1"
 
+    def version_string(self) -> str:
+        return self.server_version
+
     def _send_json(self, status: int, payload: str) -> None:
         body = payload.encode("utf-8")
         self.send_response(status)
