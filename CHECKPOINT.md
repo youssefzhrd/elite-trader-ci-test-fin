@@ -2004,3 +2004,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Push CI `49410361771` and PR CI `49410392729` passed all three jobs. Python 3.12 and 3.15 each ran **587 tests** (7 skips) and completed **25/25** concurrency stress. Windows package/test compilation passed; 9 DPAPI/host tests ran successfully (2 platform skips).
 - Runtime integration requirement: the future app host must check `close()` returns true before closing the shared journal/ledger; a false result is a shutdown blocker, not permission to continue teardown.
 - **Next:** verify the checkpoint head CI and PR status, then continue backend lifecycle/recovery audit. The actual Windows app/frontend/iPhone/pairing/installer remain blocked until real application source exists.
+
+## 2026-12-14 — reconciliation shares the execution lease
+- Backend recovery audit found that `PaperCandidateExecutor.reconcile_pending()` verified the journal/ledger and published reconciliation results without acquiring the cross-connection `paper-handoff` lease used by `execute_selected()`. A concurrent recovery call could therefore inspect a durable request before the active engine call committed its ledger event, then incorrectly record `NO_LEDGER_EVENT`.
+- Reconciliation now acquires the same durable journal lease before reading pending requests or the ledger, and releases it in `finally`. If a handoff or another reconciliation owns the lease, recovery fails closed with a clear busy error and may be retried. This serializes the journal-request → ledger-commit → journal-result sequence against recovery.
+- Added regression coverage that holds the execution lease and confirms reconciliation refuses to run until that lease is released.
+- Commits: implementation `27a9391571e56acb0c124ed5d0a366dffa2304b4`; regression `84b4c92f6c1237d57e893f6d0397d687f6332fa7`; security design update `pending`.
+- Final push CI `49410675864` and PR CI `49410680945` passed all jobs: Python 3.12 and 3.15 each ran **588 tests** (7 platform skips) and passed **25/25** concurrency repetitions; Windows compile and DPAPI/host suite passed (9 executed, 2 platform skips).
+- Prior HTTP shutdown implementation and docs were verified by push `49410361771` and PR `49410392729`: 587 tests per Python runtime, 25/25 stress, and 9 Windows DPAPI/host tests.
+- Paper-only execution and independent RiskGovernor are unchanged. No merge, deployment, live exchange access, or user-state reset.
+- **Next:** verify this checkpoint head CI and PR status, then audit remaining crash-recovery boundaries, especially the identity of the ledger used during reconciliation and bounded lease expiry.
