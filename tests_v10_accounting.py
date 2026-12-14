@@ -46,6 +46,22 @@ class AccountingLedgerTests(unittest.TestCase):
                 )
             ledger._conn.execute("COMMIT")
 
+    def test_latest_event_hash_matches_ledger_head(self):
+        ledger = self.make_ledger()
+        self.assertEqual(ledger.latest_event_hash, ledger.events()[-1]["event_hash"])
+        ledger.record_position_open(
+            event_id="latest-hash-open",
+            position_id="latest-hash-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at="2026-12-14T00:00:00+00:00",
+        )
+        self.assertEqual(ledger.latest_event_hash, ledger.events()[-1]["event_hash"])
+
     def _symbol_execution_context(self, symbol):
         return {
             "model_version": "paper-depth-v1",
