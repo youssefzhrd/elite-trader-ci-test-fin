@@ -1219,3 +1219,18 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Safety: no main-branch change, merge, deploy, credentials, live order submission, no-live-orders guard, or RiskGovernor weakening.
 - Remaining risk: the rerun must confirm whether the two reported regressions reproduce on Python 3.12 and 3.15, plus the concurrency stress checks.
 - Next task: inspect the rerun result, fix any reproduced regression on the dedicated feature branch, and update this checkpoint with the exact verified outcome.
+
+
+
+## 2026-12-14 verification — PR #7 source-SHA rerun passed
+- Workflow run: `49171394394` (completed successfully on 2026-12-13 for checkpoint commit `0dd411627c8515740aec7b7f08fa5c90572aab4e`).
+- GitHub Actions jobs: Python 3.12 and Python 3.15 both completed successfully.
+- Each runtime compiled the isolated package and ran all 488 unit tests successfully.
+- Both reported regression tests now pass on both runtimes:
+  - `test_engine_persists_latest_risk_timestamp_for_restart`
+  - `test_symbol_filter_change_conflicts_even_when_executable_fill_is_identical`
+- Each runtime also completed all 25/25 concurrent-entry stress repetitions.
+- Logs confirm the workflow downloaded the exact tested source SHA `0dd411627c8515740aec7b7f08fa5c90572aab4e`, validating the PR archive-source correction.
+- This verifies the isolated paper-core suite only; it does not establish profitability, full v9.1 integration, complete desktop/iPhone delivery, or live-trading readiness.
+- Safety unchanged: feature branch only; PR remains draft; no main update, merge, deployment, credentials, live orders, or weakening of RiskGovernor/no-live-orders guard.
+- Next engineering task: harden the read-only operator HTTP server lifecycle, beginning with close-before-start and start-after-close behavior, then add focused regressions and run the full CI matrix.
