@@ -162,5 +162,49 @@ class OperatorApprovalAuthorityTests(unittest.TestCase):
         self.assertTrue(self.journal.verify_integrity())
 
 
+    def test_same_assertion_cannot_be_consumed_concurrently_by_two_journal_connections(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import threading
+
+        other = DecisionJournal(Path(self.temp.name) / "journal.sqlite3")
+        barrier = threading.Barrier(2)
+
+        def consume(journal, request_id):
+            record = self._record()
+            request = JournalAppend(
+                event_id=request_id,
+                event_type="PAPER_EXECUTION_REQUEST",
+                occurred_at_ms=self.now + 2,
+                payload={"engine_event_id": request_id.removeprefix("paper-request:")},
+            )
+            barrier.wait(timeout=5)
+            try:
+                journal.append_batch((record, request))
+                return "committed"
+            except JournalConflictError:
+                return "replay-rejected"
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes = tuple(pool.map(
+                    lambda args: consume(*args),
+                    ((self.journal, "paper-request:concurrent-a"),
+                     (other, "paper-request:concurrent-b")),
+                ))
+            self.assertCountEqual(outcomes, ("committed", "replay-rejected"))
+            events = self.journal.read()
+            self.assertEqual(len(events), 2)
+            self.assertEqual(
+                sum(event.event_type == "OPERATOR_APPROVAL_CONSUMED" for event in events), 1
+            )
+            self.assertEqual(
+                sum(event.event_type == "PAPER_EXECUTION_REQUEST" for event in events), 1
+            )
+            self.assertTrue(self.journal.verify_integrity())
+            self.assertTrue(other.verify_integrity())
+        finally:
+            other.close()
+
+
 if __name__ == "__main__":
     unittest.main()
