@@ -1,14 +1,17 @@
 """Tests for the read-only operator dashboard data contract."""
 from datetime import datetime, timezone
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.handoff import PaperCandidateExecutor
+from elite_trader_v10.execution import OrderBookSnapshot
 from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
@@ -23,7 +26,19 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.ledger = AccountingLedger(self.root / "ledger.sqlite3", "dashboard-account", "100")
         self.journal = DecisionJournal(self.root / "journal.sqlite3")
-        self.cycle, _ = make_cycle("BTCUSDT", kind="bull")
+        self.cycle, item = make_cycle("BTCUSDT", kind="bull")
+        book = OrderBookSnapshot(
+            symbol="BTCUSDT",
+            bids=(("114.9", "20"),),
+            asks=(("115.1", "20"),),
+            mark_price="115",
+            captured_at=self.cycle.created_at,
+            mark_price_at=self.cycle.created_at,
+        )
+        item = replace(item, order_book=book)
+        self.cycle = replace(
+            self.cycle, results=MappingProxyType({"BTCUSDT": item})
+        )
         self.pipeline_result = DecisionPipeline(journal=self.journal).run(self.cycle)
 
     def tearDown(self):
