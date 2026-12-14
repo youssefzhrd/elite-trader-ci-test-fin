@@ -2441,6 +2441,15 @@ class AccountingLedger:
             "event_hash": str(row["event_hash"]),
         }
 
+    @property
+    def latest_event_hash(self) -> str:
+        """Return the current ledger head hash without loading the full event stream."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        return _ZERO_HASH if row is None else str(row["event_hash"])
+
     def events(self) -> list[dict[str, Any]]:
         """Return a read-only copy of the ordered event stream."""
         with self._lock:
