@@ -1672,3 +1672,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI run `49197452107` completed successfully: Python 3.12 and 3.15 each passed **533/533 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
 - PR #7 remains open and draft; paper-only and loopback-only boundaries remain unchanged.
 - Next: add a matching-position/symbol/side mismatch regression using an actual `POSITION_OPENED` ledger event, then continue reviewing concurrent journal/ledger recovery and operator approval enforcement. Do not expose the HTTP service beyond loopback or start mobile/LAN access before authentication and authorization gates are implemented.
+
+
+## 2026-12-14 — actual position-identity mismatch regression
+- Added `test_reconciliation_rejects_mismatched_open_position_identity`: the test creates a real accepted paper `POSITION_OPENED` ledger event, then appends a pending journal request using the same engine event ID but a different expected position ID. Reconciliation correctly rejects the mismatch, leaves the request pending, writes no completion result, and preserves both stores' integrity.
+- Test commit: `2fd68df7fc617d99846c52afdacd7ffc15fe134d`.
+- CI run `49197584194` completed successfully: Python 3.12 and 3.15 each passed **534/534 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- PR #7 remains open and draft; no merge, deployment, LAN exposure, credentials, or live exchange order capability.
+- Next: continue hardening reconciliation against ambiguous/duplicate requests and partial multi-result publication; retain atomic journal batch writes and fail-closed behavior.
