@@ -1306,3 +1306,20 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - README now accurately documents that the API is unauthenticated loopback-only and is not suitable for LAN/mobile access. Local processes can still read it; no authentication, pairing, token revocation, TLS, remote access, frontend, installer, iOS app, QR distribution, or device validation is claimed.
 - Next: continue security boundary review and desktop/mobile frontend architecture planning without enabling LAN binding. The 542 discrepancy is closed for this mirror (490 tests discovered before this 4-test addition; 494 now), but the wider project's 542 provenance remains unverified.
 - Safety unchanged: feature branch only; PR remains draft; no main changes, merge, deployment, credentials, or live exchange orders.
+
+
+## 2026-12-14 follow-up — restrictive HTTP response defaults
+- Added `X-Frame-Options: DENY`, a deny-by-default Content Security Policy, `Cross-Origin-Resource-Policy: same-origin`, a restrictive Permissions Policy, and `Connection: close` to every operator HTTP response.
+- Connections are closed after each response so a rejected write request's unread body cannot be parsed as a subsequent HTTP/1.1 request on the same connection.
+- Extended the health-endpoint regression to assert the security headers.
+- Implementation commit: `2c9cbbdd353e986fb4a97f4df660a9f02902b834`; test commit: `d836be47bb6edcc887f3ef891f9c1668a812ef94`.
+- Push run `49190053285`: Python 3.12 and 3.15 both passed all 494 unit tests and 25/25 concurrency repetitions.
+- PR run `49190058536`: Python 3.12 and 3.15 both passed all 494 unit tests and 25/25 concurrency repetitions.
+### Product progress board — explicit frontend chapter
+- Paper-core accounting/risk/execution/replay/validation: implemented in this isolated mirror; 494 tests currently pass on Python 3.12 and 3.15. This is not yet a complete autonomous trading application.
+- Operator data/API contract: implemented and covered by tests.
+- Local operator HTTP: read-only, IPv4-loopback-only, browser Host/Origin checks and restrictive response headers; deliberately unauthenticated and not suitable for LAN use.
+- **Frontend — Windows desktop:** not implemented. Screens, navigation, state handling, accessibility, packaging, installer, and Windows device verification remain outstanding.
+- **Frontend — iPhone:** not implemented. No iOS client, local pairing, secure home-Wi-Fi transport, QR install/distribution, or iPhone verification exists.
+- **Integration/release:** no complete app package, end-to-end desktop/iPhone acceptance suite, or release artifact exists. Do not calculate a single overall completion percentage from the isolated test mirror; it would materially overstate product readiness.
+- Next: keep auditing the local HTTP boundary; then define the secure pairing/session/transport contract and build frontends in a product repository rather than turning this isolated CI mirror into a release app.
