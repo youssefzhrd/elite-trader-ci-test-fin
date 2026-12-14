@@ -15,11 +15,23 @@ This is a standing instruction, not a one-time request. Carry it forward wheneve
 
 ## Source of truth and safety
 - Public repository only: https://github.com/youssefzhrd/elite-trader-ci-test-fin
-- Branch: `main`
+- Base branch: `main`.
+- Active engineering branch: `feature/ci-source-sha-followup`, draft PR #7. Keep all work on this feature branch; do not commit directly to main, merge, or deploy.
 - SHA-1 repository; do not switch to the SHA-256 test repository or private `elite-trader` repository.
 - This is an isolated v10 paper-core CI mirror, not the complete Elite Trader application.
 - Paper execution only. Public market data only. No API keys and no real orders.
 - Do not represent isolated paper-core validation as proof that the complete v10 product is finished or safe for live trading.
+
+
+
+## Product progress board (separate workstreams)
+- **Backend paper core:** implemented in this isolated mirror; current verified source includes accounting/journal, risk governor, paper execution, candidate handoff, reconciliation, and read-only operator projection. Latest verified test matrix: 528 tests per runtime (Python 3.12 and 3.15) plus 25/25 concurrency stress repetitions.
+- **Operator API and backend security:** loopback-only, read-only HTTP boundary with bounded workers, timeouts, JSON error contract, strict serialization, handoff leases, and freshness checks. Per-trade authenticated approval enforcement remains unfinished.
+- **Windows desktop frontend:** not started in this mirror.
+- **iPhone app:** not started in this mirror.
+- **Secure home-Wi-Fi transport/device pairing:** not implemented; server must remain loopback-only.
+- **Installer, direct download, and QR-based iPhone onboarding:** not started.
+- This repository is a CI mirror, not a finished distributable Elite Trader application. Backend test counts do not imply frontend or whole-product completion.
 
 ## Latest verified code state
 - Previous verified batch-timestamp implementation commit: `d59c168325e57bf09bb941906e5fee08f83239bd`.
@@ -1625,3 +1637,9 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Design document commit: 3f2250633522f5b9ef9c5e2400f3260825c1e04b.
 - Latest design-doc head 3f2250633522f5b9ef9c5e2400f3260825c1e04b passed push run 49196372153 and PR run 49196377211: 528 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions in all four jobs.
 - Next: implement the host-side authenticated operator session and approval authority before any action route; use OS-protected key storage, and test approval expiry/replay/candidate binding plus restart and revocation. Until then, the UI stays read-only.
+
+
+## 2026-12-14 follow-up — current branch and workstream board
+- Corrected the stale checkpoint header: active work is on feature/ci-source-sha-followup, draft PR #7; main is only the base branch.
+- Added an explicit product progress board with separate backend, operator security, Windows frontend, iPhone frontend, home-Wi-Fi/pairing, and installer/QR chapters. Frontend and delivery workstreams are not complete and are not hidden inside backend status.
+- Latest checkpoint/design head ca80e4a006c7818f3c68bc4d073c656b155d4595 passed push run 49196480841 and PR run 49196488239: 528 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions on all four jobs.
