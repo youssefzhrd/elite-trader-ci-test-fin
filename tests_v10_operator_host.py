@@ -2,10 +2,14 @@
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from elite_trader_v10.operator_host import OperatorHostSecurity, OperatorHostSecurityError
 from elite_trader_v10.operator_session import OperatorSessionError
+from elite_trader_v10.handoff import PaperCandidateExecutor
+from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
+from tests_v10_operator_api import OperatorDashboardBuilderTestsFixture
 
 
 class OperatorHostSecurityTests(unittest.TestCase):
@@ -23,27 +27,44 @@ class OperatorHostSecurityTests(unittest.TestCase):
                 token = host.authenticate(
                     "operator", "correct horse battery staple", now_ms=1_800_000_000_001,
                 )
-                claims = {
-                    "snapshot_id": "snapshot-1", "scan_cycle_id": "cycle-1",
-                    "candidate_id": "candidate-1", "evaluation_id": "evaluation-1",
-                    "engine_event_id": "engine-1", "position_id": "position-1",
-                    "strategy_id": "trend", "strategy_version": "v1",
-                    "symbol": "BTCUSDT", "timeframe": "5m", "side": "LONG",
-                    "stop_price": "100", "requested_notional": "20",
-                }
-                challenge = host.issue_approval_challenge(
-                    token, claims, now_ms=1_800_000_000_002,
-                )
-                assertion = host.approve_challenge(
-                    token, challenge, now_ms=1_800_000_000_003,
-                )
-                principal, session = host.sessions.approval_identity(
-                    token, now_ms=1_800_000_000_004,
-                )
-                record = host.authority.consumption_record(
-                    assertion, claims, principal, session, now_ms=1_800_000_000_005,
-                )
-                self.assertEqual(record.event_type, "OPERATOR_APPROVAL_CONSUMED")
+                fixture = OperatorDashboardBuilderTestsFixture()
+                try:
+                    snapshot = OperatorDashboardBuilder(
+                        fixture.ledger, fixture.journal,
+                        candidate_executor=PaperCandidateExecutor(fixture.journal),
+                    ).build(
+                        pipeline_result=fixture.pipeline_result,
+                        allow_unvalidated_paper=True,
+                        generated_at_ms=1_800_000_000_000,
+                    )
+                    candidate = next(item for item in snapshot.candidates if item.can_submit_paper)
+                    challenge = host.issue_approval_challenge(
+                        token, snapshot, fixture.pipeline_result, candidate.candidate_id,
+                        event_id="engine-1", position_id="position-1",
+                        requested_notional="20", now_ms=1_800_000_000_001,
+                    )
+                    assertion = host.approve_challenge(
+                        token, challenge, now_ms=1_800_000_000_002,
+                    )
+                    claims = PaperCandidateExecutor.build_approval_claims(
+                        fixture.pipeline_result, candidate.candidate_id,
+                        snapshot_id=snapshot.snapshot_id, event_id="engine-1",
+                        position_id="position-1", requested_notional="20",
+                    )
+                    principal, session = host.sessions.approval_identity(
+                        token, now_ms=1_800_000_000_003,
+                    )
+                    executor = host.executor_for_session(
+                        fixture.journal, token, now_ms=1_800_000_000_004,
+                    )
+                    self.assertEqual(executor.principal_id, principal)
+                    self.assertEqual(executor.session_id, session)
+                    record = host.authority.consumption_record(
+                        assertion, claims, principal, session, now_ms=1_800_000_000_005,
+                    )
+                    self.assertEqual(record.event_type, "OPERATOR_APPROVAL_CONSUMED")
+                finally:
+                    fixture.close()
                 host.replace_password(
                     "operator", "correct horse battery staple", "new secure passphrase 2026",
                     now_ms=1_800_000_000_006,
