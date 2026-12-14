@@ -92,6 +92,21 @@ class DecisionJournalTests(unittest.TestCase):
         )
         self.assertTrue(self.journal.verify_integrity())
 
+    def test_verified_tail_checks_hash_chain_and_returns_same_view(self):
+        for index in range(4):
+            self.journal.append(JournalAppend(
+                f"verified-tail-{index + 1}",
+                "SYSTEM_ERROR",
+                {"index": index + 1},
+                2000 + index,
+            ))
+        events = self.journal.verified_tail(limit=2)
+        self.assertEqual([event.sequence for event in events], [3, 4])
+        self.assertEqual(
+            [event.event_id for event in events],
+            ["verified-tail-3", "verified-tail-4"],
+        )
+
     def test_tail_rejects_invalid_limits(self):
         for limit in (0, -1, True, 10001, "10"):
             with self.subTest(limit=limit):
