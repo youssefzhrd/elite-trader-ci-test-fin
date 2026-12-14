@@ -1568,6 +1568,37 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(positions[0]["symbol"], "BTCUSDT")
         self.assertTrue(ledger.verify_integrity())
 
+    def test_engine_mutation_fails_closed_when_ledger_integrity_check_fails(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor()
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        events_before = ledger.events()
+        risk_before = risk.state_dict()
+
+        with patch.object(
+            ledger, "verify_integrity",
+            side_effect=LedgerIntegrityError("injected ledger corruption"),
+        ):
+            with self.assertRaisesRegex(
+                LedgerIntegrityError, "injected ledger corruption"
+            ):
+                engine.open_position(
+                    event_id="integrity-gated-entry",
+                    position_id="integrity-gated-position",
+                    book=self.make_book(),
+                    side="LONG",
+                    stop_price="98",
+                    market_data_fresh=True,
+                    mark_prices={"BTCUSDT": "100"},
+                    requested_notional="10",
+                    at=self.now,
+                )
+
+        self.assertEqual(ledger.events(), events_before)
+        self.assertEqual(ledger.snapshot()["open_position_count"], 0)
+        self.assertEqual(risk.state_dict(), risk_before)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_engine_derives_daily_trade_limit_from_durable_open_events(self):
         ledger = self.make_ledger("100")
         risk = RiskGovernor(RiskConfig(
