@@ -1,6 +1,7 @@
 """Tests for the read-only local operator HTTP boundary."""
 import json
 import unittest
+from threading import Event, Thread
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -24,8 +25,47 @@ class OperatorHttpServerTests(unittest.TestCase):
 
     def test_close_before_start_is_safe_and_idempotent(self):
         server = self._server()
-        server.close()
-        server.close()
+        self.assertTrue(server.close())
+        self.assertTrue(server.drained)
+        self.assertTrue(server.close())
+        self.assertTrue(server.drained)
+
+    def test_close_waits_for_active_provider_and_can_be_retried_until_drained(self):
+        provider_entered = Event()
+        release_provider = Event()
+        response_finished = Event()
+
+        def provider():
+            provider_entered.set()
+            self.assertTrue(release_provider.wait(timeout=3))
+            raise RuntimeError("test provider failure")
+
+        server = self._server(provider)
+        server.start()
+
+        def request_dashboard():
+            try:
+                urlopen(
+                    f"http://127.0.0.1:{server.address[1]}/dashboard",
+                    timeout=3,
+                )
+            except HTTPError as exc:
+                exc.read()
+                exc.close()
+            finally:
+                response_finished.set()
+
+        client = Thread(target=request_dashboard)
+        client.start()
+        self.assertTrue(provider_entered.wait(timeout=2))
+        self.assertFalse(server.close(timeout=0.05))
+        self.assertFalse(server.drained)
+        release_provider.set()
+        client.join(timeout=3)
+        self.assertFalse(client.is_alive())
+        self.assertTrue(response_finished.is_set())
+        self.assertTrue(server.close(timeout=1.0))
+        self.assertTrue(server.drained)
 
     def test_closed_server_cannot_be_restarted(self):
         server = self._server()
