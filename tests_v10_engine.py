@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from elite_trader_v10.accounting import AccountingLedger, LedgerValidationError
+from elite_trader_v10.accounting import AccountingLedger, LedgerIntegrityError, LedgerValidationError
 from elite_trader_v10.execution import (
     ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator, SymbolTradingRules,
 )
