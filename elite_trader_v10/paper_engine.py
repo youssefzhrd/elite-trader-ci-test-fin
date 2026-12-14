@@ -198,6 +198,7 @@ def _ledger_atomic_operation(method):
         previous_state = None
         try:
             with self.ledger.atomic_write():
+                self.ledger.verify_integrity()
                 self._refresh_risk_state_from_ledger()
                 previous_state = self.risk.state_dict()
                 return method(self, *args, **kwargs)
