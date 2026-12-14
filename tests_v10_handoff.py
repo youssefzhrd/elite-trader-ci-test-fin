@@ -714,7 +714,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
                 f"paper-request:{engine_event_id}",
                 "PAPER_EXECUTION_REQUEST",
                 {
-                    **self._ledger_binding(engine_event_id),
+                    **self._ledger_binding(),
                     "engine_event_id": engine_event_id,
                     "candidate_id": "batch-recovery-candidate",
                 },
@@ -757,6 +757,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{engine_event_id}",
             "PAPER_EXECUTION_REQUEST",
             {
+                **self._ledger_binding(),
                 "engine_event_id": engine_event_id,
                 "candidate_id": "restart-recovery-candidate",
                 "position_id": position_id,
