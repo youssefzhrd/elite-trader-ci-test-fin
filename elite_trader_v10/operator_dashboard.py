@@ -334,7 +334,25 @@ class OperatorDashboardBuilder:
         )
         snapshot_source = {
             "generated_at_ms": generated_at_ms,
-            "ledger_head": self.ledger.latest_event_hash if ledger_integrity else "0" * 64,
+            # Fingerprint the exact ledger projection already read above. A
+            # later writer commit must not change the ID of this older view.
+            "ledger_projection": {
+                "account_id": accounting["account_id"],
+                "initial_balance": accounting["initial_balance"],
+                "cash": accounting["cash"],
+                "equity": accounting["equity"],
+                "realized_net_pnl": accounting["realized_net_pnl"],
+                "unrealized_net_pnl": accounting["unrealized_net_pnl"],
+                "total_pnl": accounting["total_pnl"],
+                "total_fees": accounting["total_fees"],
+                "open_position_count": accounting["open_position_count"],
+                "open_positions": accounting["open_positions"],
+                "missing_mark_symbols": accounting["missing_mark_symbols"],
+                "accounting_complete": accounting["accounting_complete"],
+            },
+            "ledger_integrity": ledger_integrity,
+            "journal_integrity": journal_integrity,
+            "reconciliation_required": reconciliation_required,
             "journal_head": events[-1].event_hash if events else "0" * 64,
             "pipeline_cycle_id": None if pipeline_result is None else pipeline_result.scan_cycle_id,
             "performance_report_id": None if performance_report is None else performance_report.report_id,
