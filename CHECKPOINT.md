@@ -1583,3 +1583,9 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Durable lease validation remains green at source commit b4abc1e0dc6390be94d3fdcdda0ea9636a07eb28: push run 49195259985 and PR run 49195264666, 526 tests on each Python 3.12/3.15 job and 25/25 concurrency repetitions.
 - Latest docs/comment/checkpoint commits require their own CI confirmation; do not claim the new head green until its workflows finish.
 - Next: design and enforce per-trade operator approval at the executor boundary (with durable approval journal record and replay/idempotency checks), then align final engine rejection reasons with the dashboard display contract. Do not expose LAN or add frontend submit controls before this gate is enforced.
+
+
+## 2026-12-14 follow-up — API contract validation complete
+- Documentation and candidate-semantics comment are now in the branch. The API contract explicitly distinguishes dashboard preflight eligibility from final engine acceptance and records the unresolved per-trade approval enforcement gap.
+- Latest checkpoint/documentation head ddf18cf2b88ebf319cd82b0ec91a950a1d90a12a passed push run 49195521066 and PR run 49195525841: Python 3.12 and 3.15 each passed all 526 tests and 25/25 concurrency stress repetitions in all four jobs.
+- No frontend implementation or LAN access is claimed. Next engineering decision is to define the trusted operator approval identity/token contract before any submit-capable UI; after that, align engine rejection reasons and dashboard status copy.
