@@ -144,6 +144,24 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
             "RETIRED",
         )
 
+    def test_ledger_integrity_failure_disables_accounting_and_paper_controls(self):
+        def broken_integrity():
+            raise RuntimeError("ledger unavailable")
+        self.ledger.verify_integrity = broken_integrity
+        snapshot = OperatorDashboardBuilder(
+            self.ledger, self.journal,
+            candidate_executor=PaperCandidateExecutor(self.journal),
+        ).build(
+            pipeline_result=self.pipeline_result,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000008,
+        )
+        self.assertFalse(snapshot.health.ledger_integrity)
+        self.assertFalse(snapshot.health.accounting_complete)
+        self.assertIsNone(snapshot.equity)
+        self.assertFalse(snapshot.health.paper_execution_enabled)
+        self.assertFalse(any(x.can_submit_paper for x in snapshot.candidates))
+
     def test_journal_integrity_failure_disables_paper_controls(self):
         def broken_integrity():
             raise RuntimeError("journal unavailable")
