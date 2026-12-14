@@ -246,6 +246,25 @@ class DecisionJournal:
                 acquired = True
         return acquired
 
+    def owns_lease(self, lease_name: str, owner: str, *, now_ms: int) -> bool:
+        """Return true only while this owner still holds an unexpired durable lease."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            raise JournalValidationError("lease now_ms must be a positive integer")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT owner, expires_at_ms FROM journal_leases WHERE lease_name = ?",
+                (lease_name.strip(),),
+            ).fetchone()
+        return bool(
+            row is not None
+            and str(row["owner"]) == owner.strip()
+            and int(row["expires_at_ms"]) > now_ms
+        )
+
     def release_lease(self, lease_name: str, owner: str) -> bool:
         """Release only the lease owned by this caller; expired leases self-recover."""
         if not isinstance(lease_name, str) or not lease_name.strip():
