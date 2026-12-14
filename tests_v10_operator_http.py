@@ -106,11 +106,16 @@ class OperatorHttpServerTests(unittest.TestCase):
 
     def test_write_methods_are_rejected(self):
         with self._server() as server:
-            request = Request(f"http://127.0.0.1:{server.address[1]}/dashboard", method="POST", data=b"{}")
-            with self.assertRaises(HTTPError) as ctx:
-                urlopen(request, timeout=2)
-        self.assertEqual(ctx.exception.code, 405)
-        self.assertEqual(json.loads(ctx.exception.read()), {"error": "read_only"})
+            url = f"http://127.0.0.1:{server.address[1]}/dashboard"
+            for method in ("POST", "PUT", "DELETE"):
+                request = Request(url, method=method, data=b"{}")
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(request, timeout=2)
+                self.assertEqual(ctx.exception.code, 405)
+                self.assertEqual(
+                    json.loads(ctx.exception.read()), {"error": "read_only"}
+                )
+                self.assertEqual(ctx.exception.headers["Connection"], "close")
 
     def test_provider_failure_fails_closed(self):
         with self._server(lambda: (_ for _ in ()).throw(RuntimeError("boom"))) as server:
