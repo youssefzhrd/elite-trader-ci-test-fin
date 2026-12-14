@@ -26,7 +26,7 @@ Paper-only is mandatory. There is no exchange order-placement client in the pape
 ## Required startup sequence
 
 1. Resolve the configured data directory without changing or deleting its contents. Verify that ledger/journal files already present are opened in place.
-2. Open the accounting ledger and decision journal. Verify both integrity states and reconcile any pending handoff before enabling new scans or entries. A missing/corrupt ledger, journal, or risk-state record is a fail-closed startup.
+2. Open the accounting ledger and decision journal in place. Verify both integrity states and the stable ledger identity. Reconcile pending handoffs against that exact ledger before enabling scans or entries. A missing/corrupt ledger, journal, or risk-state record is a fail-closed startup; legacy pending requests without a ledger identity/head binding require manual recovery and must not be auto-classified.
 3. Create one explicit `RiskGovernor` and one `PaperExecutionSimulator`; inject both into `PaperTradingEngine` with the opened ledger. Do not rely on hidden defaults in production composition.
 4. Create the public market-data adapter with no API keys, then create `PaperMarketScanner` and `DecisionPipeline(journal=...)`.
 5. On Windows, call `OperatorHostSecurity.create_windows(data_dir, snapshot_context_provider=...)`. The provider must be host-owned and return the exact current `OperatorDashboardSnapshot` and `DecisionPipelineResult`; it must not accept caller-invented snapshot claims.
@@ -39,16 +39,17 @@ Paper-only is mandatory. There is no exchange order-placement client in the pape
 1. The operator UI displays a specific candidate from a recent, server-built dashboard snapshot.
 2. The host calls `issue_approval_challenge` with that snapshot and its matching pipeline result. The host rebuilds claims and checks current snapshot identity, freshness, accounting/journal integrity, paper-only state, and candidate eligibility.
 3. The operator explicitly approves the challenge through the active session. Logout, expiry, password replacement, host shutdown, or snapshot refresh invalidates the authority as already enforced by the host/executor components.
-4. The session-bound `PaperCandidateExecutor` executes only the selected candidate against the same `PaperTradingEngine`. It rechecks the live session and current snapshot immediately before consuming approval. The engine performs independent RiskGovernor checks; the UI and strategy layer cannot provide risk approval.
-5. The handoff request/result must remain durably journaled and reconciled with the accounting ledger after interruption. No candidate can call an exchange order endpoint.
+4. The session-bound `PaperCandidateExecutor` executes only the selected candidate against the same `PaperTradingEngine`. It consumes approval only while the live session identity is active, records the ledger identity and pre-execution chain head in the durable request, and passes a boolean lease/ledger fence into the engine's own atomic ledger transaction. The fence verifies the lease owner/expiry, confirms no reconciliation result already exists, and checks the ledger head before trade logic begins. The engine then performs independent RiskGovernor checks; the UI and strategy layer cannot provide risk approval.
+5. The handoff request/result must remain durably journaled and reconciled with the same ledger identity. Recovery acquires the same `paper-handoff` lease as execution and a SQLite write reservation on the ledger before reading it. A matching ledger event must descend from the request's recorded head; `NO_LEDGER_EVENT` is permitted only if the head is unchanged. No candidate can call an exchange order endpoint.
 
 ## Shutdown and recovery
 
-- Stop scheduling new scans first; do not interrupt an in-flight ledger transaction.
-- Stop the read-only HTTP server and close the market-data client.
-- Close the host session manager so outstanding approvals cannot be reused.
-- Flush/close journal and ledger only after pending handoff reconciliation and integrity checks.
-- On next startup, re-open existing files, verify integrity, rebuild lifecycle/session state from durable sources, and require new operator authentication. Never generate a replacement DPAPI key over an existing credential record.
+- Stop scheduling new scans and accepting new candidate approvals first; do not interrupt an in-flight ledger transaction.
+- Stop the read-only HTTP server and require close(timeout) to return True (all accepted request workers drained). If it returns False, wait/retry; do not close any shared persistence.
+- Close the operator host/session manager next. Its revocation lock waits for any in-flight approval-consumption journal commit, then invalidates all sessions and pending authority.
+- Close the market-data client and stop any remaining host-owned workers.
+- Reconcile pending handoffs against the same ledger identity, verify journal/ledger integrity, then close the journal and ledger. A failed host close, worker drain, reconciliation, or integrity check blocks teardown.
+- On next startup, re-open existing files, verify integrity and ledger identity, rebuild lifecycle/session state from durable sources, and require new operator authentication. Never generate a replacement DPAPI key over an existing credential record.
 
 ## Required integration tests before a desktop release
 
@@ -56,7 +57,8 @@ Paper-only is mandatory. There is no exchange order-placement client in the pape
 - First-run credential setup and login through the actual Windows UI; no default credentials.
 - Session expiry/logout/password replacement invalidates pending approvals and already-created executors.
 - Snapshot refresh, stale/future timestamps, missing marks, degraded health, or reconciliation pending block approval and handoff.
-- A process interruption between handoff request, paper-ledger mutation, and journal result is recovered idempotently.
+- A process interruption between handoff request, paper-ledger mutation, and journal result is recovered idempotently, including lease expiry/replacement and a stale owner resuming after recovery.
+- Recovery rejects a different ledger identity, a changed chain head without the matching event, orphan ledger events without a pending request, and legacy pending requests without the new ledger binding.
 - Engine construction proves the same independent RiskGovernor instance is used for all handoffs; tests assert risk rejections remain effective.
 - Shutdown is bounded and idempotent; restart does not duplicate scans, positions, or user state.
 - HTTP remains loopback-only and read-only. No LAN bind, iPhone pairing, or write endpoint is enabled by this contract.
