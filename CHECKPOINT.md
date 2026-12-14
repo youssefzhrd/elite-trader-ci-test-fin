@@ -1596,6 +1596,6 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - reconcile_pending now refreshes pending request IDs from the durable journal before verifying ledger/journal integrity and reconciling. Journal read failure raises PaperHandoffJournalError and no reconciliation is claimed.
 - Added regression that appends an external pending request after executor construction, invokes reconciliation, verifies NO_LEDGER_EVENT is durably recorded, and confirms the pending state clears.
 - Implementation commit: fc54514a65858d6f1d9a609832a8225827204016. Test commit: 9ccc86c5a01f4248fc9d1629ba311e62867881ae.
-- Push run 49195749951 and PR run 491957? (see below). The latest push run passed 527 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions. The new reconciliation regression passed on both runtimes.
+- Push run 49195749951 and PR run 49195755130 both passed 527 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions. The new reconciliation regression passed on both runtimes.
 - Earlier source/checkpoint head 9abd80dfc5873edd15e7b50f62b6f28adb732976 passed 526 tests on both runtimes in push run 49195613079 and PR run 49195617484.
 - Next: update checkpoint with the exact PR run ID after confirming the corresponding PR workflow; continue handoff and reconciliation audit.
