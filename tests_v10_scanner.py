@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timezone
 from decimal import Decimal
-from types import SimpleNamespace
+from elite_trader_v10.execution import BookLevel, OrderBookSnapshot
 
 from elite_trader_v10.scanner import PaperMarketScanner, ScanCycleError
 
@@ -44,7 +44,15 @@ class FakeMarketData:
     def get_order_book(self, symbol):
         if symbol == self.bad_book:
             raise RuntimeError("book outage")
-        return SimpleNamespace(symbol=symbol, mark_price=Decimal("101"))
+        captured_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        return OrderBookSnapshot(
+            symbol=symbol,
+            bids=(BookLevel(Decimal("100"), Decimal("2")),),
+            asks=(BookLevel(Decimal("102"), Decimal("2")),),
+            mark_price=Decimal("101"),
+            captured_at=captured_at,
+            mark_price_at=captured_at,
+        )
 
     def get_klines(self, symbol, **kwargs):
         if symbol == self.bad_klines:
