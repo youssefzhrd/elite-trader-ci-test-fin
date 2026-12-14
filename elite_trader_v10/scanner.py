@@ -60,6 +60,17 @@ def _fingerprint_value(value: Any) -> Any:
         return {item.name: _fingerprint_value(getattr(value, item.name)) for item in fields(value)}
     raise TypeError(f"unsupported snapshot fingerprint value: {type(value).__name__}")
 
+def _freeze_value(value: Any) -> Any:
+    """Recursively freeze nested snapshot containers before publishing a cycle."""
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError("snapshot mapping keys must be strings")
+        return MappingProxyType({key: _freeze_value(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_value(item) for item in value)
+    return value
+
+
 def _utc(value: Optional[datetime]) -> datetime:
     if value is None:
         return datetime.now(timezone.utc)
@@ -212,7 +223,7 @@ class PaperMarketScanner:
                     raise ValueError("kline rows must be mappings")
                 if any(row.get("is_closed") is not True for row in fetched):
                     raise ValueError("scanner received an unfinished candle")
-                candles = tuple(MappingProxyType(dict(row)) for row in fetched)
+                candles = tuple(_freeze_value(dict(row)) for row in fetched)
             except Exception as exc:
                 reasons.append(f"KLINES_UNAVAILABLE: {exc}")
 
@@ -236,7 +247,7 @@ class PaperMarketScanner:
                 )
                 if not required_fresh:
                     reasons.append("REQUIRED_UNIVERSE_CHANNEL_STALE")
-                health_view: Mapping[str, Any] = MappingProxyType(dict(health))
+                health_view: Mapping[str, Any] = _freeze_value(health)
             except Exception as exc:
                 ready = False
                 health_view = MappingProxyType({"status": "UNKNOWN", "error": str(exc)})
