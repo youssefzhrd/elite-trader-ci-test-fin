@@ -30,6 +30,7 @@ class _ApprovedTestExecutor(PaperCandidateExecutor):
             journal, lifecycle_manager, approval_authority=self.test_authority,
             principal_id="test-operator", session_id="test-session",
             approval_session_validator=lambda principal, session, *, now_ms: True,
+            approval_snapshot_validator=lambda snapshot_id, pipeline, candidate_id, *, now_ms: True,
         )
 
     def execute_selected(self, pipeline_result, candidate_id, engine, **kwargs):
@@ -195,6 +196,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             self.journal, approval_authority=authority,
             principal_id="test-operator", session_id="test-session",
             approval_session_validator=lambda principal, session, *, now_ms: False,
+            approval_snapshot_validator=lambda snapshot_id, pipeline, candidate_id, *, now_ms: True,
         )
         result = revoked_executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
