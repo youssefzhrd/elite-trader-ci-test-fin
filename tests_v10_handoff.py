@@ -271,6 +271,43 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.ledger.events()), ledger_event_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1)
 
+    def test_durable_lease_blocks_handoff_from_second_journal_connection(self):
+        other_journal = DecisionJournal(self.root / "journal.sqlite3")
+        owner = "another-process"
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        try:
+            self.assertTrue(other_journal.acquire_lease(
+                "paper-handoff", owner, now_ms=now_ms, ttl_ms=300000
+            ))
+            result = self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="blocked-by-durable-lease",
+                position_id="durable-lease-position",
+                allow_unvalidated_paper=True,
+            )
+            self.assertFalse(result.accepted)
+            self.assertEqual(result.reason, "PAPER_HANDOFF_BUSY")
+            self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+        finally:
+            other_journal.release_lease("paper-handoff", owner)
+            other_journal.close()
+
+    def test_durable_handoff_lease_is_released_after_completed_attempt(self):
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="lease-release-after-paper-attempt",
+            position_id="lease-release-position",
+            requested_notional="20",
+            allow_unvalidated_paper=True,
+        )
+        self.assertTrue(result.journal_status == "COMPLETE")
+        owner = "lease-release-probe"
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", owner, now_ms=now_ms, ttl_ms=300000
+        ))
+        self.assertTrue(self.journal.release_lease("paper-handoff", owner))
+
     def test_executor_refreshes_external_pending_journal_state_before_handoff(self):
         self.journal.append(JournalAppend(
             "paper-request:external-pending-after-init", "PAPER_EXECUTION_REQUEST",
