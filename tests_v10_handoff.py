@@ -907,7 +907,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             position_id="unrelated-ledger-position",
             symbol="BTCUSDT", side="LONG", qty="0.01",
             entry_price="115", entry_fee="0", stop_price="110",
-            occurred_at=self.cycle.created_at,
+            occurred_at=self.cycle.created_at.isoformat(),
         )
         with self.assertRaisesRegex(
             PaperHandoffJournalError,
