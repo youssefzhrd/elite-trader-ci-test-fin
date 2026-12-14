@@ -82,6 +82,27 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertIsNone(result.engine_result)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_negative_historical_expectancy_cannot_be_overridden_by_research_opt_in(self):
+        selected = next(
+            item for item in self.pipeline_result.candidate_batch.records
+            if item.candidate_id == self.candidate_id
+        )
+        evaluations = tuple(
+            replace(item, validation_status="NEGATIVE_HISTORICAL_EXPECTANCY")
+            if item.evaluation_id == selected.evaluation_id else item
+            for item in self.pipeline_result.evaluations
+        )
+        rejected_pipeline = replace(self.pipeline_result, evaluations=evaluations)
+        result = self.executor.execute_selected(
+            rejected_pipeline, self.candidate_id, self.engine,
+            event_id="negative-expectancy-block", position_id="negative-expectancy-position",
+            requested_notional="20", allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "NEGATIVE_HISTORICAL_EXPECTANCY")
+        self.assertIsNone(result.engine_result)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_selected_candidate_passes_through_independent_paper_engine_risk_gate(self):
         result = self.executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
