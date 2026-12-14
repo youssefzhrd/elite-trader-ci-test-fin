@@ -1884,3 +1884,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - This validates the full chain: actual scanner snapshot changes alter the fingerprint/generated cycle ID; if an explicit cycle ID is reused, the immutable journal rejects the changed fingerprint transactionally rather than treating it as an exact retry.
 - Earlier fingerprint runs `49341292385`, `49341298106`, `49341309231` remain recorded as failures caused by the test fixture mismatch; corrected full passing runs are `49341495987` (push), `49341553381` (PR), `49341775079` (push), and `49341788131` (PR).
 - **Next:** continue highest-risk backend review of scanner-to-pipeline provenance and operator host lifecycle; do not build an unconnected UI in this isolated mirror. Application source remains absent from the approved repository. Keep Windows desktop, frontend, iPhone, secure pairing, and installation as distinct blocked chapters.
+
+## 2026-12-14 — journal idempotency integration test and checkpoint head fully verified
+- Latest checkpoint head before this update: `b2a613fd7bfedabe8db1d76f9462322b468a4b06`. PR #7 remains open/draft/unmerged; mergeable true; branch 242 commits ahead / 0 behind `main`.
+- Push run `49341987336` and PR run `49342006013` both passed all three jobs. Each Python 3.12 and 3.15 job ran **581 tests** (7 platform-specific skips) and passed **25/25** concurrency stress repetitions. Windows job passed compile discovery and **9** DPAPI/host tests (2 non-Windows-only skips). This includes the new changed-cycle-ID journal transaction regression.
+- The scanner fingerprint and downstream journal test unit is therefore fully green on both push and PR triggers. Earlier CI failures remain recorded accurately and were corrected with a production-type fixture, not by weakening runtime validation.
+- The checkpoint-only head's own push and PR runs are green; no unverified CI status is being carried forward.
+- Safety unchanged: no live exchange order path, no RiskGovernor bypass, no ledger/user-state mutation, no LAN bind, no deployment or merge.
+- **Next:** continue a targeted audit of scanner/pipeline snapshot immutability and the operator runtime seam. The app/runtime source remains absent in this approved CI mirror, so desktop/frontend/iPhone/secure pairing/installation cannot be truthfully marked implemented. Keep PR #7 draft.
