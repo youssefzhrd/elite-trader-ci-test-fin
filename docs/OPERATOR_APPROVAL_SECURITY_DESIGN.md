@@ -62,6 +62,7 @@ Until these requirements are implemented and the negative matrix passes, the ope
 - `OperatorApprovalAuthority` issues HMAC-SHA256 signed challenges/assertions with short expiry and exact candidate/position/execution claims.
 - `PaperCandidateExecutor` rejects missing/invalid proof by default and atomically appends `OPERATOR_APPROVAL_CONSUMED` with `PAPER_EXECUTION_REQUEST` before calling the independent paper engine.
 - The executor revalidates that the principal/session is still active immediately before consuming proof. Logout, absolute/idle expiry, emergency session invalidation, and password replacement therefore block an already-issued assertion that has not yet been consumed.
+- The host injects a trusted current-snapshot provider into the executor. Immediately before consuming proof, the executor rechecks that the dashboard snapshot ID and scan cycle are still current, the snapshot is recent and integrity-valid, and the candidate remains selected/eligible. A changed or stale snapshot invalidates the pending approval and requires a new operator confirmation.
 - `OperatorSessionManager` maintains opaque-token, in-memory sessions with absolute/idle expiry, logout revocation, and failed-login lockout.
 - `WindowsDPAPIKeyStore` protects a random 32-byte key using current-user DPAPI; a Windows CI job tests create/reload and tamper rejection.
 - `OperatorCredentialStore` stores a PBKDF2-HMAC-SHA256 verifier (minimum 600,000 iterations) and HMAC-authenticated record; it never persists the password.
