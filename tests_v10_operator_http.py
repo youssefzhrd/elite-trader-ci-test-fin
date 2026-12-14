@@ -128,6 +128,89 @@ class OperatorHttpServerTests(unittest.TestCase):
         finally:
             fixture.close()
 
+    def test_dashboard_endpoint_preserves_journal_integrity_failure(self):
+        from tests_v10_operator_api import OperatorDashboardBuilderTestsFixture
+        fixture = OperatorDashboardBuilderTestsFixture()
+        try:
+            def broken_integrity():
+                raise RuntimeError("journal unavailable")
+            fixture.journal.verify_integrity = broken_integrity
+            snapshot = fixture.builder.build(
+                pipeline_result=fixture.pipeline_result,
+                generated_at_ms=1800000000202,
+            )
+            with self._server(lambda: snapshot) as server:
+                with urlopen(
+                    f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2
+                ) as response:
+                    body = json.loads(response.read())
+            self.assertFalse(body["health"]["journal_integrity"])
+            self.assertFalse(body["health"]["paper_execution_enabled"])
+        finally:
+            fixture.close()
+
+    def test_dashboard_endpoint_preserves_missing_mark_state(self):
+        from tests_v10_operator_api import OperatorDashboardBuilderTestsFixture
+        fixture = OperatorDashboardBuilderTestsFixture()
+        try:
+            fixture.ledger.record_position_open(
+                event_id="http-missing-mark-open",
+                position_id="http-missing-mark-position",
+                symbol="BTCUSDT",
+                side="LONG",
+                qty="0.1",
+                entry_price="100",
+                entry_fee="0",
+                stop_price="98",
+                occurred_at="2026-12-14T00:00:00+00:00",
+            )
+            snapshot = fixture.builder.build(
+                pipeline_result=fixture.pipeline_result,
+                generated_at_ms=1800000000203,
+            )
+            with self._server(lambda: snapshot) as server:
+                with urlopen(
+                    f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2
+                ) as response:
+                    body = json.loads(response.read())
+            self.assertFalse(body["health"]["accounting_complete"])
+            self.assertEqual(body["health"]["missing_mark_symbols"], ["BTCUSDT"])
+            self.assertIsNone(body["account"]["equity"])
+            self.assertFalse(body["health"]["paper_execution_enabled"])
+        finally:
+            fixture.close()
+
+    def test_dashboard_endpoint_preserves_reconciliation_required_state(self):
+        from tests_v10_operator_api import OperatorDashboardBuilderTestsFixture
+        from elite_trader_v10.handoff import PaperCandidateExecutor
+        from elite_trader_v10.journal import JournalAppend
+        from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
+        fixture = OperatorDashboardBuilderTestsFixture()
+        try:
+            fixture.journal.append(JournalAppend(
+                "paper-request:http-orphan-event",
+                "PAPER_EXECUTION_REQUEST",
+                {"engine_event_id": "http-orphan-event"},
+                1800000000204,
+            ))
+            executor = PaperCandidateExecutor(fixture.journal)
+            builder = OperatorDashboardBuilder(
+                fixture.ledger, fixture.journal, candidate_executor=executor
+            )
+            snapshot = builder.build(
+                pipeline_result=fixture.pipeline_result,
+                generated_at_ms=1800000000205,
+            )
+            with self._server(lambda: snapshot) as server:
+                with urlopen(
+                    f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2
+                ) as response:
+                    body = json.loads(response.read())
+            self.assertTrue(body["health"]["reconciliation_required"])
+            self.assertFalse(body["health"]["paper_execution_enabled"])
+        finally:
+            fixture.close()
+
     def test_write_methods_are_rejected(self):
         with self._server() as server:
             url = f"http://127.0.0.1:{server.address[1]}/dashboard"
