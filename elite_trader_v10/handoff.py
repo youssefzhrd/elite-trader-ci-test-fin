@@ -472,6 +472,7 @@ class PaperCandidateExecutor:
         engine_call_started = False
         lease_lost = False
         ledger_changed = False
+        existing_result_after_lock = None
         try:
             with engine.ledger.atomic_write():
                 lease_is_active = self.journal.owns_lease(
@@ -480,21 +481,26 @@ class PaperCandidateExecutor:
                 )
                 if not lease_is_active:
                     lease_lost = True
-                elif engine.ledger.latest_event_hash != ledger_head_hash:
-                    ledger_changed = True
                 else:
-                    engine_call_started = True
-                    engine_result = engine.open_position(
-                        event_id=event_id,
-                        position_id=position_id,
-                        book=book,
-                        side=evaluation.direction,
-                        stop_price=evaluation.stop_price,
-                        market_data_fresh=context.entry_eligible,
-                        mark_prices=prices,
-                        requested_notional=requested_notional,
-                        at=timestamp,
-                    )
+                    # Reconciliation may have won the lease after our first
+                    # idempotency check but before we acquired the ledger lock.
+                    existing_result_after_lock = self._existing_result(event_id, candidate_id)
+                    if existing_result_after_lock is None:
+                        if engine.ledger.latest_event_hash != ledger_head_hash:
+                            ledger_changed = True
+                        else:
+                            engine_call_started = True
+                            engine_result = engine.open_position(
+                                event_id=event_id,
+                                position_id=position_id,
+                                book=book,
+                                side=evaluation.direction,
+                                stop_price=evaluation.stop_price,
+                                market_data_fresh=context.entry_eligible,
+                                mark_prices=prices,
+                                requested_notional=requested_notional,
+                                at=timestamp,
+                            )
         except Exception as exc:
             if not engine_call_started:
                 raise PaperHandoffJournalError(
@@ -528,6 +534,9 @@ class PaperCandidateExecutor:
                 "COMPLETE", (request_id, f"paper-result:{event_id}"),
             )
 
+        if existing_result_after_lock is not None:
+            self._pending_engine_event_ids.discard(event_id)
+            return existing_result_after_lock
         if lease_lost or ledger_changed:
             return self._result(
                 candidate_id, False,
@@ -670,6 +679,15 @@ class PaperCandidateExecutor:
                 "decision journal is unavailable; pending handoffs cannot be reconciled"
             ) from exc
         self.journal.verify_integrity()
+        # A write reservation is intentional: WAL readers could otherwise see
+        # the pre-commit ledger snapshot while an expired lease owner is still
+        # executing its paper transaction.
+        with engine.ledger.atomic_write():
+            return self._reconcile_pending_under_ledger_lock(engine)
+
+    def _reconcile_pending_under_ledger_lock(
+        self, engine: PaperTradingEngine
+    ) -> tuple[Mapping[str, Any], ...]:
         engine.ledger.verify_integrity()
 
         requests_by_engine_event: dict[str, list[Any]] = {}
