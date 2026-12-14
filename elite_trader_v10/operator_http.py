@@ -85,6 +85,8 @@ class OperatorHttpServer:
         self._server = ThreadingHTTPServer((host, port), _Handler)
         self._server.dashboard_provider = dashboard_provider
         self._thread: Optional[Thread] = None
+        self._started = False
+        self._closed = False
 
     @property
     def address(self) -> tuple[str, int]:
@@ -92,17 +94,25 @@ class OperatorHttpServer:
 
     def start(self) -> None:
         with self._lock:
-            if self._thread is not None and self._thread.is_alive():
+            if self._closed:
+                raise RuntimeError("operator HTTP server is closed")
+            if self._started:
                 return
-            self._thread = Thread(target=self._server.serve_forever, name="elite-trader-operator-http", daemon=True)
-            self._thread.start()
+            thread = Thread(target=self._server.serve_forever, name="elite-trader-operator-http", daemon=True)
+            self._thread = thread
+            self._started = True
+            thread.start()
 
     def close(self) -> None:
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
             thread = self._thread
-            self._thread = None
-            self._server.shutdown()
+            if self._started:
+                self._server.shutdown()
             self._server.server_close()
+            self._thread = None
             if thread is not None:
                 thread.join(timeout=2.0)
 
