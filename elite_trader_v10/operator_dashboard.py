@@ -8,6 +8,7 @@ from typing import Any, Mapping, Optional
 from types import MappingProxyType
 
 from .accounting import AccountingLedger
+from .execution import OrderBookSnapshot
 from .handoff import PaperCandidateExecutor
 from .journal import DecisionJournal
 from .lifecycle import StrategyLifecycleManager
@@ -275,13 +276,30 @@ class OperatorDashboardBuilder:
                     lifecycle_ok = False
                 validation_ok = evaluation is not None and (
                     evaluation.validation_status in ("VALIDATED", "PAPER_APPROVED")
-                    or (allow_unvalidated_paper and evaluation.validation_status != "NEGATIVE_HISTORICAL_EXPECTANCY")
+                    or (
+                        allow_unvalidated_paper
+                        and evaluation.validation_status != "NEGATIVE_HISTORICAL_EXPECTANCY"
+                    )
+                )
+                source_evaluation_ok = (
+                    evaluation is not None
+                    and evaluation.action == "PROPOSED"
+                    and evaluation.stop_price is not None
+                    and evaluation.direction in ("LONG", "SHORT")
+                )
+                scan = pipeline_result.scan_cycle.results.get(record.symbol)
+                execution_data_ok = (
+                    scan is not None
+                    and scan.entry_data_ready
+                    and isinstance(scan.order_book, OrderBookSnapshot)
                 )
                 can_submit = (
                     record.disposition == "SELECTED"
                     and record.candidate_id in pipeline_result.candidate_batch.selected_candidate_ids
                     and market_map.get(record.symbol) is not None
                     and market_map[record.symbol].entry_eligible
+                    and source_evaluation_ok
+                    and execution_data_ok
                     and validation_ok
                     and lifecycle_ok
                     and ledger_integrity
