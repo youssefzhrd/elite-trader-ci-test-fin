@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import hashlib
 import secrets
 from threading import RLock
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from .operator_approval import OperatorApprovalAuthority, OperatorApprovalError
 
@@ -197,6 +197,48 @@ class OperatorSessionManager:
                 )
                 return True
         return False
+
+    def execute_if_identity_active(
+        self,
+        principal_id: str,
+        session_id: str,
+        *,
+        now_ms: int,
+        action: Callable[[], Any],
+    ) -> tuple[bool, Any]:
+        """Run the approval-consumption commit while logout/revocation is excluded.
+
+        The callback must be short and must not call back into this manager. This
+        gives session revocation and durable approval consumption a single
+        in-process ordering point: either revocation wins first, or the approved
+        request is committed before revocation can complete.
+        """
+        now = self._now(now_ms)
+        if not isinstance(principal_id, str) or not isinstance(session_id, str):
+            return False, None
+        if not callable(action):
+            raise TypeError("action must be callable")
+        with self._lock:
+            if self._closed:
+                return False, None
+            for key, session in tuple(self._sessions.items()):
+                if session.principal_id != principal_id or session.session_id != session_id:
+                    continue
+                if (
+                    now < session.last_activity_at_ms
+                    or now > session.expires_at_ms
+                    or now - session.last_activity_at_ms > self._idle_ttl_ms
+                ):
+                    self._sessions.pop(key, None)
+                    return False, None
+                result = action()
+                self._sessions[key] = OperatorSession(
+                    principal_id=session.principal_id, session_id=session.session_id,
+                    created_at_ms=session.created_at_ms, expires_at_ms=session.expires_at_ms,
+                    last_activity_at_ms=now,
+                )
+                return True, result
+        return False, None
 
     def invalidate_all_sessions(self) -> None:
         with self._lock:
