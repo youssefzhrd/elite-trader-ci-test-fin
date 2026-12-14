@@ -165,6 +165,11 @@ class DecisionJournal:
                 BEGIN
                     SELECT RAISE(ABORT, 'decision_events is append-only');
                 END;
+                CREATE TABLE IF NOT EXISTS journal_leases (
+                    lease_name TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    expires_at_ms INTEGER NOT NULL
+                );
             """)
 
     def _meta(self, key: str) -> Optional[str]:
@@ -207,6 +212,51 @@ class DecisionJournal:
                 if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")
                 raise
+
+    def acquire_lease(
+        self, lease_name: str, owner: str, *, now_ms: int, ttl_ms: int
+    ) -> bool:
+        """Atomically claim a short-lived cross-connection lease in this journal database."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            raise JournalValidationError("lease now_ms must be a positive integer")
+        if isinstance(ttl_ms, bool) or not isinstance(ttl_ms, int) or not 1000 <= ttl_ms <= 900000:
+            raise JournalValidationError("lease ttl_ms must be in range 1000..900000")
+        acquired = False
+        with self._write_transaction():
+            row = self._conn.execute(
+                "SELECT owner, expires_at_ms FROM journal_leases WHERE lease_name = ?",
+                (lease_name.strip(),),
+            ).fetchone()
+            if row is None or int(row["expires_at_ms"]) <= now_ms:
+                self._conn.execute(
+                    """
+                    INSERT INTO journal_leases(lease_name, owner, expires_at_ms)
+                    VALUES(?, ?, ?)
+                    ON CONFLICT(lease_name) DO UPDATE SET
+                        owner = excluded.owner,
+                        expires_at_ms = excluded.expires_at_ms
+                    """,
+                    (lease_name.strip(), owner.strip(), now_ms + ttl_ms),
+                )
+                acquired = True
+        return acquired
+
+    def release_lease(self, lease_name: str, owner: str) -> bool:
+        """Release only the lease owned by this caller; expired leases self-recover."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        with self._write_transaction():
+            cursor = self._conn.execute(
+                "DELETE FROM journal_leases WHERE lease_name = ? AND owner = ?",
+                (lease_name.strip(), owner.strip()),
+            )
+            return cursor.rowcount == 1
 
     @staticmethod
     def _validate_append(item: JournalAppend) -> tuple[str, str, str, int]:
