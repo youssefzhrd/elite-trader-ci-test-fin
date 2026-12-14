@@ -188,6 +188,38 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         with self.assertRaises(DashboardSerializationError):
             snapshot_to_json(naive)
 
+    def test_dashboard_rejects_negative_expectancy_even_with_research_opt_in(self):
+        selected_ids = set(self.base.pipeline_result.candidate_batch.selected_candidate_ids)
+        self.assertTrue(selected_ids)
+        selected_records = [
+            item for item in self.base.pipeline_result.candidate_batch.records
+            if item.candidate_id in selected_ids
+        ]
+        evaluation_ids = {item.evaluation_id for item in selected_records}
+        evaluations = tuple(
+            replace(item, validation_status="NEGATIVE_HISTORICAL_EXPECTANCY")
+            if item.evaluation_id in evaluation_ids else item
+            for item in self.base.pipeline_result.evaluations
+        )
+        pipeline = replace(self.base.pipeline_result, evaluations=evaluations)
+        builder = OperatorDashboardBuilder(
+            self.base.ledger,
+            self.base.journal,
+            candidate_executor=PaperCandidateExecutor(self.base.journal),
+        )
+        snapshot = builder.build(
+            pipeline_result=pipeline,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000107,
+        )
+        eligible = [
+            item for item in snapshot.candidates
+            if item.candidate_id in selected_ids
+        ]
+        self.assertEqual(len(eligible), len(selected_ids))
+        self.assertTrue(all(not item.can_submit_paper for item in eligible))
+        self.assertTrue(snapshot.health.operator_approval_required)
+
     def test_non_finite_or_unsupported_values_are_rejected_in_every_section(self):
         snapshot = self.base.builder.build(generated_at_ms=1800000000106)
         with self.assertRaises(DashboardSerializationError):
