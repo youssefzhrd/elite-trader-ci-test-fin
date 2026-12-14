@@ -38,7 +38,19 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         self.assertEqual(json.loads(snapshot_to_json(snapshot)), data)
 
     def test_schema_v1_field_allowlists_are_stable(self):
+        self.base.ledger.record_position_open(
+            event_id="schema-position-open",
+            position_id="schema-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at="2026-12-14T00:00:00+00:00",
+        )
         snapshot = self.base.builder.build(
+            mark_prices={"BTCUSDT": "100"},
             pipeline_result=self.base.pipeline_result,
             market_data_health={"status": "HEALTHY"},
             generated_at_ms=1800000000103,
