@@ -1939,3 +1939,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Checkpoint head `11a076eed6f61fe876054a6d510947076c4c55de` passed push run `49343550987` and PR run `49343569285`; all jobs passed.
 - Both Python 3.12 and 3.15 ran **582 tests** (7 platform-specific skips) and passed **25/25** concurrency repetitions. Windows compile/DPAPI job passed **9** tests with 2 non-Windows-only skips; corrected Python glob compilation was confirmed in logs.
 - No code/test failures or runner provisioning failures in these runs.
+
+## 2026-12-14 — authoritative checkpoint head CI verified
+- Latest checkpoint commit `6097c781b16a4ddb9ac8dae090197cc676308383` passed push run `49343764232` and PR run `49343780013`; all three jobs passed in both runs.
+- Both Python versions ran **582 tests** (7 platform-specific skips) and passed 25/25 concurrency repetitions. Windows compile/DPAPI job passed 9 tests (2 non-Windows-only skips), with full discovered test-module compilation confirmed.
+- PR #7 remains open, draft, and unmerged. No merge/deployment was attempted.
