@@ -1359,3 +1359,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49190696326`: Python 3.12 and 3.15 both passed all 495 unit tests and 25/25 concurrency repetitions.
 - The schema contract is now explicitly locked for v1. Any intentional field change requires a versioned API schema update and corresponding client compatibility tests.
 - Next: inspect remaining dashboard field provenance/health freshness semantics, then add API consumer contract tests before any frontend implementation.
+
+
+## 2026-12-14 follow-up — make CI test discovery self-maintaining
+- Replaced the workflow's manually enumerated 23-module compile/test commands with:
+  - `python -m compileall -q elite_trader_v10 tests_v10_*.py`
+  - `python -m unittest discover -v -p 'tests_v10_*.py'`
+- This prevents a newly added `tests_v10_*.py` module from silently being omitted from CI. The concurrent-entry 25x stress loop remains explicit.
+- Workflow commit: `9da89d2c2e46039ea85ca736db9201572f59e3c2`.
+- Push run `49190833745`: Python 3.12 and 3.15 both discovered and passed all 495 tests and 25/25 concurrency repetitions.
+- PR run `49190838003`: Python 3.12 and 3.15 both discovered and passed all 495 tests and 25/25 concurrency repetitions.
+- This confirms 495 is the currently discovered test count in the mirror, and the CI command now auto-discovers future matching test modules. The historic 542 count remains unsubstantiated in this repository.
+- Next: inspect API field provenance and health freshness behavior, then define consumer contract tests for stale/missing/failed data before the first frontend screen.
