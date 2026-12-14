@@ -2056,3 +2056,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Documented the strict future-host shutdown order: stop scans/approvals; stop HTTP and require worker drain; close host/session manager and wait for in-flight approval commits; stop market data; reconcile and verify; only then close journal/ledger.
 - Added explicit release-gate tests for stale-owner recovery, wrong-ledger/head mismatch, orphan ledger events, legacy unbound pending requests, and teardown failures. This remains an architecture contract, not an implementation of the missing desktop/mobile app.
 - Runtime contract commit: `c88ef4b0a26e4296ff9e12837d69820ffe6f2707`. Latest verified code test head: `a69a71e1bd7f62e7c344a340c7e0f3df2917c121`, push `49413386449` / PR `49413390791`, 599 tests per Python runtime and Windows DPAPI/host checks passed. The new documentation head's CI is pending; verify before closing this work session.
+
+## 2026-12-14 — runtime contract and checkpoint validation completed
+- The prior note's pending CI is resolved. Checkpoint head `9a1eef560fad7b67528de8b1e343b86babd133fd` passed push run `49413899789` and PR run `49413911037`.
+- Both Python 3.12 and 3.15 executed **599 tests**, 7 platform skips each, and completed **25/25** concurrency stress repetitions. Windows compiled the package and all discovered test modules, then passed 9 DPAPI/host tests (2 platform skips).
+- PR #7 remains open/draft/unmerged; mergeable=true; branch is 333 commits ahead and zero behind main. No merge or deployment.
