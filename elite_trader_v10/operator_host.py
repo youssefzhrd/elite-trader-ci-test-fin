@@ -219,11 +219,13 @@ class OperatorHostSecurity:
     def replace_password(
         self, username: str, current_password: str, new_password: str, *, now_ms: int
     ) -> None:
-        self.credentials.replace_password(
-            username, current_password, new_password, now_ms=now_ms,
+        # Serialize the credential write and session revocation with any
+        # in-flight approval-consumption commit.
+        self.sessions.run_and_invalidate_sessions(
+            lambda: self.credentials.replace_password(
+                username, current_password, new_password, now_ms=now_ms,
+            )
         )
-        # Password replacement revokes every previously authenticated session.
-        self.sessions.invalidate_all_sessions()
 
     def invalidate_all_sessions(self) -> None:
         """Revoke all local sessions, e.g. on emergency stop or operator lockout."""
