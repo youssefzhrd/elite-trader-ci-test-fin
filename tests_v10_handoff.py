@@ -1,6 +1,6 @@
 """Tests for explicit, fail-closed candidate-to-paper-engine handoff."""
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 import tempfile
 import unittest
@@ -107,7 +107,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         result = self.executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
             event_id="paper-open-1", position_id="paper-position-1",
-            requested_notional="20", allow_unvalidated_paper=True,
+            requested_notional="20", allow_unvalidated_paper=True, at=self.cycle.created_at,
         )
         self.assertTrue(result.accepted, result.reason)
         self.assertEqual(result.journal_status, "COMPLETE")
@@ -120,6 +120,35 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertIn("PAPER_EXECUTION_REQUEST", event_types)
         self.assertIn("RISK_DECISION", event_types)
         self.assertIn("PAPER_EXECUTION_RESULT", event_types)
+
+    def test_delayed_handoff_uses_actual_time_and_rejects_stale_order_book(self):
+        stale_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+        stale_book = OrderBookSnapshot(
+            symbol="BTCUSDT",
+            bids=(("114.9", "20"),),
+            asks=(("115.1", "20"),),
+            mark_price="115",
+            captured_at=stale_at,
+            mark_price_at=stale_at,
+        )
+        stale_item = replace(self.cycle.results["BTCUSDT"], order_book=stale_book)
+        stale_cycle = replace(
+            self.cycle, cycle_id="delayed-stale-book-cycle", created_at=stale_at,
+            results=MappingProxyType({"BTCUSDT": stale_item}),
+        )
+        stale_pipeline = DecisionPipeline(journal=self.journal).run(stale_cycle)
+        candidate = next(
+            item for item in stale_pipeline.candidate_batch.records
+            if item.disposition == "SELECTED"
+        )
+        result = self.executor.execute_selected(
+            stale_pipeline, candidate.candidate_id, self.engine,
+            event_id="delayed-stale-book", position_id="delayed-stale-position",
+            requested_notional="20", allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "STALE_ORDER_BOOK")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
     def test_retired_strategy_cannot_use_a_stale_selected_candidate(self):
         selected_record = next(
@@ -191,6 +220,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             pipeline_result, candidate.candidate_id, self.engine,
             event_id="paper-approved-handoff", position_id="paper-approved-position",
             requested_notional="20",
+            at=approved_cycle.created_at,
         )
         self.assertTrue(result.accepted, result.reason)
         self.assertEqual(result.journal_status, "COMPLETE")
@@ -258,6 +288,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             self.pipeline_result, self.candidate_id, self.engine,
             event_id="idempotent-open", position_id="idempotent-position",
             requested_notional="20", allow_unvalidated_paper=True,
+            at=self.cycle.created_at,
         )
         self.assertTrue(first.accepted, first.reason)
         ledger_event_count = len(self.ledger.events())
@@ -265,6 +296,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             self.pipeline_result, self.candidate_id, self.engine,
             event_id="idempotent-open", position_id="idempotent-position",
             requested_notional="20", allow_unvalidated_paper=True,
+            at=self.cycle.created_at,
         )
         self.assertTrue(second.accepted)
         self.assertEqual(second.journal_status, "ALREADY_JOURNALED")
@@ -299,6 +331,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             position_id="lease-release-position",
             requested_notional="20",
             allow_unvalidated_paper=True,
+            at=self.cycle.created_at,
         )
         self.assertTrue(result.journal_status == "COMPLETE")
         owner = "lease-release-probe"
