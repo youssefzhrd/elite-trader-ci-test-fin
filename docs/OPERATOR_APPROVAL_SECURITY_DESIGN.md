@@ -66,6 +66,7 @@ Until these requirements are implemented and the negative matrix passes, the ope
 - `WindowsDPAPIKeyStore` protects a random 32-byte key using current-user DPAPI; a Windows CI job tests create/reload and tamper rejection.
 - `OperatorCredentialStore` stores a PBKDF2-HMAC-SHA256 verifier (minimum 600,000 iterations) and HMAC-authenticated record; it never persists the password.
 - `OperatorHostSecurity` composes the above and creates a per-session executor. Its first-run credential initialization must be invoked by a trusted local UI; no defaults are embedded.
+- `OperatorHostSecurity.issue_approval_challenge()` accepts a server-built dashboard snapshot and matching pipeline result, not a caller-supplied claims dictionary. It enforces a 60-second snapshot age, paper-only/integrity/accounting/reconciliation health gates, selected-candidate eligibility, and exact snapshot-candidate-to-pipeline identity before signing claims.
 
 ## Still required before enabling operator actions
 
