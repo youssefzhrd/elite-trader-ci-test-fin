@@ -1247,3 +1247,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI runs triggered for the test commit: push run `49188992269` and pull_request run `49188995313`; both were in progress at checkpoint time. No test pass is claimed for this change until both Python versions and concurrency stress checks finish.
 - Safety unchanged: feature branch only, PR remains draft, paper-only, no live orders, no credentials, no merge/deploy, RiskGovernor and no-live-orders guard untouched.
 - Next: inspect both runs; if green, proceed to broader operator HTTP/API security and desktop/mobile integration audit. If failures occur, fix and rerun before moving on.
+
+
+
+## 2026-12-14 verification — operator HTTP lifecycle fix passed
+- Implementation: `b6891b58c53018f259ea4a821f31c875fd4ef198`.
+- Regression tests: `e38a2d9b6eaa7270841fdb5498fe41ae8c68c930`.
+- Push CI run `49188992269` and PR CI run `49188995313` both completed successfully.
+- In each run, Python 3.12 and Python 3.15 passed all 490 unit tests; both runtimes passed the full 25/25 concurrent-entry stress repetitions.
+- New close-before-start/idempotent-close and restart-after-close regression tests passed on both Python versions.
+- CI logs confirm the tested archive is the test commit `e38a2d9b6eaa7270841fdb5498fe41ae8c68c930`; the subsequent checkpoint-only commit does not change runtime/test code.
+- The implementation fix is verified for the tested cases. Scope remains isolated paper-core; desktop/mobile frontend, secure LAN transport, packaging, and device verification remain unimplemented milestones.
+- Next: continue the operator-boundary audit and document a secure, authenticated home-Wi-Fi transport design before any non-loopback binding is considered. Keep the current loopback-only restriction until TLS/pairing, authorization, revocation, and request fencing have dedicated tests.
