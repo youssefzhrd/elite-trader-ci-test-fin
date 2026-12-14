@@ -17,6 +17,17 @@ class OperatorHttpServerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._server(lambda: object(), port=True)
 
+    def test_close_before_start_is_safe_and_idempotent(self):
+        server = self._server()
+        server.close()
+        server.close()
+
+    def test_closed_server_cannot_be_restarted(self):
+        server = self._server()
+        server.close()
+        with self.assertRaisesRegex(RuntimeError, "server is closed"):
+            server.start()
+
     def test_health_endpoint_is_paper_only(self):
         with self._server() as server:
             with urlopen(f"http://127.0.0.1:{server.address[1]}/healthz", timeout=2) as response:
