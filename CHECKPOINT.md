@@ -2061,3 +2061,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The prior note's pending CI is resolved. Checkpoint head `9a1eef560fad7b67528de8b1e343b86babd133fd` passed push run `49413899789` and PR run `49413911037`.
 - Both Python 3.12 and 3.15 executed **599 tests**, 7 platform skips each, and completed **25/25** concurrency stress repetitions. Windows compiled the package and all discovered test modules, then passed 9 DPAPI/host tests (2 platform skips).
 - PR #7 remains open/draft/unmerged; mergeable=true; branch is 333 commits ahead and zero behind main. No merge or deployment.
+
+
+## 2026-12-15 — durable lease expiry integer-range hardening
+- Added a fail-closed validation guard so durable lease acquisition and renewal reject expiry timestamps beyond SQLite's signed 64-bit integer range instead of relying on a backend overflow error or partial state.
+- Added regression coverage for acquire-at-limit, renewal-overflow rejection, and valid boundary behavior.
+- Implementation commit: e132e9379e2ed11241434ba87ec217e903abe1d9.
+- Regression-test commit: 659b83c8dccab9a0d260b889f7b47fcc03f19dd2.
+- Validation pending: the next push/PR CI run must pass all Python 3.12/3.15 tests, concurrency repetitions, and Windows checks before this unit is marked verified.
+- Paper-only execution, independent RiskGovernor, no-live-orders guard, and loopback-only operator boundary unchanged.
+- **Next:** inspect CI for the new head; if green, continue the crash-recovery audit with actual source-backed lease/shutdown behavior only.
