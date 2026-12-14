@@ -13,6 +13,8 @@ from elite_trader_v10.operator_api import (
 )
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.handoff import PaperCandidateExecutor
+from elite_trader_v10.lifecycle import StrategyLifecycleManager
+from elite_trader_v10.strategies import StrategyRegistry
 
 
 class OperatorDashboardSerializationTests(unittest.TestCase):
@@ -189,6 +191,41 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         with self.assertRaises(DashboardSerializationError):
             snapshot_to_json(naive)
 
+    def test_dashboard_uses_executor_lifecycle_manager_when_builder_manager_is_omitted(self):
+        selected_ids = set(self.base.pipeline_result.candidate_batch.selected_candidate_ids)
+        selected = next(
+            item for item in self.base.pipeline_result.candidate_batch.records
+            if item.candidate_id in selected_ids
+        )
+        evaluation = next(
+            item for item in self.base.pipeline_result.evaluations
+            if item.evaluation_id == selected.evaluation_id
+        )
+        manager = StrategyLifecycleManager(self.base.journal)
+        manager.retire(
+            evaluation.strategy_id, StrategyRegistry(),
+            operator_approval_id="dashboard-retire-ticket",
+            reason="Retired in dashboard lifecycle parity regression",
+            retired_at_ms=int(self.base.cycle.created_at.timestamp() * 1000) + 1,
+        )
+        executor = PaperCandidateExecutor(self.base.journal, lifecycle_manager=manager)
+        builder = OperatorDashboardBuilder(
+            self.base.ledger, self.base.journal, candidate_executor=executor
+        )
+        snapshot = builder.build(
+            pipeline_result=self.base.pipeline_result,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000110,
+        )
+        candidate = next(
+            item for item in snapshot.candidates
+            if item.candidate_id == selected.candidate_id
+        )
+        self.assertFalse(candidate.can_submit_paper)
+        self.assertTrue(any(
+            item.strategy_id == evaluation.strategy_id and item.lifecycle_status == "RETIRED"
+            for item in snapshot.strategies
+        ))
     def test_dashboard_blocks_non_proposed_source_evaluation(self):
         selected_ids = set(self.base.pipeline_result.candidate_batch.selected_candidate_ids)
         selected = next(
