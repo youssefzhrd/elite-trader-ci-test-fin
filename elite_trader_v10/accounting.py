@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import json
 import sqlite3
 import threading
+import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -666,6 +667,7 @@ class AccountingLedger:
         try:
             self._create_schema()
             self._ensure_account(initial_balance)
+            self._ledger_identity = self._ensure_ledger_identity()
             self.verify_integrity()
         except Exception:
             self._conn.close()
@@ -799,6 +801,26 @@ class AccountingLedger:
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
+
+    def _ensure_ledger_identity(self) -> str:
+        """Persist a stable per-ledger UUID without rewriting the event history."""
+        with self.atomic_write():
+            identity = self._meta("ledger_instance_id")
+            if identity is None:
+                identity = uuid.uuid4().hex
+                self._set_meta("ledger_instance_id", identity)
+            try:
+                parsed = uuid.UUID(hex=identity)
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise LedgerIntegrityError("Ledger instance identity metadata is invalid") from exc
+            if parsed.hex != identity:
+                raise LedgerIntegrityError("Ledger instance identity metadata is not canonical")
+            return identity
+
+    @property
+    def ledger_identity(self) -> str:
+        """Stable identity persisted with this ledger, distinct across fresh ledger files."""
+        return self._ledger_identity
 
     def _ensure_account(self, initial_balance: Any | None) -> None:
         with self._lock:
@@ -2563,6 +2585,8 @@ class AccountingLedger:
                 "SELECT * FROM ledger_events ORDER BY sequence"
             ).fetchall()
             meta_balance = self._meta("initial_balance")
+            if self._meta("ledger_instance_id") != self._ledger_identity:
+                raise LedgerIntegrityError("Ledger instance identity metadata changed")
             if meta_balance is None:
                 raise LedgerIntegrityError("Initial balance metadata is missing")
             initial = _decimal(meta_balance, "initial_balance")
