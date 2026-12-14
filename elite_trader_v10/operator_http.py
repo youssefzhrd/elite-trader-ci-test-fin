@@ -229,6 +229,7 @@ class OperatorHttpServer:
         if isinstance(socket_timeout, bool) or not isinstance(socket_timeout, (int, float)) or not 0.1 <= socket_timeout <= 30:
             raise ValueError("socket_timeout must be a number in range 0.1..30 seconds")
         self._lock = RLock()
+        self._close_lock = RLock()
         self._server = _BoundedThreadingHTTPServer(
             (host, port), _Handler, max_workers=max_workers, socket_timeout=float(socket_timeout)
         )
@@ -265,24 +266,26 @@ class OperatorHttpServer:
             thread.start()
 
     def close(self, timeout: float = 2.0) -> bool:
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 0 <= timeout <= 30:
-            raise ValueError("close timeout must be finite and in range 0..30 seconds")
-        deadline = monotonic() + float(timeout)
-        with self._lock:
-            if not self._closed:
-                self._closed = True
-                if self._started:
-                    self._server.shutdown()
-                self._server.server_close()
-            thread = self._thread
-        if thread is not None:
-            thread.join(timeout=max(0.0, deadline - monotonic()))
-        serve_loop_stopped = thread is None or not thread.is_alive()
-        workers_drained = self._server.wait_for_workers(
-            max(0.0, deadline - monotonic())
-        )
-        self._drained = serve_loop_stopped and workers_drained
-        return self._drained
+        with self._close_lock:
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 0 <= timeout <= 30:
+                raise ValueError("close timeout must be finite and in range 0..30 seconds")
+            deadline = monotonic() + float(timeout)
+            with self._lock:
+                if not self._closed:
+                    self._closed = True
+                    if self._started:
+                        self._server.shutdown()
+                    self._server.server_close()
+                thread = self._thread
+            if thread is not None:
+                thread.join(timeout=max(0.0, deadline - monotonic()))
+            serve_loop_stopped = thread is None or not thread.is_alive()
+            workers_drained = self._server.wait_for_workers(
+                max(0.0, deadline - monotonic())
+            )
+            with self._lock:
+                self._drained = serve_loop_stopped and workers_drained
+                return self._drained
 
     def __enter__(self) -> "OperatorHttpServer":
         self.start()
