@@ -47,6 +47,7 @@ class PaperCandidateExecutor:
         session_id: Optional[str] = None,
         approval_session_validator: Optional[Callable[..., bool]] = None,
         approval_snapshot_validator: Optional[Callable[..., bool]] = None,
+        clock: Optional[Callable[[], datetime]] = None,
     ) -> None:
         if not isinstance(journal, DecisionJournal):
             raise TypeError("DecisionJournal is required")
@@ -67,6 +68,8 @@ class PaperCandidateExecutor:
             approval_session_validator is not None or approval_snapshot_validator is not None
         ):
             raise ValueError("approval validators require an approval authority")
+        if clock is not None and not callable(clock):
+            raise TypeError("clock must be callable")
         self.journal = journal
         self.lifecycle_manager = lifecycle_manager
         self.approval_authority = approval_authority
@@ -74,6 +77,7 @@ class PaperCandidateExecutor:
         self.session_id = session_id
         self.approval_session_validator = approval_session_validator
         self.approval_snapshot_validator = approval_snapshot_validator
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._pending_engine_event_ids = self._find_pending_requests()
 
     def _all_events(self):
@@ -344,7 +348,7 @@ class PaperCandidateExecutor:
         # override remains available only to paper-core tests without an operator
         # approval authority.
         timestamp = (
-            datetime.now(timezone.utc)
+            self._clock()
             if self.approval_authority is not None
             else (at or datetime.now(timezone.utc))
         )
