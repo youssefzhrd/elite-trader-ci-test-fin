@@ -1547,3 +1547,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Combined with handoff negative-expectancy fix (a4d6c806369f0c96a18f60d2b9df258f99440508) and regressions (3192b904053d0c1ae424f3053670d848cbfdd962), the dashboard no longer advertises candidates as eligible when the executor would reject them for these audited gates.
 - API remains read-only; operator approval remains required. No real orders, network exposure, TLS, pairing, or frontend implementation enabled.
 - Next: audit handoff preflight for event ID/idempotency, book freshness and stop/market bounds; then freeze/document the versioned read-only UI contract before frontend implementation.
+
+
+## 2026-12-14 follow-up — handoff preflight idempotency and live journal refresh
+- Handoff review found that successful executions were idempotent on retry, but preflight rejections were journaled under paper-preflight:{event_id} while retry lookup searched only paper-result:{event_id}. Repeating the same blocked request could therefore collide with the existing journal event instead of returning an already-journaled result.
+- _existing_result now recognizes both durable result IDs and preflight-block IDs, preserving candidate ownership checks and preventing duplicate journal writes on preflight retry.
+- PaperCandidateExecutor now refreshes unresolved PAPER_EXECUTION_REQUEST events from the durable journal before every handoff, rather than relying only on the pending set captured at construction. Journal read failures fail closed before the engine is called.
+- Added regressions for preflight rejection retry idempotency and for an unresolved request appended after executor construction; both assert no ledger position is opened.
+- Implementation commits: ecdc0907c5163bda52bf4b86b056a4f3eab601b3 and ab1fb8d308fcf7fcc4977c12c45b3f852f3e4ab2.
+- Test commits: 98096641d6de2226fd23ceb823d8b54d9bd2e954 and c5c775a5ece240b9e14ef3ace66dbe51f41bd33f.
+- Push run 49194972988 and PR run 49194978134 both passed Python 3.12 and 3.15: 522 tests per runtime and 25/25 concurrency stress repetitions in all four jobs. Both new handoff regressions passed on all four jobs.
+- Note: the per-instance pending set is refreshed from durable journal state before each call. This narrows stale-state windows but is not a cross-process atomic lease; multi-process handoff serialization remains an open concurrency-hardening item.
+- Next: implement/verify a process-wide handoff serialization boundary or durable journal lease, and audit order-book freshness/engine rejection semantics against the dashboard's preflight-only eligibility indicator.
