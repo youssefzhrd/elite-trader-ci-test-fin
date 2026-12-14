@@ -164,6 +164,11 @@ class OperatorHostSecurity:
             )
         )):
             raise OperatorHostSecurityError("snapshot candidate does not match the pipeline evaluation")
+        # Re-read the trusted host clock after snapshot-provider work so a
+        # slow provider cannot make an expired dashboard appear current.
+        now_ms = self._now_ms()
+        if now_ms < snapshot.generated_at_ms or now_ms - snapshot.generated_at_ms > 60_000:
+            raise OperatorHostSecurityError("dashboard snapshot is stale or future-dated")
         return self.sessions.issue_approval_challenge(
             session_token, claims, now_ms=now_ms, ttl_ms=ttl_ms,
         )
