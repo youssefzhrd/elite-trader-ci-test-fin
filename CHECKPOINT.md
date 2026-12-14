@@ -1371,3 +1371,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49190838003`: Python 3.12 and 3.15 both discovered and passed all 495 tests and 25/25 concurrency repetitions.
 - This confirms 495 is the currently discovered test count in the mirror, and the CI command now auto-discovers future matching test modules. The historic 542 count remains unsubstantiated in this repository.
 - Next: inspect API field provenance and health freshness behavior, then define consumer contract tests for stale/missing/failed data before the first frontend screen.
+
+
+## 2026-12-14 follow-up — validate health timestamp serialization
+- Added a regression proving timezone-aware health timestamps serialize to ISO-8601 and naive datetimes fail closed with `DashboardSerializationError`.
+- Test commit: `7655909096ff3b01573d26d77b462562f32e1564`.
+- Push run `49190950193`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
+- PR run `49190955550`: Python 3.12 and 3.15 both passed all 496 tests and 25/25 concurrency repetitions.
+- API contract checks now cover stable v1 field allowlists with a populated position, credential/unknown-health-field exclusion, non-finite values, and timezone-aware timestamp serialization.
+- Next: review dashboard source timestamps and stale-data semantics end-to-end; ensure the UI contract can distinguish stale, unavailable, incomplete, and healthy data without inferring health from a single status string.
