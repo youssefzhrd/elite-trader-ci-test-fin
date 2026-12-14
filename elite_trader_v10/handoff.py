@@ -203,6 +203,12 @@ class PaperCandidateExecutor:
             ) from exc
         if existing_result is not None:
             return existing_result
+        try:
+            engine.ledger.verify_integrity()
+        except Exception:
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "LEDGER_INTEGRITY_FAILED"
+            )
 
         record = next(
             (item for item in pipeline_result.candidate_batch.records
