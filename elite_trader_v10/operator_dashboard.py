@@ -177,8 +177,8 @@ class OperatorDashboardBuilder:
         except Exception:
             ledger_integrity = False
         try:
-            journal_integrity = bool(self.journal.verify_integrity())
-            events = self.journal.tail(limit=10)
+            events = self.journal.verified_tail(limit=10)
+            journal_integrity = True
         except Exception:
             journal_integrity = False
             events = ()
