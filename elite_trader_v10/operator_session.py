@@ -167,6 +167,33 @@ class OperatorSessionManager:
         session = self.require_session(token, now_ms=now_ms)
         return session.principal_id, session.session_id
 
+    def validate_identity(self, principal_id: str, session_id: str, *, now_ms: int) -> bool:
+        """Revalidate a bound executor session immediately before approval consumption."""
+        now = self._now(now_ms)
+        if not isinstance(principal_id, str) or not isinstance(session_id, str):
+            return False
+        with self._lock:
+            for key, session in tuple(self._sessions.items()):
+                if session.principal_id != principal_id or session.session_id != session_id:
+                    continue
+                if (
+                    now < session.last_activity_at_ms
+                    or now > session.expires_at_ms
+                    or now - session.last_activity_at_ms > self._idle_ttl_ms
+                ):
+                    self._sessions.pop(key, None)
+                    return False
+                self._sessions[key] = OperatorSession(
+                    principal_id=session.principal_id, session_id=session.session_id,
+                    created_at_ms=session.created_at_ms, expires_at_ms=session.expires_at_ms,
+                    last_activity_at_ms=now,
+                )
+                return True
+        return False
+
+    def invalidate_all_sessions(self) -> None:
+        with self._lock:
+            self._sessions.clear()
     def close(self) -> None:
         with self._lock:
             self._sessions.clear()
