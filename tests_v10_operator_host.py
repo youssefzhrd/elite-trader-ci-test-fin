@@ -26,7 +26,8 @@ class OperatorHostSecurityTests(unittest.TestCase):
                     allow_unvalidated_paper=True,
                     generated_at_ms=1_800_000_000_000,
                 )
-                provider = lambda: (snapshot, fixture.pipeline_result)
+                current = {"snapshot": snapshot, "pipeline": fixture.pipeline_result}
+                provider = lambda: (current["snapshot"], current["pipeline"])
                 host = OperatorHostSecurity.create_windows(
                     Path(directory) / "EliteTrader", snapshot_context_provider=provider,
                 )
@@ -63,6 +64,11 @@ class OperatorHostSecurityTests(unittest.TestCase):
                     self.assertEqual(executor.principal_id, principal)
                     self.assertEqual(executor.session_id, session)
                     self.assertTrue(executor.approval_snapshot_validator(
+                        snapshot.snapshot_id, fixture.pipeline_result, candidate.candidate_id,
+                        now_ms=1_800_000_000_005,
+                    ))
+                    current["snapshot"] = replace(snapshot, snapshot_id="refreshed-snapshot-id")
+                    self.assertFalse(executor.approval_snapshot_validator(
                         snapshot.snapshot_id, fixture.pipeline_result, candidate.candidate_id,
                         now_ms=1_800_000_000_005,
                     ))
