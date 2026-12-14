@@ -46,6 +46,7 @@ class PaperCandidateExecutor:
         principal_id: Optional[str] = None,
         session_id: Optional[str] = None,
         approval_session_validator: Optional[Callable[..., bool]] = None,
+        approval_session_guard: Optional[Callable[..., Any]] = None,
         approval_snapshot_validator: Optional[Callable[..., bool]] = None,
         clock: Optional[Callable[[], datetime]] = None,
     ) -> None:
@@ -60,12 +61,13 @@ class PaperCandidateExecutor:
         if approval_authority is not None and (
             not isinstance(principal_id, str) or not principal_id.strip()
             or not isinstance(session_id, str) or not session_id.strip()
-            or not callable(approval_session_validator)
+            or not (callable(approval_session_validator) or callable(approval_session_guard))
             or not callable(approval_snapshot_validator)
         ):
-            raise ValueError("authenticated principal, session, and live session validator are required with approval authority")
+            raise ValueError("authenticated principal, session, and live session guard or validator are required with approval authority")
         if approval_authority is None and (
-            approval_session_validator is not None or approval_snapshot_validator is not None
+            approval_session_validator is not None or approval_session_guard is not None
+            or approval_snapshot_validator is not None
         ):
             raise ValueError("approval validators require an approval authority")
         if clock is not None and not callable(clock):
@@ -76,6 +78,7 @@ class PaperCandidateExecutor:
         self.principal_id = principal_id
         self.session_id = session_id
         self.approval_session_validator = approval_session_validator
+        self.approval_session_guard = approval_session_guard
         self.approval_snapshot_validator = approval_snapshot_validator
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._pending_engine_event_ids = self._find_pending_requests()
@@ -409,17 +412,6 @@ class PaperCandidateExecutor:
                 pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_SNAPSHOT_STALE_OR_CHANGED"
             )
         try:
-            session_is_active = self.approval_session_validator(
-                self.principal_id, self.session_id,
-                now_ms=int(timestamp.timestamp() * 1000),
-            )
-        except Exception:
-            session_is_active = False
-        if not session_is_active:
-            return self._record_preflight_block(
-                pipeline_result, candidate_id, event_id, "OPERATOR_SESSION_EXPIRED_OR_REVOKED"
-            )
-        try:
             approval_claims = self.build_approval_claims(
                 pipeline_result, candidate_id, snapshot_id=snapshot_id,
                 event_id=event_id, position_id=position_id,
@@ -441,12 +433,34 @@ class PaperCandidateExecutor:
                      "snapshot_id": snapshot_id.strip(),
                      "approval_consumption_event_id": approval_consumption.event_id},
         )
-        try:
+        def commit_approval_and_request():
             self.journal.append_batch((approval_consumption, request))
+
+        try:
+            if self.approval_session_guard is not None:
+                session_is_active, _ = self.approval_session_guard(
+                    self.principal_id, self.session_id,
+                    now_ms=int(timestamp.timestamp() * 1000),
+                    action=commit_approval_and_request,
+                )
+            else:
+                try:
+                    session_is_active = self.approval_session_validator(
+                        self.principal_id, self.session_id,
+                        now_ms=int(timestamp.timestamp() * 1000),
+                    )
+                except Exception:
+                    session_is_active = False
+                if session_is_active:
+                    commit_approval_and_request()
         except Exception as exc:
             raise PaperHandoffJournalError(
                 "approval consumption and paper request were not atomically journaled; engine was not called"
             ) from exc
+        if not session_is_active:
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "OPERATOR_SESSION_EXPIRED_OR_REVOKED"
+            )
         self._pending_engine_event_ids.add(event_id)
 
         try:
