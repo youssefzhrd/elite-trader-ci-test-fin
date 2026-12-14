@@ -90,6 +90,22 @@ class OperatorSessionManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(OperatorSessionError, "clock moved backwards"):
             self.manager.require_session(token, now_ms=self.now - 1)
 
+    def test_live_identity_validation_tracks_logout_and_expiry(self):
+        token = self._login()
+        principal, session = self.manager.approval_identity(token, now_ms=self.now + 1)
+        self.assertTrue(self.manager.validate_identity(principal, session, now_ms=self.now + 2))
+        self.manager.logout(token)
+        self.assertFalse(self.manager.validate_identity(principal, session, now_ms=self.now + 3))
+
+    def test_invalidate_all_sessions_revokes_every_identity(self):
+        first = self._login()
+        second = self._login()
+        first_identity = self.manager.approval_identity(first, now_ms=self.now + 1)
+        second_identity = self.manager.approval_identity(second, now_ms=self.now + 2)
+        self.manager.invalidate_all_sessions()
+        self.assertFalse(self.manager.validate_identity(*first_identity, now_ms=self.now + 3))
+        self.assertFalse(self.manager.validate_identity(*second_identity, now_ms=self.now + 3))
+
     def test_credential_verifier_exception_does_not_authenticate(self):
         broken = OperatorSessionManager(
             lambda username, password: (_ for _ in ()).throw(RuntimeError("secret backend detail")),
