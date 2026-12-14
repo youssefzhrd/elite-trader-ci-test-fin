@@ -77,6 +77,15 @@ class OperatorHttpServerTests(unittest.TestCase):
         with self._server() as server:
             with urlopen(f"http://127.0.0.1:{server.address[1]}/healthz", timeout=2) as response:
                 self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers["X-Frame-Options"], "DENY")
+                self.assertEqual(
+                    response.headers["Content-Security-Policy"],
+                    "default-src 'none'; frame-ancestors 'none'",
+                )
+                self.assertEqual(
+                    response.headers["Cross-Origin-Resource-Policy"], "same-origin"
+                )
+                self.assertEqual(response.headers["Connection"], "close")
                 body = json.loads(response.read())
         self.assertEqual(body, {"status": "ok", "paper_only": True})
 
