@@ -951,6 +951,35 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(recovered[0]["status"], "LEDGER_EVENT_FOUND")
         self.assertFalse(self.executor.reconciliation_required)
 
+    def test_executor_blocks_orphan_ledger_event_without_journal_request(self):
+        event_id = "orphan-ledger-event-without-request"
+        self.ledger.record_position_open(
+            event_id=event_id,
+            position_id="orphan-ledger-position",
+            symbol="BTCUSDT", side="LONG", qty="0.01",
+            entry_price="115", entry_fee="0", stop_price="110",
+            occurred_at=self.cycle.created_at.isoformat(),
+        )
+        before = len(self.journal.read())
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id=event_id,
+            position_id="orphan-ledger-position",
+            requested_notional="20",
+            allow_unvalidated_paper=True,
+            at=self.cycle.created_at,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(
+            result.reason, "LEDGER_EVENT_EXISTS_WITHOUT_PENDING_JOURNAL_REQUEST",
+        )
+        new_events = self.journal.read()[before:]
+        self.assertFalse(any(
+            event.event_type == "PAPER_EXECUTION_REQUEST"
+            and event.payload.get("engine_event_id") == event_id
+            for event in new_events
+        ))
+
     def test_engine_pre_execution_fence_rejects_non_boolean_result(self):
         with self.assertRaisesRegex(ValueError, "must return a boolean"):
             self.engine.open_position(
