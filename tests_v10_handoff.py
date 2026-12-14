@@ -609,6 +609,50 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(self.journal.verify_integrity())
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_engine_exception_with_failed_result_write_survives_restart(self):
+        original_append = self.journal.append
+
+        def fail_result_append(item):
+            if item.event_id == "paper-result:engine-exception-recovery":
+                raise OSError("injected result journal outage")
+            return original_append(item)
+
+        self.journal.append = fail_result_append
+        self.engine.open_position = lambda **kwargs: (_ for _ in ()).throw(
+            RuntimeError("injected engine exception before ledger mutation")
+        )
+
+        with self.assertRaisesRegex(
+            PaperHandoffJournalError,
+            "engine exception could not be durably journaled",
+        ):
+            self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="engine-exception-recovery",
+                position_id="engine-exception-position",
+                requested_notional="20",
+                allow_unvalidated_paper=True,
+                at=self.cycle.created_at,
+            )
+
+        self.assertTrue(self.executor.reconciliation_required)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+        self.journal.append = original_append
+
+        recovered = PaperCandidateExecutor(self.journal)
+        self.assertTrue(recovered.reconciliation_required)
+        outcomes = recovered.reconcile_pending(self.engine)
+        self.assertEqual(len(outcomes), 1)
+        self.assertEqual(outcomes[0]["status"], "NO_LEDGER_EVENT")
+        self.assertFalse(recovered.reconciliation_required)
+        result_events = [
+            event for event in self.journal.read()
+            if event.event_id == "paper-result:engine-exception-recovery"
+        ]
+        self.assertEqual(len(result_events), 1)
+        self.assertTrue(self.journal.verify_integrity())
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
