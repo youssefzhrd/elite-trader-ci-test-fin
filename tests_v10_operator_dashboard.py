@@ -189,7 +189,7 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
             ))
         snapshot = OperatorDashboardBuilder(self.ledger, self.journal).build(
             pipeline_result=self.pipeline_result,
-            generated_at_ms=1800000000010,
+            generated_at_ms=1800000001000,
         )
         self.assertEqual(
             [event.sequence for event in snapshot.recent_events],
