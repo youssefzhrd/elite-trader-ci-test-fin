@@ -22,6 +22,36 @@ class DecisionJournalTests(unittest.TestCase):
         self.journal.close()
         self.temp.cleanup()
 
+    def test_durable_lease_is_atomic_across_journal_connections(self):
+        other = DecisionJournal(self.path)
+        now_ms = 1800000000000
+        try:
+            self.assertTrue(self.journal.acquire_lease(
+                "paper-handoff", "owner-a", now_ms=now_ms, ttl_ms=30000
+            ))
+            self.assertFalse(other.acquire_lease(
+                "paper-handoff", "owner-b", now_ms=now_ms, ttl_ms=30000
+            ))
+            self.assertFalse(other.release_lease("paper-handoff", "owner-b"))
+            self.assertTrue(other.release_lease("paper-handoff", "owner-a"))
+            self.assertTrue(other.acquire_lease(
+                "paper-handoff", "owner-b", now_ms=now_ms, ttl_ms=30000
+            ))
+            self.assertTrue(other.release_lease("paper-handoff", "owner-b"))
+        finally:
+            other.close()
+
+    def test_expired_durable_lease_can_be_reclaimed_by_another_owner(self):
+        now_ms = 1800000000000
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "expired-owner", now_ms=now_ms, ttl_ms=1000
+        ))
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "recovery-owner", now_ms=now_ms + 1000, ttl_ms=1000
+        ))
+        self.assertFalse(self.journal.release_lease("paper-handoff", "expired-owner"))
+        self.assertTrue(self.journal.release_lease("paper-handoff", "recovery-owner"))
+
     def test_append_and_verify_hash_chain(self):
         first = self.journal.append(JournalAppend(
             "scan-1", "SCAN_CYCLE", {"cycle": "c1", "equity": Decimal("100.25")}, 1000
