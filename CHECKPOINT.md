@@ -1706,3 +1706,10 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Test commit: `4a7c5a24f3a9034b43aae97facefc9826eceb8dc`.
 - CI run `49198049469` completed successfully: Python 3.12 and 3.15 each passed **537/537 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
 - Next: continue restart/reconciliation fault injection, especially journal recovery after a crash between request, ledger commit, and result publication; maintain exact request-to-ledger identity validation and idempotent replay.
+
+
+## 2026-12-14 — verified final checkpoint head after restart-recovery test
+- Final checkpoint head before this entry: `4cee02ffe39c1818b9942a1295829eebc1fb7c63`.
+- Workflow run `49198143607` completed successfully on Python 3.12 and 3.15: each passed **537/537 unit tests**, compile checks, and **25/25** concurrency stress repetitions.
+- The latest added recovery regression is `test_restart_reconciles_durable_engine_event_once` (commit `4a7c5a24f3a9034b43aae97facefc9826eceb8dc`).
+- No merge or deployment. PR #7 remains draft. Continue from the latest feature-branch head; do not switch to the main/private repository.
