@@ -1259,3 +1259,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI logs confirm the tested archive is the test commit `e38a2d9b6eaa7270841fdb5498fe41ae8c68c930`; the subsequent checkpoint-only commit does not change runtime/test code.
 - The implementation fix is verified for the tested cases. Scope remains isolated paper-core; desktop/mobile frontend, secure LAN transport, packaging, and device verification remain unimplemented milestones.
 - Next: continue the operator-boundary audit and document a secure, authenticated home-Wi-Fi transport design before any non-loopback binding is considered. Keep the current loopback-only restriction until TLS/pairing, authorization, revocation, and request fencing have dedicated tests.
+
+
+## 2026-12-14 continuation — resume at failed Python 3.15 CI job
+- Re-opened the latest conversation state and re-read this checkpoint, PR #7, workflow definition, and run `49189101094` rather than relying on the prior chat summary.
+- Confirmed the latest run was NOT green: Python 3.12 passed; Python 3.15 failed one of 490 tests:
+  `tests_v10_engine.PaperTradingEngineTests.test_execution_health_flags_position_above_single_order_maximum`.
+- Root cause: the test passed `now=self.now` (captured in setUp) to `execution_health`, but its symbol-rule fixture used a later `datetime.now()`. The fixture therefore appeared future-dated relative to the injected test clock and correctly triggered `SYMBOL_RULES_TIMESTAMP_IN_FUTURE` instead of the expected quantity diagnostic. This is a test-clock mismatch, not a reason to weaken the production freshness guard.
+- Fix commit: `baac6e4a6f83e73e8d3ecbb7608280eaa230b45c`; file: `tests_v10_engine.py`; changed only that fixture's `fetched_at` to `self.now - timedelta(milliseconds=100)`.
+- Validation for this fix is pending new push/PR CI runs; no pass is claimed yet.
+- Test-count reconciliation: the workflow explicitly selects 23 named test modules and the most recent run reports 490 executed unittest cases. The checkpoint does not substantiate a 542-case total. Treat 542 as an unverified broader-suite count until the full repository test inventory is enumerated; do not call 490 the complete project test inventory.
+- Next: inspect the new Python 3.12/3.15 results and stress loop. Then reconcile the reported 542 by enumerating every test module/file in the repo and compare that inventory with the 23 CI-selected modules; expand CI only after determining which excluded tests are intended and safe for this isolated paper-core workflow.
+- Safety unchanged: work only on this feature branch and keep PR #7 draft; no main edits, merge, deploy, credentials, live orders, or changes to the independent RiskGovernor/no-live-orders guard. HTTP remains loopback-only pending independently tested auth/TLS/pairing/revocation.
