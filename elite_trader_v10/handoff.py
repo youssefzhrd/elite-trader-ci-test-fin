@@ -136,6 +136,14 @@ class PaperCandidateExecutor:
             raise ValueError("position_id must be non-empty")
         if not isinstance(allow_unvalidated_paper, bool):
             raise ValueError("allow_unvalidated_paper must be boolean")
+        # Refresh durable state on every handoff; another executor instance may
+        # have journaled an unresolved request since this instance was created.
+        try:
+            self._pending_engine_event_ids = self._find_pending_requests()
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "decision journal is unavailable; candidate handoff is blocked"
+            ) from exc
         if self._pending_engine_event_ids:
             return self._result(
                 candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED", None,
