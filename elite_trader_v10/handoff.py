@@ -572,6 +572,35 @@ class PaperCandidateExecutor:
         return self._result(candidate_id, False, reason, None, "COMPLETE", (journal_id,))
 
     def reconcile_pending(self, engine: PaperTradingEngine) -> tuple[Mapping[str, Any], ...]:
+        """Serialize startup recovery with every paper handoff using the same DB lease."""
+        if not isinstance(engine, PaperTradingEngine):
+            raise TypeError("engine must be the independent PaperTradingEngine")
+        owner = uuid.uuid4().hex
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        try:
+            acquired = self.journal.acquire_lease(
+                "paper-handoff", owner, now_ms=now_ms, ttl_ms=300000,
+            )
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "decision journal is unavailable; pending handoffs cannot be reconciled"
+            ) from exc
+        if not acquired:
+            raise PaperHandoffJournalError(
+                "another paper handoff or reconciliation is active; recovery is blocked"
+            )
+        try:
+            return self._reconcile_pending_locked(engine)
+        finally:
+            try:
+                self.journal.release_lease("paper-handoff", owner)
+            except Exception:
+                # The lease expires if release cannot be persisted.
+                pass
+
+    def _reconcile_pending_locked(
+        self, engine: PaperTradingEngine
+    ) -> tuple[Mapping[str, Any], ...]:
         if not isinstance(engine, PaperTradingEngine):
             raise TypeError("engine must be the independent PaperTradingEngine")
         try:
