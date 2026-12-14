@@ -89,6 +89,21 @@ class OperatorHostSecurity:
             raise OperatorHostSecurityError("a server-built dashboard snapshot is required")
         if not isinstance(pipeline_result, DecisionPipelineResult):
             raise OperatorHostSecurityError("a current decision pipeline result is required")
+        if not callable(self.snapshot_context_provider):
+            raise OperatorHostSecurityError("trusted current snapshot provider is unavailable")
+        try:
+            current_snapshot, current_pipeline = self.snapshot_context_provider()
+        except Exception as exc:
+            raise OperatorHostSecurityError("current operator snapshot is unavailable") from exc
+        if (
+            not isinstance(current_snapshot, OperatorDashboardSnapshot)
+            or not isinstance(current_pipeline, DecisionPipelineResult)
+            or current_snapshot.snapshot_id != snapshot.snapshot_id
+            or current_pipeline.scan_cycle_id != pipeline_result.scan_cycle_id
+        ):
+            raise OperatorHostSecurityError("approval snapshot is no longer current")
+        snapshot = current_snapshot
+        pipeline_result = current_pipeline
         if (
             isinstance(now_ms, bool) or not isinstance(now_ms, int)
             or now_ms < snapshot.generated_at_ms
