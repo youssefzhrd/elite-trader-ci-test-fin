@@ -184,10 +184,11 @@ class PaperCandidateExecutor:
         # Refresh durable state on every handoff; another executor instance may
         # have journaled an unresolved request since this instance was created.
         try:
+            self.journal.verify_integrity()
             self._pending_engine_event_ids = self._find_pending_requests()
         except Exception as exc:
             raise PaperHandoffJournalError(
-                "decision journal is unavailable; candidate handoff is blocked"
+                "decision journal is unavailable or invalid; candidate handoff is blocked"
             ) from exc
         if self._pending_engine_event_ids:
             return self._result(
