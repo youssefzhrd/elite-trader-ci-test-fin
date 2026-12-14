@@ -156,13 +156,63 @@ class OperatorHostSecurity:
         self, journal: DecisionJournal, session_token: str, *, now_ms: int,
         lifecycle_manager: Optional[StrategyLifecycleManager] = None,
     ) -> PaperCandidateExecutor:
+        if not callable(self.snapshot_context_provider):
+            raise OperatorHostSecurityError("trusted current snapshot provider is unavailable")
         principal_id, session_id = self.sessions.approval_identity(
             session_token, now_ms=now_ms,
         )
+        def validate_snapshot(snapshot_id, pipeline_result, candidate_id, *, now_ms):
+            try:
+                current_snapshot, current_pipeline = self.snapshot_context_provider()
+                if (
+                    not isinstance(current_snapshot, OperatorDashboardSnapshot)
+                    or not isinstance(current_pipeline, DecisionPipelineResult)
+                    or current_snapshot.snapshot_id != snapshot_id
+                    or current_pipeline.scan_cycle_id != pipeline_result.scan_cycle_id
+                    or now_ms < current_snapshot.generated_at_ms
+                    or now_ms - current_snapshot.generated_at_ms > 60_000
+                ):
+                    return False
+                health = current_snapshot.health
+                if not (
+                    health.paper_only is True and health.live_trading_enabled is False
+                    and health.ledger_integrity is True and health.journal_integrity is True
+                    and health.accounting_complete is True and not health.missing_mark_symbols
+                    and health.reconciliation_required is False
+                    and health.paper_execution_enabled is True
+                    and health.operator_approval_required is True
+                ):
+                    return False
+                candidate = next(
+                    (item for item in current_snapshot.candidates
+                     if item.candidate_id == candidate_id), None,
+                )
+                record = next(
+                    (item for item in current_pipeline.candidate_batch.records
+                     if item.candidate_id == candidate_id and item.disposition == "SELECTED"),
+                    None,
+                )
+                if candidate is None or record is None or candidate.can_submit_paper is not True:
+                    return False
+                evaluation = next(
+                    (item for item in current_pipeline.evaluations
+                     if item.evaluation_id == record.evaluation_id), None,
+                )
+                return bool(
+                    evaluation is not None and candidate.evaluation_id == evaluation.evaluation_id
+                    and candidate.strategy_id == evaluation.strategy_id == record.strategy_id
+                    and candidate.symbol == record.symbol
+                    and candidate.timeframe == record.timeframe
+                    and candidate.direction == evaluation.direction
+                )
+            except Exception:
+                return False
+
         return PaperCandidateExecutor(
             journal, lifecycle_manager, approval_authority=self.authority,
             principal_id=principal_id, session_id=session_id,
             approval_session_validator=self.sessions.validate_identity,
+            approval_snapshot_validator=validate_snapshot,
         )
 
     def replace_password(
