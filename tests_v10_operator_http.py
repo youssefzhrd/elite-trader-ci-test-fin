@@ -134,7 +134,7 @@ class OperatorHttpServerTests(unittest.TestCase):
         try:
             def broken_integrity():
                 raise RuntimeError("journal unavailable")
-            fixture.journal.verify_integrity = broken_integrity
+            fixture.journal.verified_tail = broken_integrity
             snapshot = fixture.builder.build(
                 pipeline_result=fixture.pipeline_result,
                 generated_at_ms=1800000000202,
