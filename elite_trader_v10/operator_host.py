@@ -29,14 +29,20 @@ class OperatorHostSecurity:
     def __init__(
         self, data_dir: str | Path, authority: OperatorApprovalAuthority,
         credentials: OperatorCredentialStore, sessions: OperatorSessionManager,
+        snapshot_context_provider=None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.authority = authority
         self.credentials = credentials
+        if snapshot_context_provider is not None and not callable(snapshot_context_provider):
+            raise TypeError("snapshot_context_provider must be callable")
         self.sessions = sessions
+        self.snapshot_context_provider = snapshot_context_provider
 
     @classmethod
-    def create_windows(cls, data_dir: str | Path) -> "OperatorHostSecurity":
+    def create_windows(
+        cls, data_dir: str | Path, *, snapshot_context_provider=None,
+    ) -> "OperatorHostSecurity":
         root = Path(data_dir).expanduser().absolute()
         root.mkdir(parents=True, exist_ok=True)
         key_path = root / "operator-approval.dpapi"
@@ -55,7 +61,7 @@ class OperatorHostSecurity:
                 "operator credential integrity validation failed; refusing startup"
             ) from exc
         sessions = OperatorSessionManager(credentials.verify, authority)
-        return cls(root, authority, credentials, sessions)
+        return cls(root, authority, credentials, sessions, snapshot_context_provider)
 
     @property
     def first_run_required(self) -> bool:
