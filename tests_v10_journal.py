@@ -1,5 +1,6 @@
 """Tests for the append-only hash-chained decision journal."""
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -105,6 +106,45 @@ class DecisionJournalTests(unittest.TestCase):
         self.assertEqual(
             [event.event_id for event in events],
             ["verified-tail-3", "verified-tail-4"],
+        )
+
+    def test_verified_tail_is_stable_when_writer_appends_after_read(self):
+        self.journal.append(JournalAppend(
+            "verified-tail-before", "SYSTEM_ERROR", {"state": "before"}, 3000
+        ))
+        writer = DecisionJournal(self.path)
+        rows_verified = threading.Event()
+        release_tail = threading.Event()
+        original_verify_rows = self.journal._verify_rows
+
+        def pause_after_verification(rows):
+            original_verify_rows(rows)
+            rows_verified.set()
+            if not release_tail.wait(timeout=5):
+                raise RuntimeError("timed out waiting to release verified tail")
+
+        self.journal._verify_rows = pause_after_verification
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(self.journal.verified_tail, limit=10)
+                self.assertTrue(rows_verified.wait(timeout=5))
+                writer.append(JournalAppend(
+                    "verified-tail-after", "SYSTEM_ERROR", {"state": "after"}, 3001
+                ))
+                release_tail.set()
+                first_view = future.result(timeout=5)
+        finally:
+            release_tail.set()
+            self.journal._verify_rows = original_verify_rows
+            writer.close()
+
+        self.assertEqual(
+            [event.event_id for event in first_view],
+            ["verified-tail-before"],
+        )
+        self.assertEqual(
+            [event.event_id for event in self.journal.verified_tail(limit=10)],
+            ["verified-tail-before", "verified-tail-after"],
         )
 
     def test_tail_rejects_invalid_limits(self):
