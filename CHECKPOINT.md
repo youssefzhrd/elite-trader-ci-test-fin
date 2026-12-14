@@ -1323,3 +1323,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - **Frontend — iPhone:** not implemented. No iOS client, local pairing, secure home-Wi-Fi transport, QR install/distribution, or iPhone verification exists.
 - **Integration/release:** no complete app package, end-to-end desktop/iPhone acceptance suite, or release artifact exists. Do not calculate a single overall completion percentage from the isolated test mirror; it would materially overstate product readiness.
 - Next: keep auditing the local HTTP boundary; then define the secure pairing/session/transport contract and build frontends in a product repository rather than turning this isolated CI mirror into a release app.
+
+
+## 2026-12-14 design advance — secure home-Wi-Fi operator access
+- Added `docs/OPERATOR_LAN_SECURITY_DESIGN.md` (commit `69a68a5194211669a97eb09ca53d1806f75ceab7`) defining a proposed secure same-home-Wi-Fi model without enabling LAN access.
+- Design covers local-confirmed single-use 256-bit pairing bootstrap, short pairing expiry, TLS certificate/public-key pinning in QR, per-device revocable read-only tokens, no cloud relay/port-forwarding, exact Host/Origin validation, rate limits, audit redaction, network-interface safety, and a mandatory negative/security test matrix.
+- The first iPhone phase is deliberately read-only. No mobile order actions, emergency reset, risk-policy changes, or strategy promotions are exposed.
+- This is a design specification only; none of its pairing, TLS, device-token, or LAN functionality is implemented. The current HTTP server remains IPv4-loopback-only and unauthenticated. Do not expose it to the home network.
+- Next: keep the implementation loopback-only; review the design against Windows/iOS platform constraints, then implement pairing/TLS in a separate focused unit with negative tests before any LAN binding.
