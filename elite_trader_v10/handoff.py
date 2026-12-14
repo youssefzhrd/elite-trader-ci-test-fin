@@ -693,8 +693,30 @@ class PaperCandidateExecutor:
                 raise PaperHandoffJournalError(
                     "pending execution request has a non-canonical event identity"
                 )
+            request_ledger_identity = request.payload.get("ledger_identity")
+            request_ledger_head = request.payload.get("ledger_head_hash")
+            if request_ledger_identity != engine.ledger.ledger_identity:
+                raise PaperHandoffJournalError(
+                    "pending request belongs to a different or unbound accounting ledger"
+                )
+            if (
+                not isinstance(request_ledger_head, str)
+                or len(request_ledger_head) != 64
+                or any(character not in "0123456789abcdef" for character in request_ledger_head)
+            ):
+                raise PaperHandoffJournalError(
+                    "pending request has an invalid ledger-head binding"
+                )
 
             ledger_event = engine.ledger.get_event(engine_event_id)
+            if ledger_event is None and engine.ledger.latest_event_hash != request_ledger_head:
+                raise PaperHandoffJournalError(
+                    "ledger changed after the pending request without its matching engine event"
+                )
+            if ledger_event is not None and ledger_event.get("prev_hash") != request_ledger_head:
+                raise PaperHandoffJournalError(
+                    "ledger event does not extend the ledger head recorded by the pending request"
+                )
             if ledger_event is not None:
                 ledger_payload = ledger_event.get("payload", {})
                 expected_identity = {
