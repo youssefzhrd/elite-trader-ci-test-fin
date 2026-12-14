@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 import uuid
 
 from .execution import OrderBookSnapshot
@@ -45,6 +45,7 @@ class PaperCandidateExecutor:
         approval_authority: Optional[OperatorApprovalAuthority] = None,
         principal_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        approval_session_validator: Optional[Callable[[str, str, int], bool]] = None,
     ) -> None:
         if not isinstance(journal, DecisionJournal):
             raise TypeError("DecisionJournal is required")
@@ -57,13 +58,17 @@ class PaperCandidateExecutor:
         if approval_authority is not None and (
             not isinstance(principal_id, str) or not principal_id.strip()
             or not isinstance(session_id, str) or not session_id.strip()
+            or not callable(approval_session_validator)
         ):
-            raise ValueError("authenticated principal_id and session_id are required with approval authority")
+            raise ValueError("authenticated principal, session, and live session validator are required with approval authority")
+        if approval_authority is None and approval_session_validator is not None:
+            raise ValueError("approval_session_validator requires an approval authority")
         self.journal = journal
         self.lifecycle_manager = lifecycle_manager
         self.approval_authority = approval_authority
         self.principal_id = principal_id
         self.session_id = session_id
+        self.approval_session_validator = approval_session_validator
         self._pending_engine_event_ids = self._find_pending_requests()
 
     def _all_events(self):
@@ -374,6 +379,16 @@ class PaperCandidateExecutor:
         if not isinstance(snapshot_id, str) or not snapshot_id.strip():
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_SNAPSHOT_REQUIRED"
+            )
+        try:
+            session_is_active = self.approval_session_validator(
+                self.principal_id, self.session_id, int(timestamp.timestamp() * 1000)
+            )
+        except Exception:
+            session_is_active = False
+        if not session_is_active:
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "OPERATOR_SESSION_EXPIRED_OR_REVOKED"
             )
         try:
             approval_claims = self.build_approval_claims(
