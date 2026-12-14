@@ -87,4 +87,4 @@ class OperatorHostSecurity:
         self.sessions.invalidate_all_sessions()
 
     def close(self) -> None:
-        self.sessions.invalidate_all_sessions()
+        self.sessions.close()
