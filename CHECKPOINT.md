@@ -1417,3 +1417,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49191495830`: Python 3.12 and 3.15 both passed all 498 tests and 25/25 concurrency repetitions.
 - Frontend safety-gate documentation commit `7311ef6d18ebcb7742cd411409ac0cb044713448` passed push run `49191427855` and PR run `49191432258`.
 - Next: inspect full API data provenance and define consumer-side tests for stale market-data, incomplete accounting, journal failure, and reconciliation-required states through the HTTP route.
+
+
+## 2026-12-14 follow-up — HTTP consumer tests for degraded dashboard states
+- Added three end-to-end `GET /dashboard` tests:
+  - journal integrity failure remains visible and disables paper execution;
+  - missing mark data remains visible, suppresses equity, and reports the missing symbol;
+  - pending journal reconciliation remains visible and disables paper execution.
+- Test commit: `6348f0cbd9f647db97febb529c6400968f704e28`.
+- Push run `49191675740`: Python 3.12 and 3.15 both passed all 501 tests and 25/25 concurrency repetitions.
+- PR run `49191681725`: Python 3.12 and 3.15 both passed all 501 tests and 25/25 concurrency repetitions.
+- Combined with the ledger-integrity route test, the HTTP consumer contract now distinguishes readable-but-unhealthy diagnostics from healthy/eligible state and does not convert partial data into a green status.
+- Next: audit the dashboard projection's timestamp and integrity provenance under concurrent updates; then decide whether snapshot generation needs a consistent ledger/journal read boundary before the first frontend is implemented.
