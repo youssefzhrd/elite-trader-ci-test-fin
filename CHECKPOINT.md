@@ -1453,3 +1453,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Final push run `49192663824`: Python 3.12 and 3.15 both passed all 510 tests and 25/25 concurrency repetitions.
 - Final PR run `49192670371`: Python 3.12 and 3.15 both passed all 510 tests and 25/25 concurrency repetitions.
 - Next: inspect journal integrity/read-view behavior under a concurrent append, then perform a final API/security regression sweep before frontend implementation begins.
+
+
+## 2026-12-14 follow-up — concurrent journal append read-view regression
+- Added a deterministic two-connection test that pauses `verified_tail` after its single ordered query has been fetched and hash-verified, appends a new event from a second journal connection, then proves the in-flight result remains the earlier verified view and the next read includes the new event.
+- Test commit: `3816bc4afad47a0f5911d4371f3495a7d5788d07`.
+- Push run `49192816876`: Python 3.12 and 3.15 both passed all 511 tests and 25/25 concurrency repetitions.
+- PR run `49192821703`: Python 3.12 and 3.15 both passed all 511 tests and 25/25 concurrency repetitions.
+- The ledger snapshot read-view race and journal verified-tail append race now have deterministic two-connection coverage.
+- Next: complete a final review of the operator API contract and security headers, verify latest checkpoint-only CI, then move from backend boundary work to implementation planning in the actual product application repository. Do not mark the product frontend complete based on this mirror.
