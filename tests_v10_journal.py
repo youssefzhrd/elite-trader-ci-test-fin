@@ -89,6 +89,23 @@ class DecisionJournalTests(unittest.TestCase):
             "paper-handoff", "owner-a", now_ms=now_ms + 5501, ttl_ms=5000,
         ))
 
+    def test_lease_expiry_rejects_sqlite_integer_overflow(self):
+        max_i64 = (1 << 63) - 1
+        with self.assertRaises(JournalValidationError):
+            self.journal.acquire_lease(
+                "paper-handoff", "owner-a",
+                now_ms=max_i64, ttl_ms=1000,
+            )
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-a",
+            now_ms=max_i64 - 1000, ttl_ms=1000,
+        ))
+        with self.assertRaises(JournalValidationError):
+            self.journal.renew_lease(
+                "paper-handoff", "owner-a",
+                now_ms=max_i64, ttl_ms=1000,
+            )
+
     def test_expired_durable_lease_can_be_reclaimed_by_another_owner(self):
         now_ms = 1800000000000
         self.assertTrue(self.journal.acquire_lease(
