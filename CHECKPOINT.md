@@ -1271,3 +1271,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Test-count reconciliation: the workflow explicitly selects 23 named test modules and the most recent run reports 490 executed unittest cases. The checkpoint does not substantiate a 542-case total. Treat 542 as an unverified broader-suite count until the full repository test inventory is enumerated; do not call 490 the complete project test inventory.
 - Next: inspect the new Python 3.12/3.15 results and stress loop. Then reconcile the reported 542 by enumerating every test module/file in the repo and compare that inventory with the 23 CI-selected modules; expand CI only after determining which excluded tests are intended and safe for this isolated paper-core workflow.
 - Safety unchanged: work only on this feature branch and keep PR #7 draft; no main edits, merge, deploy, credentials, live orders, or changes to the independent RiskGovernor/no-live-orders guard. HTTP remains loopback-only pending independently tested auth/TLS/pairing/revocation.
+
+
+## 2026-12-14 follow-up — eliminate remaining wall-clock fixtures in engine tests
+- The first CI rerun after commit `baac6e4a6f83e73e8d3ecbb7608280eaa230b45c` exposed the same injected-clock mismatch in `test_entry_stop_price_must_obey_exchange_tick_size`: Python 3.15 expected `PRICE_TICK_SIZE_VIOLATION` but received `SYMBOL_RULES_TIMESTAMP_IN_FUTURE`.
+- Rather than patching one test at a time, audited all `fetched_at=datetime.now(...)` fixtures in `tests_v10_engine.py`. Replaced all 15 with timestamps derived from the test's injected `self.now` (100 ms or 50 ms earlier as appropriate), preserving production freshness enforcement and making fixtures deterministic.
+- Latest test-file commit: `374159b759039351a2a7ded8bc7b51ca15aed343`.
+- CI for this commit is pending; no pass is claimed.
+- Next: inspect both Python versions and the 25-run stress loop. If green, enumerate repository test modules and reconcile the user's separately reported 542-test total against the 490-case isolated paper-core suite.
