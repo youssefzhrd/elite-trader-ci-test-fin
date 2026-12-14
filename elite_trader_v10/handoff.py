@@ -233,6 +233,7 @@ class PaperCandidateExecutor:
                 approval_assertion=approval_assertion, snapshot_id=snapshot_id,
                 mark_prices=mark_prices, at=at,
                 allow_unvalidated_paper=allow_unvalidated_paper,
+                lease_owner=owner,
             )
         finally:
             try:
@@ -255,6 +256,7 @@ class PaperCandidateExecutor:
         mark_prices: Optional[Mapping[str, Any]] = None,
         at=None,
         allow_unvalidated_paper: bool = False,
+        lease_owner: str,
     ) -> PaperCandidateHandoffResult:
         if not isinstance(pipeline_result, DecisionPipelineResult):
             raise TypeError("pipeline_result must be a DecisionPipelineResult")
@@ -292,6 +294,8 @@ class PaperCandidateExecutor:
             return existing_result
         try:
             engine.ledger.verify_integrity()
+            ledger_identity = engine.ledger.ledger_identity
+            ledger_head_hash = engine.ledger.latest_event_hash
         except Exception:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "LEDGER_INTEGRITY_FAILED"
@@ -368,6 +372,8 @@ class PaperCandidateExecutor:
             occurred_at_ms=int(timestamp.timestamp() * 1000),
             payload={
                 "engine_event_id": event_id,
+                "ledger_identity": ledger_identity,
+                "ledger_head_hash": ledger_head_hash,
                 "position_id": position_id,
                 "candidate_id": candidate_id,
                 "evaluation_id": evaluation.evaluation_id,
@@ -463,19 +469,51 @@ class PaperCandidateExecutor:
             )
         self._pending_engine_event_ids.add(event_id)
 
+        engine_call_started = False
+        lease_lost = False
+        ledger_changed = False
         try:
-            engine_result = engine.open_position(
-                event_id=event_id,
-                position_id=position_id,
-                book=book,
-                side=evaluation.direction,
-                stop_price=evaluation.stop_price,
-                market_data_fresh=context.entry_eligible,
-                mark_prices=prices,
-                requested_notional=requested_notional,
-                at=timestamp,
-            )
+            with engine.ledger.atomic_write():
+                lease_is_active = self.journal.owns_lease(
+                    "paper-handoff", lease_owner,
+                    now_ms=int(datetime.now(timezone.utc).timestamp() * 1000),
+                )
+                if not lease_is_active:
+                    lease_lost = True
+                elif engine.ledger.latest_event_hash != ledger_head_hash:
+                    ledger_changed = True
+                else:
+                    engine_call_started = True
+                    engine_result = engine.open_position(
+                        event_id=event_id,
+                        position_id=position_id,
+                        book=book,
+                        side=evaluation.direction,
+                        stop_price=evaluation.stop_price,
+                        market_data_fresh=context.entry_eligible,
+                        mark_prices=prices,
+                        requested_notional=requested_notional,
+                        at=timestamp,
+                    )
         except Exception as exc:
+            if not engine_call_started:
+                raise PaperHandoffJournalError(
+                    "lease ownership or ledger head could not be verified; paper engine was not called"
+                ) from exc
+            try:
+                lease_still_owned = self.journal.owns_lease(
+                    "paper-handoff", lease_owner,
+                    now_ms=int(datetime.now(timezone.utc).timestamp() * 1000),
+                )
+                ledger_unchanged = engine.ledger.latest_event_hash == ledger_head_hash
+            except Exception:
+                lease_still_owned = False
+                ledger_unchanged = False
+            if not lease_still_owned or not ledger_unchanged:
+                return self._result(
+                    candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED",
+                    None, "RECONCILIATION_REQUIRED", (request_id,), True,
+                )
             result_payload = {
                 "engine_event_id": event_id,
                 "candidate_id": candidate_id,
@@ -485,7 +523,29 @@ class PaperCandidateExecutor:
             }
             self._append_result_or_latch(event_id, candidate_id, result_payload)
             self._pending_engine_event_ids.discard(event_id)
-            return self._result(candidate_id, False, "PAPER_ENGINE_EXCEPTION", None, "COMPLETE", (request_id, f"paper-result:{event_id}"))
+            return self._result(
+                candidate_id, False, "PAPER_ENGINE_EXCEPTION", None,
+                "COMPLETE", (request_id, f"paper-result:{event_id}"),
+            )
+
+        if lease_lost or ledger_changed:
+            return self._result(
+                candidate_id, False,
+                "PAPER_HANDOFF_LEASE_LOST" if lease_lost else "LEDGER_CHANGED_BEFORE_ENGINE",
+                None, "RECONCILIATION_REQUIRED", (request_id,), True,
+            )
+        try:
+            lease_still_owned = self.journal.owns_lease(
+                "paper-handoff", lease_owner,
+                now_ms=int(datetime.now(timezone.utc).timestamp() * 1000),
+            )
+        except Exception:
+            lease_still_owned = False
+        if not lease_still_owned:
+            return self._result(
+                candidate_id, False, "PAPER_HANDOFF_LEASE_LOST",
+                engine_result, "RECONCILIATION_REQUIRED", (request_id,), True,
+            )
 
         result_payload = {
             "engine_event_id": event_id,
