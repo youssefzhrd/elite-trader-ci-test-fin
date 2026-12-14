@@ -38,8 +38,9 @@ class _ApprovedTestExecutor(PaperCandidateExecutor):
         event_id = kwargs.get("event_id", "")
         position_id = kwargs.get("position_id", "")
         requested_notional = kwargs.get("requested_notional")
-        at = kwargs.get("at") or datetime.now(timezone.utc)
-        now_ms = int(at.timestamp() * 1000)
+        # Test approvals are issued against wall-clock time, independently of
+        # the optional paper-engine simulation timestamp passed to the handoff.
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         assertion = None
         try:
             claims = self.build_approval_claims(
@@ -290,10 +291,24 @@ class PaperCandidateExecutorTests(unittest.TestCase):
 
     def test_backdated_simulation_timestamp_cannot_extend_operator_approval(self):
         backdated = datetime.now(timezone.utc) - timedelta(minutes=2)
-        result = self.executor.execute_selected(
-            self.pipeline_result, self.candidate_id, self.engine,
+        claims = self.executor.build_approval_claims(
+            self.pipeline_result, self.candidate_id, snapshot_id="test-snapshot",
             event_id="backdated-approval", position_id="backdated-position",
-            requested_notional="20", allow_unvalidated_paper=True, at=backdated,
+            requested_notional="20",
+        )
+        old_now_ms = int(backdated.timestamp() * 1000)
+        challenge = self.executor.test_authority.issue_challenge(
+            "test-operator", "test-session", claims, now_ms=old_now_ms,
+        )
+        expired_assertion = self.executor.test_authority.approve_challenge(
+            challenge, "test-operator", "test-session", now_ms=old_now_ms,
+        )
+        result = PaperCandidateExecutor.execute_selected(
+            self.executor, self.pipeline_result, self.candidate_id, self.engine,
+            event_id="backdated-approval", position_id="backdated-position",
+            requested_notional="20", allow_unvalidated_paper=True,
+            at=backdated, snapshot_id="test-snapshot",
+            approval_assertion=expired_assertion,
         )
         self.assertFalse(result.accepted)
         self.assertEqual(result.reason, "OPERATOR_APPROVAL_INVALID")
