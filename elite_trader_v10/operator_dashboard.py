@@ -73,6 +73,8 @@ class DashboardCandidate:
     ranking_score: Optional[str]
     rank: Optional[int]
     reason: str
+    # Preflight eligibility only; the paper engine's freshness, symbol-rule, risk,
+    # slippage, and actual-fill checks remain authoritative after operator approval.
     can_submit_paper: bool
 
 
