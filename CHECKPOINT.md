@@ -1429,3 +1429,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49191681725`: Python 3.12 and 3.15 both passed all 501 tests and 25/25 concurrency repetitions.
 - Combined with the ledger-integrity route test, the HTTP consumer contract now distinguishes readable-but-unhealthy diagnostics from healthy/eligible state and does not convert partial data into a green status.
 - Next: audit the dashboard projection's timestamp and integrity provenance under concurrent updates; then decide whether snapshot generation needs a consistent ledger/journal read boundary before the first frontend is implemented.
+
+
+## 2026-12-14 follow-up — make dashboard source reads bounded and coherent
+- Added `DecisionJournal.tail(limit)`: one SQL read returns the newest events in ascending sequence order, avoiding the prior separate `event_count` then paginated `read` race. Added ordering and limit-validation tests.
+- Added `AccountingLedger.latest_event_hash`: fetches the ledger head hash with one indexed query instead of materializing the full ledger event history twice per dashboard build.
+- Changed `AccountingLedger.snapshot()` to read account state and open positions inside one SQLite read transaction. When called inside an existing transaction, it uses a savepoint and does not commit the caller's transaction.
+- Updated `OperatorDashboardBuilder` to use the journal tail and efficient ledger head accessor. Added tests for latest-ten event projection, latest hash correctness, and nested snapshot savepoint rollback.
+- Latest test commit: `4d0c455d993f10fca89f7649239536d9030ea99a`.
+- Push run `49192024978`: Python 3.12 and 3.15 both passed all 506 tests and 25/25 concurrency repetitions.
+- PR run `49192030618`: Python 3.12 and 3.15 both passed all 506 tests and 25/25 concurrency repetitions.
+- Next: add concurrent-writer snapshot regression coverage (including a separate SQLite connection/process boundary) and verify snapshot identity remains deterministic for the exact ledger/journal heads represented.
