@@ -12,8 +12,10 @@ class OperatorHttpServerTests(unittest.TestCase):
         return OperatorHttpServer(provider or (lambda: object()), host=host, port=port)
 
     def test_loopback_only_and_validation(self):
-        with self.assertRaises(OperatorHttpServerError):
-            self._server(lambda: object(), host="0.0.0.0")
+        for host in ("0.0.0.0", "::1"):
+            with self.subTest(host=host):
+                with self.assertRaises(OperatorHttpServerError):
+                    self._server(lambda: object(), host=host)
         with self.assertRaises(ValueError):
             self._server(lambda: object(), port=True)
 
@@ -31,26 +33,40 @@ class OperatorHttpServerTests(unittest.TestCase):
     def test_untrusted_host_header_is_rejected(self):
         with self._server() as server:
             port = server.address[1]
-            request = Request(
-                f"http://127.0.0.1:{port}/healthz",
-                headers={"Host": f"attacker.example:{port}"},
+            bad_hosts = (
+                f"attacker.example:{port}",
+                f"localhost:{(port % 65535) + 1}",
+                f"user@localhost:{port}",
+                "localhost",
             )
-            with self.assertRaises(HTTPError) as ctx:
-                urlopen(request, timeout=2)
-        self.assertEqual(ctx.exception.code, 403)
-        self.assertEqual(json.loads(ctx.exception.read()), {"error": "forbidden"})
+            for bad_host in bad_hosts:
+                with self.subTest(host=bad_host):
+                    request = Request(
+                        f"http://127.0.0.1:{port}/healthz",
+                        headers={"Host": bad_host},
+                    )
+                    with self.assertRaises(HTTPError) as ctx:
+                        urlopen(request, timeout=2)
+                    self.assertEqual(ctx.exception.code, 403)
+                    self.assertEqual(
+                        json.loads(ctx.exception.read()), {"error": "forbidden"}
+                    )
 
     def test_cross_origin_request_is_rejected(self):
         with self._server() as server:
             port = server.address[1]
-            request = Request(
-                f"http://127.0.0.1:{port}/healthz",
-                headers={"Origin": f"http://attacker.example:{port}"},
-            )
-            with self.assertRaises(HTTPError) as ctx:
-                urlopen(request, timeout=2)
-        self.assertEqual(ctx.exception.code, 403)
-        self.assertEqual(json.loads(ctx.exception.read()), {"error": "forbidden"})
+            for origin in (f"http://attacker.example:{port}", "null"):
+                with self.subTest(origin=origin):
+                    request = Request(
+                        f"http://127.0.0.1:{port}/healthz",
+                        headers={"Origin": origin},
+                    )
+                    with self.assertRaises(HTTPError) as ctx:
+                        urlopen(request, timeout=2)
+                    self.assertEqual(ctx.exception.code, 403)
+                    self.assertEqual(
+                        json.loads(ctx.exception.read()), {"error": "forbidden"}
+                    )
 
     def test_cross_site_fetch_metadata_is_rejected(self):
         with self._server() as server:
@@ -80,6 +96,7 @@ class OperatorHttpServerTests(unittest.TestCase):
                 self.assertEqual(
                     response.headers["Server"], "EliteTraderOperator/1"
                 )
+                self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
                 self.assertEqual(response.headers["X-Frame-Options"], "DENY")
                 self.assertEqual(
                     response.headers["Content-Security-Policy"],
