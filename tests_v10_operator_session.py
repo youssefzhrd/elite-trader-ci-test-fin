@@ -141,6 +141,57 @@ class OperatorSessionManagerTests(unittest.TestCase):
             principal, session, now_ms=self.now + 3,
         ))
 
+    def test_shutdown_waits_for_inflight_approval_commit_then_closes_manager(self):
+        token = self._login()
+        principal, session = self.manager.approval_identity(token, now_ms=self.now + 1)
+        action_entered = Event()
+        allow_commit = Event()
+        shutdown_started = Event()
+        shutdown_finished = Event()
+        outcome = []
+
+        def commit():
+            action_entered.set()
+            self.assertTrue(allow_commit.wait(timeout=3))
+            return "durable-request-committed"
+
+        def consume():
+            outcome.append(self.manager.execute_if_identity_active(
+                principal, session, now_ms=self.now + 2, action=commit,
+            ))
+
+        def shutdown():
+            shutdown_started.set()
+            self.manager.close()
+            shutdown_finished.set()
+
+        consumer = Thread(target=consume)
+        closer = Thread(target=shutdown)
+        consumer.start()
+        self.assertTrue(action_entered.wait(timeout=3))
+        closer.start()
+        self.assertTrue(shutdown_started.wait(timeout=3))
+        self.assertFalse(shutdown_finished.wait(timeout=0.05))
+        allow_commit.set()
+        consumer.join(timeout=3)
+        closer.join(timeout=3)
+
+        self.assertFalse(consumer.is_alive())
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(outcome, [(True, "durable-request-committed")])
+        self.assertTrue(shutdown_finished.is_set())
+        self.assertFalse(self.manager.validate_identity(
+            principal, session, now_ms=self.now + 3,
+        ))
+        called = []
+        active, result = self.manager.execute_if_identity_active(
+            principal, session, now_ms=self.now + 4,
+            action=lambda: called.append(True),
+        )
+        self.assertFalse(active)
+        self.assertIsNone(result)
+        self.assertEqual(called, [])
+
     def test_revoked_session_cannot_run_approval_consumption_callback(self):
         token = self._login()
         principal, session = self.manager.approval_identity(token, now_ms=self.now + 1)
