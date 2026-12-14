@@ -1698,3 +1698,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI run `49197933795` completed successfully: Python 3.12 and 3.15 each passed **536/536 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
 - PR #7 remains open and draft; no merge, deployment, or live-order capability.
 - Next: review and test process-restart recovery when the engine event is durably committed but journal result publication is interrupted; verify that reconciliation resolves only matching ledger evidence and remains idempotent after repeated restarts.
+
+
+## 2026-12-14 — restart recovery resolves a durable paper entry exactly once
+- Added `test_restart_reconciles_durable_engine_event_once`: persist a canonical execution request, commit a real matching paper `POSITION_OPENED` event, simulate process restart by constructing a new executor before the journal result exists, then reconcile from the durable ledger.
+- The test proves the matching ledger entry is recorded as `LEDGER_EVENT_FOUND`, pending state clears only after the journal result commits, and a second executor/restart sees no pending request and creates no duplicate result.
+- Test commit: `4a7c5a24f3a9034b43aae97facefc9826eceb8dc`.
+- CI run `49198049469` completed successfully: Python 3.12 and 3.15 each passed **537/537 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- Next: continue restart/reconciliation fault injection, especially journal recovery after a crash between request, ledger commit, and result publication; maintain exact request-to-ledger identity validation and idempotent replay.
