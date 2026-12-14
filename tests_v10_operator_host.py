@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from elite_trader_v10.operator_host import OperatorHostSecurity
+from elite_trader_v10.operator_session import OperatorSessionError
 
 
 class OperatorHostSecurityTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class OperatorHostSecurityTests(unittest.TestCase):
                     "operator", "correct horse battery staple", "new secure passphrase 2026",
                     now_ms=1_800_000_000_006,
                 )
-                with self.assertRaisesRegex(Exception, "invalid or expired"):
+                with self.assertRaisesRegex(OperatorSessionError, "invalid or expired"):
                     host.sessions.require_session(token, now_ms=1_800_000_000_007)
                 self.assertIsNone(host.credentials.verify("operator", "correct horse battery staple"))
                 self.assertEqual(host.credentials.verify("operator", "new secure passphrase 2026"), "local-operator-1")
