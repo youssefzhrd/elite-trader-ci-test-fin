@@ -21,6 +21,7 @@ class OperatorApprovalError(ValueError):
 
 _REQUIRED_CLAIMS = frozenset({
     "snapshot_id", "scan_cycle_id", "candidate_id", "evaluation_id",
+    "engine_event_id", "position_id",
     "strategy_id", "strategy_version", "symbol", "timeframe", "side",
     "stop_price", "requested_notional",
 })
@@ -191,5 +192,6 @@ class OperatorApprovalAuthority:
                 "session_id": session,
                 "claims": approved_claims,
                 "assertion_sha256": hashlib.sha256(assertion.encode("ascii")).hexdigest(),
+                "consumption_attempt_id": secrets.token_urlsafe(18),
             },
         )
