@@ -1,6 +1,7 @@
 """Tests for versioned, credential-safe dashboard JSON serialization."""
 import json
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from elite_trader_v10.operator_api import (
@@ -186,6 +187,13 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         )
         with self.assertRaises(DashboardSerializationError):
             snapshot_to_json(naive)
+
+    def test_non_finite_or_unsupported_values_are_rejected_in_every_section(self):
+        snapshot = self.base.builder.build(generated_at_ms=1800000000106)
+        with self.assertRaises(DashboardSerializationError):
+            snapshot_to_dict(replace(snapshot, equity=float("nan")))
+        with self.assertRaises(DashboardSerializationError):
+            snapshot_to_dict(replace(snapshot, account_id=object()))
 
     def test_wrong_snapshot_type_is_rejected(self):
         with self.assertRaises(TypeError):
