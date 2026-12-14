@@ -2028,7 +2028,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("1"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=datetime.now(timezone.utc) - timedelta(milliseconds=100),
+            fetched_at=self.now - timedelta(milliseconds=100),
         )
         execution = PaperExecutionSimulator(
             ExecutionConfig(require_symbol_rules=True),
