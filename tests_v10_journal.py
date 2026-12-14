@@ -78,6 +78,26 @@ class DecisionJournalTests(unittest.TestCase):
         page = self.journal.read(after_sequence=2, limit=2)
         self.assertEqual([x.sequence for x in page], [3, 4])
 
+    def test_tail_returns_latest_events_in_ascending_sequence_order(self):
+        for index in range(12):
+            self.journal.append(JournalAppend(
+                f"tail-{index + 1}", "SYSTEM_ERROR", {"index": index + 1},
+                1000 + index,
+            ))
+        events = self.journal.tail(limit=5)
+        self.assertEqual([event.sequence for event in events], [8, 9, 10, 11, 12])
+        self.assertEqual(
+            [event.event_id for event in events],
+            ["tail-8", "tail-9", "tail-10", "tail-11", "tail-12"],
+        )
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_tail_rejects_invalid_limits(self):
+        for limit in (0, -1, True, 10001, "10"):
+            with self.subTest(limit=limit):
+                with self.assertRaises(JournalValidationError):
+                    self.journal.tail(limit=limit)
+
     def test_sqlite_triggers_block_update_and_delete(self):
         event = self.journal.append(JournalAppend("immutable", "SCAN_CYCLE", {"cycle": "c"}, 100))
         with self.assertRaises(Exception):
