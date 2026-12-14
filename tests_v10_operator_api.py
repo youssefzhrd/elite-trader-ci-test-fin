@@ -37,6 +37,70 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         self.assertFalse(data["health"]["live_trading_enabled"])
         self.assertEqual(json.loads(snapshot_to_json(snapshot)), data)
 
+    def test_schema_v1_field_allowlists_are_stable(self):
+        snapshot = self.base.builder.build(
+            pipeline_result=self.base.pipeline_result,
+            market_data_health={"status": "HEALTHY"},
+            generated_at_ms=1800000000103,
+        )
+        data = snapshot_to_dict(snapshot)
+        self.assertEqual(
+            set(data),
+            {
+                "api_schema_version", "snapshot", "account", "positions",
+                "markets", "strategies", "candidates", "recent_events", "health",
+            },
+        )
+        self.assertEqual(
+            set(data["snapshot"]),
+            {"snapshot_id", "model_version", "generated_at_ms"},
+        )
+        self.assertEqual(
+            set(data["account"]),
+            {
+                "account_id", "initial_balance", "cash", "equity",
+                "realized_net_pnl", "unrealized_net_pnl", "total_pnl",
+                "total_fees", "open_position_count",
+            },
+        )
+        expected_fields = {
+            "positions": {
+                "position_id", "symbol", "side", "entry_price", "mark_price",
+                "remaining_qty", "stop_price", "stop_risk_usdt",
+                "unrealized_net_pnl", "realized_net_pnl", "lifetime_net_pnl",
+            },
+            "markets": {
+                "symbol", "timeframe", "context_status", "entry_eligible",
+                "mark_price", "spread_bps", "regime", "regime_confidence",
+                "transition_state", "secondary_conditions", "rejection_reasons",
+            },
+            "strategies": {
+                "strategy_id", "strategy_family", "lifecycle_status",
+                "evidence_count", "win_rate", "net_expectancy_r",
+                "total_net_pnl", "validation_status",
+            },
+            "candidates": {
+                "candidate_id", "evaluation_id", "symbol", "timeframe",
+                "strategy_id", "strategy_family", "direction", "disposition",
+                "ranking_score", "rank", "reason", "can_submit_paper",
+            },
+            "recent_events": {
+                "sequence", "event_id", "event_type", "occurred_at_ms", "event_hash",
+            },
+        }
+        for section, fields in expected_fields.items():
+            for item in data[section]:
+                self.assertEqual(set(item), fields, section)
+        self.assertEqual(
+            set(data["health"]),
+            {
+                "paper_only", "live_trading_enabled", "ledger_integrity",
+                "journal_integrity", "accounting_complete", "missing_mark_symbols",
+                "reconciliation_required", "market_data_health",
+                "paper_execution_enabled", "operator_approval_required",
+            },
+        )
+
     def test_unknown_health_fields_and_credentials_are_never_serialized(self):
         snapshot = self.base.builder.build(
             market_data_health={
