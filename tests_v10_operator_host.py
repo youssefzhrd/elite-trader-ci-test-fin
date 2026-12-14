@@ -148,6 +148,30 @@ class OperatorHostSecurityTests(unittest.TestCase):
                             event_id="blocked-snapshot-event", position_id="blocked-snapshot-position",
                             requested_notional="20",
                         )
+                    late_now = [now_ms]
+                    def slow_provider():
+                        late_now[0] = now_ms + 60_001
+                        return fresh, fixture.pipeline_result
+                    late_host = OperatorHostSecurity.create_windows(
+                        Path(directory) / "Late", snapshot_context_provider=slow_provider,
+                        clock=lambda: datetime.fromtimestamp(late_now[0] / 1000, tz=timezone.utc),
+                    )
+                    try:
+                        late_host.initialize_first_operator(
+                            "operator", "correct horse battery staple", "local-operator-1",
+                        )
+                        late_token = late_host.authenticate(
+                            "operator", "correct horse battery staple",
+                        )
+                        late_now[0] = now_ms
+                        with self.assertRaisesRegex(OperatorHostSecurityError, "stale or future-dated"):
+                            late_host.issue_approval_challenge(
+                                late_token, fresh, fixture.pipeline_result, candidate.candidate_id,
+                                event_id="slow-provider-event", position_id="slow-provider-position",
+                                requested_notional="20",
+                            )
+                    finally:
+                        late_host.close()
                 finally:
                     host.close()
             finally:
