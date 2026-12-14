@@ -405,6 +405,12 @@ class PaperCandidateExecutor:
     def reconcile_pending(self, engine: PaperTradingEngine) -> tuple[Mapping[str, Any], ...]:
         if not isinstance(engine, PaperTradingEngine):
             raise TypeError("engine must be the independent PaperTradingEngine")
+        try:
+            self._pending_engine_event_ids = self._find_pending_requests()
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "decision journal is unavailable; pending handoffs cannot be reconciled"
+            ) from exc
         self.journal.verify_integrity()
         engine.ledger.verify_integrity()
         reconciled = []
