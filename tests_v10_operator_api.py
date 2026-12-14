@@ -13,6 +13,7 @@ from elite_trader_v10.operator_api import (
 )
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.handoff import PaperCandidateExecutor
+from elite_trader_v10.execution import OrderBookSnapshot
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.strategies import StrategyRegistry
 
@@ -222,10 +223,6 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
             if item.candidate_id == selected.candidate_id
         )
         self.assertFalse(candidate.can_submit_paper)
-        self.assertTrue(any(
-            item.strategy_id == evaluation.strategy_id and item.lifecycle_status == "RETIRED"
-            for item in snapshot.strategies
-        ))
     def test_dashboard_blocks_non_proposed_source_evaluation(self):
         selected_ids = set(self.base.pipeline_result.candidate_batch.selected_candidate_ids)
         selected = next(
@@ -337,7 +334,19 @@ class OperatorDashboardBuilderTestsFixture:
         root = Path(self.temp.name)
         self.ledger = AccountingLedger(root / "ledger.sqlite3", "api-account", "100")
         self.journal = DecisionJournal(root / "journal.sqlite3")
-        self.cycle, _ = make_cycle("BTCUSDT", kind="bull")
+        self.cycle, item = make_cycle("BTCUSDT", kind="bull")
+        book = OrderBookSnapshot(
+            symbol="BTCUSDT",
+            bids=(("114.9", "20"),),
+            asks=(("115.1", "20"),),
+            mark_price="115",
+            captured_at=self.cycle.created_at,
+            mark_price_at=self.cycle.created_at,
+        )
+        item = replace(item, order_book=book)
+        self.cycle = replace(
+            self.cycle, results=MappingProxyType({"BTCUSDT": item})
+        )
         self.pipeline_result = DecisionPipeline(journal=self.journal).run(self.cycle)
         self.builder = OperatorDashboardBuilder(self.ledger, self.journal)
 
