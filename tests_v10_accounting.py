@@ -83,6 +83,47 @@ class AccountingLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_snapshot_keeps_one_sqlite_read_view_during_concurrent_writer_commit(self):
+        ledger = self.make_ledger("100")
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        positions_query_started = threading.Event()
+        allow_positions_query = threading.Event()
+
+        def pause_before_positions_query(statement):
+            if "SELECT * FROM positions WHERE status = 'OPEN'" in statement:
+                positions_query_started.set()
+                if not allow_positions_query.wait(timeout=5):
+                    raise RuntimeError("timed out waiting to release snapshot read")
+
+        ledger._conn.set_trace_callback(pause_before_positions_query)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(ledger.snapshot, {"BTCUSDT": "100"})
+                self.assertTrue(positions_query_started.wait(timeout=5))
+                writer.record_position_open(
+                    event_id="concurrent-snapshot-open",
+                    position_id="concurrent-snapshot-position",
+                    symbol="BTCUSDT",
+                    side="LONG",
+                    qty="1",
+                    entry_price="100",
+                    entry_fee="0.1",
+                    stop_price="98",
+                    occurred_at="2026-12-14T00:00:00+00:00",
+                )
+                allow_positions_query.set()
+                before_commit_view = future.result(timeout=5)
+        finally:
+            allow_positions_query.set()
+            ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(before_commit_view["open_position_count"], 0)
+        self.assertEqual(before_commit_view["cash"], "100")
+        after_commit_view = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(after_commit_view["open_position_count"], 1)
+        self.assertEqual(after_commit_view["cash"], "99.9")
+
     def _symbol_execution_context(self, symbol):
         return {
             "model_version": "paper-depth-v1",
