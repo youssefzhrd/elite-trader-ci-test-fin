@@ -45,7 +45,7 @@ class PaperCandidateExecutor:
         approval_authority: Optional[OperatorApprovalAuthority] = None,
         principal_id: Optional[str] = None,
         session_id: Optional[str] = None,
-        approval_session_validator: Optional[Callable[[str, str, int], bool]] = None,
+        approval_session_validator: Optional[Callable[..., bool]] = None,
     ) -> None:
         if not isinstance(journal, DecisionJournal):
             raise TypeError("DecisionJournal is required")
@@ -382,7 +382,8 @@ class PaperCandidateExecutor:
             )
         try:
             session_is_active = self.approval_session_validator(
-                self.principal_id, self.session_id, int(timestamp.timestamp() * 1000)
+                self.principal_id, self.session_id,
+                now_ms=int(timestamp.timestamp() * 1000),
             )
         except Exception:
             session_is_active = False
