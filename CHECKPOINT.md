@@ -1559,3 +1559,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Push run 49194972988 and PR run 49194978134 both passed Python 3.12 and 3.15: 522 tests per runtime and 25/25 concurrency stress repetitions in all four jobs. Both new handoff regressions passed on all four jobs.
 - Note: the per-instance pending set is refreshed from durable journal state before each call. This narrows stale-state windows but is not a cross-process atomic lease; multi-process handoff serialization remains an open concurrency-hardening item.
 - Next: implement/verify a process-wide handoff serialization boundary or durable journal lease, and audit order-book freshness/engine rejection semantics against the dashboard's preflight-only eligibility indicator.
+
+
+## 2026-12-14 follow-up — cross-process paper handoff lease
+- Added a separate SQLite journal_leases table (outside the immutable hash-chained event stream) and atomic acquire/release operations using the journal's BEGIN IMMEDIATE write transaction. Leases have validated owner/name/TTL inputs, are owner-released, and can be reclaimed after expiry if a process crashes.
+- PaperCandidateExecutor.execute_selected now acquires a shared paper-handoff lease before checking durable pending requests or entering preflight/execution. A competing process/connection receives PAPER_HANDOFF_BUSY; the lease is released in finally, with bounded expiry as crash recovery. Lease acquisition errors fail closed.
+- Added tests proving a second SQLite connection cannot acquire an active lease, only the owner can release it, expired leases can be reclaimed, a second handoff is blocked while another connection holds the lease, and the lease is released after a completed attempt.
+- Journal lease implementation: 1f9384599d38ce8a7fe58955dbcb73d534cb9e91.
+- Executor integration: 7149755731cb30d96dfce1b524002df909ca4752.
+- Integration tests: 3beccce95283cc8459df4623bcb1e4e26d975ed8; journal lease tests: b4abc1e0dc6390be94d3fdcdda0ea9636a07eb28.
+- Prior idempotency and durable pending-refresh work remains in ecdc0907c5163bda52bf4b86b056a4f3eab601b3, ab1fb8d308fcf7fcc4977c12c45b3f852f3e4ab2, 98096641d6de2226fd23ceb823d8b54d9bd2e954, and c5c775a5ece240b9e14ef3ace66dbe51f41bd33f.
+- Push run 49195259985 and PR run 49195264666 both passed Python 3.12 and 3.15: 526 tests per runtime, with 25/25 concurrency stress repetitions on all four jobs. Logs confirm all new lease tests passed.
+- Lease TTL is five minutes; unresolved PAPER_EXECUTION_REQUEST events continue to block subsequent attempts after lease expiry until reconciliation. The lease serializes processes sharing the same journal database; it does not coordinate separate journal databases.
+- Next: audit the engine's order-book freshness, price/stop bounds, and risk-gate result semantics against dashboard preflight status; then document the API contract for desktop/mobile clients.
