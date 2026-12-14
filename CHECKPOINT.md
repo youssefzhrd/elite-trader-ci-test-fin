@@ -1462,3 +1462,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - PR run `49192821703`: Python 3.12 and 3.15 both passed all 511 tests and 25/25 concurrency repetitions.
 - The ledger snapshot read-view race and journal verified-tail append race now have deterministic two-connection coverage.
 - Next: complete a final review of the operator API contract and security headers, verify latest checkpoint-only CI, then move from backend boundary work to implementation planning in the actual product application repository. Do not mark the product frontend complete based on this mirror.
+
+
+## 2026-12-14 final operator HTTP boundary regression sweep
+- Expanded Host validation tests to reject attacker-controlled domains, wrong ports, userinfo authorities, and missing ports. Explicitly verified IPv6 loopback is rejected because this server implementation is IPv4-only.
+- Expanded Origin tests to reject both attacker origins and `Origin: null`; asserted no permissive `Access-Control-Allow-Origin` header is emitted.
+- Final runtime/test commit: `07c6c1aee3537c95131f98995868a5482ea349b0`.
+- Push run `49192962974`: Python 3.12 and 3.15 both passed all 511 tests and 25/25 concurrency repetitions.
+- PR run `49192967248`: Python 3.12 and 3.15 both passed all 511 tests and 25/25 concurrency repetitions.
+- Checkpoint-only head `b876b1e86cd61f52f12eebc433c2f2c27a8e5831` passed push run `49192904843` and PR run `49192909719` on both runtimes.
+- Operator boundary remains intentionally unauthenticated and loopback-only. No LAN binding, TLS listener, pairing, iOS client, Windows UI, installer, or QR install artifact is implemented.
+- Next: inspect current PR checks and repository state, then resume from this checkpoint with the next highest-risk backend/API item; keep the frontend as a separate unfinished product chapter.
