@@ -44,3 +44,25 @@ jobs:
             echo "Concurrency stress iteration $attempt/25"
             python -m unittest -q tests_v10_engine.PaperTradingEngineTests.test_concurrent_entries_cannot_exceed_portfolio_stop_risk_budget
           done
+
+  windows-dpapi:
+    name: windows-dpapi (Python 3.12)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download tested source archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path source | Out-Null
+          $sha = "${{ github.event.pull_request.head.sha || github.sha }}"
+          curl.exe --fail --location --retry 3 "https://api.github.com/repos/youssefzhrd/elite-trader-ci-test-fin/tarball/$sha" --output source.tar.gz
+          tar.exe -xzf source.tar.gz --strip-components=1 -C source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile runtime and test modules
+        working-directory: source
+        run: python -m compileall -q elite_trader_v10 tests_v10_*.py
+      - name: Verify current-user DPAPI key protection, reload and tamper rejection
+        working-directory: source
+        run: python -m unittest -v tests_v10_operator_key_store
