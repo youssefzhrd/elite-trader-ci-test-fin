@@ -128,6 +128,7 @@ class OperatorHttpServerTests(unittest.TestCase):
             self.assertEqual(ctx.exception.headers["X-Content-Type-Options"], "nosniff")
             self.assertEqual(ctx.exception.headers["X-Frame-Options"], "DENY")
             self.assertEqual(ctx.exception.headers["Connection"], "close")
+            ctx.exception.close()
 
     def test_health_endpoint_is_paper_only(self):
         with self._server() as server:
