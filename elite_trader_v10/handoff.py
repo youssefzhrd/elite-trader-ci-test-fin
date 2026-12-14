@@ -93,9 +93,12 @@ class PaperCandidateExecutor:
         )
 
     def _existing_result(self, event_id: str, candidate_id: str) -> Optional[PaperCandidateHandoffResult]:
-        result_event_id = f"paper-result:{event_id}"
+        result_event_ids = {
+            f"paper-result:{event_id}",
+            f"paper-preflight:{event_id}",
+        }
         for event in self._all_events():
-            if event.event_id != result_event_id:
+            if event.event_id not in result_event_ids:
                 continue
             payload = event.payload
             if payload.get("candidate_id") not in (None, candidate_id):
