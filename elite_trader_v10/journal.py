@@ -310,39 +310,53 @@ class DecisionJournal:
             ).fetchall()
             return tuple(self._row_to_event(row) for row in reversed(rows))
 
+    def _verify_rows(self, rows) -> None:
+        previous_hash = ZERO_HASH
+        expected_sequence = 1
+        seen_ids: set[str] = set()
+        for row in rows:
+            if int(row["sequence"]) != expected_sequence:
+                raise JournalIntegrityError("decision journal sequence is discontinuous")
+            if row["event_type"] not in VALID_EVENT_TYPES or int(row["occurred_at_ms"]) <= 0:
+                raise JournalIntegrityError("decision journal event metadata is invalid")
+            if row["event_id"] in seen_ids:
+                raise JournalIntegrityError("decision journal contains duplicate event IDs")
+            if row["prev_hash"] != previous_hash:
+                raise JournalIntegrityError("decision journal previous-hash link is invalid")
+            try:
+                payload = json.loads(row["payload_json"])
+                if _canonical_json(payload) != row["payload_json"]:
+                    raise JournalIntegrityError("decision journal payload is not canonical")
+            except (json.JSONDecodeError, JournalValidationError) as exc:
+                raise JournalIntegrityError("decision journal payload JSON is invalid") from exc
+            expected_hash = _hash_event(
+                self.journal_id, expected_sequence, str(row["event_id"]),
+                str(row["event_type"]), int(row["occurred_at_ms"]),
+                str(row["payload_json"]), previous_hash,
+            )
+            if row["event_hash"] != expected_hash:
+                raise JournalIntegrityError("decision journal event hash is invalid")
+            previous_hash = str(row["event_hash"])
+            seen_ids.add(str(row["event_id"]))
+            expected_sequence += 1
+
+    def verified_tail(self, *, limit: int = 10) -> tuple[JournalEvent, ...]:
+        """Verify the journal and return its newest events from the same read view."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise JournalValidationError("limit must be between 1 and 10000")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM decision_events ORDER BY sequence"
+            ).fetchall()
+            self._verify_rows(rows)
+            return tuple(self._row_to_event(row) for row in rows[-limit:])
+
     def verify_integrity(self) -> bool:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM decision_events ORDER BY sequence"
             ).fetchall()
-            previous_hash = ZERO_HASH
-            expected_sequence = 1
-            seen_ids: set[str] = set()
-            for row in rows:
-                if int(row["sequence"]) != expected_sequence:
-                    raise JournalIntegrityError("decision journal sequence is discontinuous")
-                if row["event_type"] not in VALID_EVENT_TYPES or int(row["occurred_at_ms"]) <= 0:
-                    raise JournalIntegrityError("decision journal event metadata is invalid")
-                if row["event_id"] in seen_ids:
-                    raise JournalIntegrityError("decision journal contains duplicate event IDs")
-                if row["prev_hash"] != previous_hash:
-                    raise JournalIntegrityError("decision journal previous-hash link is invalid")
-                try:
-                    payload = json.loads(row["payload_json"])
-                    if _canonical_json(payload) != row["payload_json"]:
-                        raise JournalIntegrityError("decision journal payload is not canonical")
-                except (json.JSONDecodeError, JournalValidationError) as exc:
-                    raise JournalIntegrityError("decision journal payload JSON is invalid") from exc
-                expected_hash = _hash_event(
-                    self.journal_id, expected_sequence, str(row["event_id"]),
-                    str(row["event_type"]), int(row["occurred_at_ms"]),
-                    str(row["payload_json"]), previous_hash,
-                )
-                if row["event_hash"] != expected_hash:
-                    raise JournalIntegrityError("decision journal event hash is invalid")
-                previous_hash = str(row["event_hash"])
-                seen_ids.add(str(row["event_id"]))
-                expected_sequence += 1
+            self._verify_rows(rows)
             return True
 
     @property
