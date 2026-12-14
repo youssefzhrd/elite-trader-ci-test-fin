@@ -168,7 +168,7 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
     def test_journal_integrity_failure_disables_paper_controls(self):
         def broken_integrity():
             raise RuntimeError("journal unavailable")
-        self.journal.verify_integrity = broken_integrity
+        self.journal.verified_tail = broken_integrity
         snapshot = OperatorDashboardBuilder(
             self.ledger, self.journal,
             candidate_executor=PaperCandidateExecutor(self.journal),
