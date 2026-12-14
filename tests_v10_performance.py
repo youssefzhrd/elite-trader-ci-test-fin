@@ -9,7 +9,7 @@ from types import MappingProxyType
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.execution import ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator
-from elite_trader_v10.handoff import PaperCandidateExecutor
+from tests_v10_handoff import _ApprovedTestExecutor
 from elite_trader_v10.journal import DecisionJournal
 from elite_trader_v10.paper_engine import PaperTradingEngine
 from elite_trader_v10.performance import StrategyPerformanceAnalyzer
@@ -56,7 +56,7 @@ class StrategyPerformanceAnalyzerTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _open_strategy_position(self, event_id="performance-open", position_id="performance-position"):
-        executor = PaperCandidateExecutor(self.journal)
+        executor = _ApprovedTestExecutor(self.journal)
         candidate = next(
             x for x in self.pipeline_result.candidate_batch.records
             if x.disposition == "SELECTED"
