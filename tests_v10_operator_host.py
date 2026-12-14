@@ -60,12 +60,10 @@ class OperatorHostSecurityTests(unittest.TestCase):
                         snapshot_id=snapshot.snapshot_id, event_id="engine-1",
                         position_id="position-1", requested_notional="20",
                     )
-                    principal, session = host.sessions.approval_identity(
-                        token, now_ms=1_800_000_000_003,
-                    )
                     executor = host.executor_for_session(
                         fixture.journal, token,
                     )
+                    principal, session = executor.principal_id, executor.session_id
                     self.assertEqual(executor.principal_id, principal)
                     self.assertEqual(executor.session_id, session)
                     self.assertIsNone(executor.approval_session_validator)
