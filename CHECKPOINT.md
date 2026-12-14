@@ -1892,3 +1892,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The checkpoint-only head's own push and PR runs are green; no unverified CI status is being carried forward.
 - Safety unchanged: no live exchange order path, no RiskGovernor bypass, no ledger/user-state mutation, no LAN bind, no deployment or merge.
 - **Next:** continue a targeted audit of scanner/pipeline snapshot immutability and the operator runtime seam. The app/runtime source remains absent in this approved CI mirror, so desktop/frontend/iPhone/secure pairing/installation cannot be truthfully marked implemented. Keep PR #7 draft.
+
+## 2026-12-14 — scanner nested snapshot metadata made deeply immutable
+- Follow-up scanner/pipeline audit found that `SymbolScan` and `ScanCycle` are frozen dataclasses and outer mappings were read-only, but `market_health` used only a shallow `MappingProxyType(dict(...))`. Nested channel maps remained mutable and could be changed by a provider-held reference or by a consumer after the fingerprint was computed. Candle row wrappers were also shallow.
+- Added recursive `_freeze_value` in `elite_trader_v10/scanner.py` for mappings and nested sequences. Health metadata and candle rows are now detached and recursively read-only before being published in a scan cycle. Unsupported mutable objects are not silently copied; only container structure is frozen.
+- Added a regression test using a provider-owned nested health dictionary: mutate the original after scanning and verify the cycle snapshot remains unchanged; direct mutation through the published nested channel map raises `TypeError`.
+- Commits: deep-freeze implementation `bcf9a190084af568ff96874cd2ea9e4f2e193c9d`; regression test `9521855b782617fdb57b7736d6dfe2171e4976c8`; test-fixture cleanup `73d7dc7c7444d51fd0e05b00ae40ce4ef02e6c48`.
+- CI pending. No trading behavior, risk policy, ledger contents, or user state changed. This is snapshot integrity hardening only.
+- Prior verified journal/fingerprint matrix: push `49341987336`, PR `49342006013`; each Python runtime passed 581 tests (7 skips), 25/25 concurrency; Windows passed 9 tests (2 skips).
+- **Next:** validate deep immutability in the complete CI matrix, then continue checking the scanner-to-pipeline data boundary for mutable nested values and explicit-cycle retry safety.
