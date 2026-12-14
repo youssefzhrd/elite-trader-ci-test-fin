@@ -1,8 +1,9 @@
 """Windows host bootstrap composing DPAPI, credentials, sessions and paper executor."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from .handoff import PaperCandidateExecutor
 from .journal import DecisionJournal
@@ -29,7 +30,7 @@ class OperatorHostSecurity:
     def __init__(
         self, data_dir: str | Path, authority: OperatorApprovalAuthority,
         credentials: OperatorCredentialStore, sessions: OperatorSessionManager,
-        snapshot_context_provider=None,
+        snapshot_context_provider=None, clock: Optional[Callable[[], datetime]] = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.authority = authority
@@ -38,10 +39,14 @@ class OperatorHostSecurity:
             raise TypeError("snapshot_context_provider must be callable")
         self.sessions = sessions
         self.snapshot_context_provider = snapshot_context_provider
+        if clock is not None and not callable(clock):
+            raise TypeError("clock must be callable")
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     @classmethod
     def create_windows(
         cls, data_dir: str | Path, *, snapshot_context_provider=None,
+        clock: Optional[Callable[[], datetime]] = None,
     ) -> "OperatorHostSecurity":
         root = Path(data_dir).expanduser().absolute()
         root.mkdir(parents=True, exist_ok=True)
@@ -61,19 +66,31 @@ class OperatorHostSecurity:
                 "operator credential integrity validation failed; refusing startup"
             ) from exc
         sessions = OperatorSessionManager(credentials.verify, authority)
-        return cls(root, authority, credentials, sessions, snapshot_context_provider)
+        return cls(root, authority, credentials, sessions, snapshot_context_provider, clock)
+
+    def _now_ms(self) -> int:
+        current = self._clock()
+        if (
+            not isinstance(current, datetime)
+            or current.tzinfo is None
+            or current.utcoffset() is None
+        ):
+            raise OperatorHostSecurityError("host clock must return a timezone-aware datetime")
+        return int(current.timestamp() * 1000)
 
     @property
     def first_run_required(self) -> bool:
         return not self.credentials.initialized
 
     def initialize_first_operator(
-        self, username: str, password: str, principal_id: str, *, now_ms: int
+        self, username: str, password: str, principal_id: str
     ) -> None:
-        self.credentials.initialize(username, password, principal_id, now_ms=now_ms)
+        self.credentials.initialize(
+            username, password, principal_id, now_ms=self._now_ms(),
+        )
 
-    def authenticate(self, username: str, password: str, *, now_ms: int) -> str:
-        return self.sessions.authenticate(username, password, now_ms=now_ms)
+    def authenticate(self, username: str, password: str) -> str:
+        return self.sessions.authenticate(username, password, now_ms=self._now_ms())
 
     def logout(self, session_token: str) -> None:
         self.sessions.logout(session_token)
@@ -81,10 +98,11 @@ class OperatorHostSecurity:
     def issue_approval_challenge(
         self, session_token: str, snapshot: OperatorDashboardSnapshot,
         pipeline_result: DecisionPipelineResult, candidate_id: str, *,
-        event_id: str, position_id: str, requested_notional=None, now_ms: int,
+        event_id: str, position_id: str, requested_notional=None,
         ttl_ms: int = 60_000,
     ) -> str:
         """Issue approval only from a recent, integrity-valid server snapshot."""
+        now_ms = self._now_ms()
         if not isinstance(snapshot, OperatorDashboardSnapshot):
             raise OperatorHostSecurityError("a server-built dashboard snapshot is required")
         if not isinstance(pipeline_result, DecisionPipelineResult):
@@ -150,17 +168,19 @@ class OperatorHostSecurity:
             session_token, claims, now_ms=now_ms, ttl_ms=ttl_ms,
         )
 
-    def approve_challenge(self, session_token: str, challenge: str, *, now_ms: int) -> str:
-        return self.sessions.approve_challenge(session_token, challenge, now_ms=now_ms)
+    def approve_challenge(self, session_token: str, challenge: str) -> str:
+        return self.sessions.approve_challenge(
+            session_token, challenge, now_ms=self._now_ms(),
+        )
 
     def executor_for_session(
-        self, journal: DecisionJournal, session_token: str, *, now_ms: int,
+        self, journal: DecisionJournal, session_token: str, *,
         lifecycle_manager: Optional[StrategyLifecycleManager] = None,
     ) -> PaperCandidateExecutor:
         if not callable(self.snapshot_context_provider):
             raise OperatorHostSecurityError("trusted current snapshot provider is unavailable")
         principal_id, session_id = self.sessions.approval_identity(
-            session_token, now_ms=now_ms,
+            session_token, now_ms=self._now_ms(),
         )
         def validate_snapshot(snapshot_id, pipeline_result, candidate_id, *, now_ms):
             try:
@@ -217,13 +237,13 @@ class OperatorHostSecurity:
         )
 
     def replace_password(
-        self, username: str, current_password: str, new_password: str, *, now_ms: int
+        self, username: str, current_password: str, new_password: str
     ) -> None:
         # Serialize the credential write and session revocation with any
         # in-flight approval-consumption commit.
         self.sessions.run_and_invalidate_sessions(
             lambda: self.credentials.replace_password(
-                username, current_password, new_password, now_ms=now_ms,
+                username, current_password, new_password, now_ms=self._now_ms(),
             )
         )
 
