@@ -2050,3 +2050,9 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Python 3.12 and 3.15 each ran **599 tests** (7 platform skips) and passed **25/25** concurrency repetitions. Windows DPAPI/host validation ran 9 tests successfully (2 platform-inapplicable skips); package and test-module compilation passed.
 - PR #7 remains open, draft, and unmerged. No live orders, API credentials, LAN exposure, merge, or deployment.
 - **Next:** continue backend paper-core lifecycle and recovery audit only where this mirror has real source; actual Windows app composition, frontend, iPhone app, secure pairing, and installer remain blocked by absent application source.
+
+## 2026-12-14 — runtime contract aligned with the verified safety boundaries
+- Updated `docs/OPERATOR_RUNTIME_COMPOSITION.md` to require the stable ledger identity and request-head binding at startup, the in-transaction lease/ledger fence before engine entry, and recovery under the shared journal lease plus ledger write reservation.
+- Documented the strict future-host shutdown order: stop scans/approvals; stop HTTP and require worker drain; close host/session manager and wait for in-flight approval commits; stop market data; reconcile and verify; only then close journal/ledger.
+- Added explicit release-gate tests for stale-owner recovery, wrong-ledger/head mismatch, orphan ledger events, legacy unbound pending requests, and teardown failures. This remains an architecture contract, not an implementation of the missing desktop/mobile app.
+- Runtime contract commit: `c88ef4b0a26e4296ff9e12837d69820ffe6f2707`. Latest verified code test head: `a69a71e1bd7f62e7c344a340c7e0f3df2917c121`, push `49413386449` / PR `49413390791`, 599 tests per Python runtime and Windows DPAPI/host checks passed. The new documentation head's CI is pending; verify before closing this work session.
