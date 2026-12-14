@@ -1331,3 +1331,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The first iPhone phase is deliberately read-only. No mobile order actions, emergency reset, risk-policy changes, or strategy promotions are exposed.
 - This is a design specification only; none of its pairing, TLS, device-token, or LAN functionality is implemented. The current HTTP server remains IPv4-loopback-only and unauthenticated. Do not expose it to the home network.
 - Next: keep the implementation loopback-only; review the design against Windows/iOS platform constraints, then implement pairing/TLS in a separate focused unit with negative tests before any LAN binding.
+
+
+## 2026-12-14 follow-up — HTTP response hardening and frontend workstream plan
+- Suppressed the Python runtime version from the HTTP `Server` header; the endpoint now returns only `EliteTraderOperator/1`. Added an assertion to the existing HTTP security-header test.
+- Implementation commit: `aa2e60277621824785acb056deba216fc1b99bb0`; test commit: `d645394842ffc2911e4cf0845b2e72eb4978c4e7`.
+- Push run `49190286128`: Python 3.12 and 3.15 both passed all 494 unit tests and 25/25 concurrency repetitions.
+- PR run `49190291406`: Python 3.12 and 3.15 both passed all 494 unit tests and 25/25 concurrency repetitions.
+- Added `docs/OPERATOR_FRONTEND_PLAN.md` (commit `ac4bdaeffa5cef3cc9709be5c3c284a200fcfe70`) to define Windows desktop and iPhone as separate delivery tracks, including screens, data freshness/integrity UX, read-only first release, packaging/device acceptance gates, and iOS QR/signing constraints. This is a plan only; no frontend code or installable build exists.
+- Next: keep the local API loopback-only; review the frontend contract against actual operator snapshot fields and test schema stability. Then select the Windows/iOS technology and implement the first screen only after a real product application repository/build target is established.
