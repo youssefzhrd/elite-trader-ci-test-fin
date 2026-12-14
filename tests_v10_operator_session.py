@@ -154,6 +154,15 @@ class OperatorSessionManagerTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(called, [])
 
+    def test_credential_change_callback_revokes_sessions_atomically(self):
+        token = self._login()
+        identity = self.manager.approval_identity(token, now_ms=self.now + 1)
+        result = self.manager.run_and_invalidate_sessions(
+            lambda: "credential-record-replaced",
+        )
+        self.assertEqual(result, "credential-record-replaced")
+        self.assertFalse(self.manager.validate_identity(*identity, now_ms=self.now + 2))
+
     def test_invalidate_all_sessions_revokes_every_identity(self):
         first = self._login()
         second = self._login()
