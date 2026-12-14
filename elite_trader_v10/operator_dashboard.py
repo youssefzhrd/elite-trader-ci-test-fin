@@ -177,8 +177,7 @@ class OperatorDashboardBuilder:
             ledger_integrity = False
         try:
             journal_integrity = bool(self.journal.verify_integrity())
-            event_count = self.journal.event_count
-            events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
+            events = self.journal.tail(limit=10)
         except Exception:
             journal_integrity = False
             events = ()
@@ -335,7 +334,7 @@ class OperatorDashboardBuilder:
         )
         snapshot_source = {
             "generated_at_ms": generated_at_ms,
-            "ledger_head": self.ledger.events()[-1]["event_hash"] if ledger_integrity and self.ledger.events() else "0" * 64,
+            "ledger_head": self.ledger.latest_event_hash if ledger_integrity else "0" * 64,
             "journal_head": events[-1].event_hash if events else "0" * 64,
             "pipeline_cycle_id": None if pipeline_result is None else pipeline_result.scan_cycle_id,
             "performance_report_id": None if performance_report is None else performance_report.report_id,
