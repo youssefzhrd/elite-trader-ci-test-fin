@@ -163,12 +163,19 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
             market_data_health={
                 "status": "HEALTHY",
                 "last_success_at": datetime(2026, 12, 14, tzinfo=timezone.utc),
+                "last_data_at": datetime(2026, 12, 14, 0, 0, 1, tzinfo=timezone.utc),
             },
             generated_at_ms=1800000000104,
         )
+        aware_data = snapshot_to_dict(aware)
+        self.assertEqual(aware_data["snapshot"]["generated_at_ms"], 1800000000104)
         self.assertEqual(
-            snapshot_to_dict(aware)["health"]["market_data_health"]["last_success_at"],
+            aware_data["health"]["market_data_health"]["last_success_at"],
             "2026-12-14T00:00:00+00:00",
+        )
+        self.assertEqual(
+            aware_data["health"]["market_data_health"]["last_data_at"],
+            "2026-12-14T00:00:01+00:00",
         )
         naive = self.base.builder.build(
             market_data_health={
