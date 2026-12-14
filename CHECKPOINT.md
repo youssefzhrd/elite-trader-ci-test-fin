@@ -1599,3 +1599,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Push run 49195749951 and PR run 49195755130 both passed 527 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions. The new reconciliation regression passed on both runtimes.
 - Earlier source/checkpoint head 9abd80dfc5873edd15e7b50f62b6f28adb732976 passed 526 tests on both runtimes in push run 49195613079 and PR run 49195617484.
 - Next: update checkpoint with the exact PR run ID after confirming the corresponding PR workflow; continue handoff and reconciliation audit.
+
+
+## 2026-12-14 follow-up — use actual handoff time for book freshness
+- Critical freshness audit found execute_selected defaulted its timestamp to pipeline_result.scan_cycle.created_at. If an operator acted on a saved candidate later, the order book could appear age-zero because the engine compared it to the old scan timestamp instead of the actual handoff time.
+- Default handoff timestamp now uses datetime.now(timezone.utc); callers may still inject an explicit timestamp for deterministic simulations/tests. The independent PaperExecutionSimulator remains authoritative and rejects stale books.
+- Added delayed-handoff regression: a pipeline and book captured five seconds earlier, with no explicit execution time, is rejected as STALE_ORDER_BOOK and opens no position.
+- Updated deterministic successful handoff fixtures in tests_v10_handoff.py and tests_v10_performance.py to explicitly use the scan timestamp, so they model same-time simulated execution rather than relying on a stale default.
+- Implementation commit: c96d96f65230acd457bf56911a2fe84a03078d01. Handoff tests: 23b093c502290d98ddae4a85022caf0fce66fa37. Performance fixture correction: 610971d12e2c10ffe0add2367b1d431af8d1fca7.
+- Initial runs 49195967895/49195971553 and 49196026957/49196031787 failed because existing tests implicitly depended on scan-time fallback. After converting deterministic fixtures to explicit timestamps, final push run 49196127914 and PR run 49196135150 passed 528 tests on Python 3.12 and 3.15; 25/25 concurrency stress repetitions passed in all four jobs.
+- The new delayed stale-book regression passed in all four final jobs. No real exchange orders or live transport were introduced.
+- Next: review other timestamp injection points and enforce that runtime callers cannot use backdated timestamps to weaken freshness; then finish approval-token governance design.
