@@ -1440,3 +1440,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Push run `49192024978`: Python 3.12 and 3.15 both passed all 506 tests and 25/25 concurrency repetitions.
 - PR run `49192030618`: Python 3.12 and 3.15 both passed all 506 tests and 25/25 concurrency repetitions.
 - Next: add concurrent-writer snapshot regression coverage (including a separate SQLite connection/process boundary) and verify snapshot identity remains deterministic for the exact ledger/journal heads represented.
+
+
+## 2026-12-14 follow-up — bind dashboard integrity and projections to consistent read views
+- Added `AccountingLedger.read_transaction()`, a shared SQLite read-view context that holds one snapshot across multiple reads and uses a savepoint when nested.
+- `AccountingLedger.snapshot()` now reuses that context. `OperatorDashboardBuilder` wraps ledger integrity replay and accounting projection in one read transaction, so a second process cannot change account/position state between validation and projection.
+- Added `DecisionJournal.verified_tail(limit)`, which verifies the full hash chain and returns the newest events from the same query/read view. The dashboard now uses this instead of separate integrity and tail reads.
+- Dashboard snapshot IDs now fingerprint the exact accounting projection returned to the client rather than querying a possibly newer ledger head after the projection was captured.
+- Added deterministic concurrency regression: a second SQLite connection mutates the account projection between integrity replay and snapshot reads; the dashboard must still return the original verified read view.
+- Added a snapshot-ID race regression and a verified-journal-tail test.
+- The first CI pass after switching the dashboard to `verified_tail` failed two existing journal-failure tests because those tests still monkeypatched `verify_integrity`; the production builder now calls `verified_tail`. Corrected the fault injection to patch the actual boundary in commits `f07edf646e56ee37f76555d0a6f571621eb206ae` and `a1595f2dcee3c30d404572206870f1e2e5a3a416`. No production guard was weakened.
+- Final push run `49192663824`: Python 3.12 and 3.15 both passed all 510 tests and 25/25 concurrency repetitions.
+- Final PR run `49192670371`: Python 3.12 and 3.15 both passed all 510 tests and 25/25 concurrency repetitions.
+- Next: inspect journal integrity/read-view behavior under a concurrent append, then perform a final API/security regression sweep before frontend implementation begins.
