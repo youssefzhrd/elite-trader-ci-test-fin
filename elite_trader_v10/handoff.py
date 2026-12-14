@@ -669,7 +669,7 @@ class PaperCandidateExecutor:
                 "another paper handoff or reconciliation is active; recovery is blocked"
             )
         try:
-            return self._reconcile_pending_locked(engine)
+            return self._reconcile_pending_locked(engine, owner)
         finally:
             try:
                 self.journal.release_lease("paper-handoff", owner)
@@ -678,7 +678,7 @@ class PaperCandidateExecutor:
                 pass
 
     def _reconcile_pending_locked(
-        self, engine: PaperTradingEngine
+        self, engine: PaperTradingEngine, lease_owner: str
     ) -> tuple[Mapping[str, Any], ...]:
         if not isinstance(engine, PaperTradingEngine):
             raise TypeError("engine must be the independent PaperTradingEngine")
@@ -693,10 +693,31 @@ class PaperCandidateExecutor:
         # the pre-commit ledger snapshot while an expired lease owner is still
         # executing its paper transaction.
         with engine.ledger.atomic_write():
-            return self._reconcile_pending_under_ledger_lock(engine)
+            self._renew_reconciliation_lease(lease_owner)
+            # Refresh after obtaining the ledger reservation: a reconciler may
+            # have waited behind an engine transaction long enough to lose its lease.
+            self._pending_engine_event_ids = self._find_pending_requests()
+            self.journal.verify_integrity()
+            return self._reconcile_pending_under_ledger_lock(engine, lease_owner)
+
+    def _renew_reconciliation_lease(self, lease_owner: str) -> None:
+        try:
+            renewed = self.journal.renew_lease(
+                "paper-handoff", lease_owner,
+                now_ms=int(datetime.now(timezone.utc).timestamp() * 1000),
+                ttl_ms=300000,
+            )
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "reconciliation lease could not be verified or renewed"
+            ) from exc
+        if not renewed:
+            raise PaperHandoffJournalError(
+                "reconciliation lease expired or was replaced; recovery is blocked"
+            )
 
     def _reconcile_pending_under_ledger_lock(
-        self, engine: PaperTradingEngine
+        self, engine: PaperTradingEngine, lease_owner: str
     ) -> tuple[Mapping[str, Any], ...]:
         engine.ledger.verify_integrity()
 
@@ -788,6 +809,7 @@ class PaperCandidateExecutor:
             reconciled.append(payload)
 
         if journal_records:
+            self._renew_reconciliation_lease(lease_owner)
             try:
                 self.journal.append_batch(tuple(journal_records))
             except Exception as exc:
