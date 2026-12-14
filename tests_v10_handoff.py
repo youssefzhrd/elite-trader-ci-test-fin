@@ -104,6 +104,23 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(selected)
         self.candidate_id = selected[0].candidate_id
 
+    def _ledger_binding(self, engine_event_id=None):
+        events = self.ledger.events()
+        if engine_event_id is None:
+            head_hash = self.ledger.latest_event_hash
+        else:
+            matching = next(
+                (event for event in events if event["event_id"] == engine_event_id),
+                None,
+            )
+            if matching is None:
+                raise AssertionError(f"missing ledger event for binding: {engine_event_id}")
+            head_hash = matching["prev_hash"]
+        return {
+            "ledger_identity": self.ledger.ledger_identity,
+            "ledger_head_hash": head_hash,
+        }
+
     def tearDown(self):
         try:
             self.journal.close()
@@ -553,7 +570,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
     def test_executor_refreshes_external_pending_journal_state_before_handoff(self):
         self.journal.append(JournalAppend(
             "paper-request:external-pending-after-init", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": "external-pending-after-init", "candidate_id": "other-candidate"},
+            {**self._ledger_binding(), "engine_event_id": "external-pending-after-init", "candidate_id": "other-candidate"},
             int(self.cycle.created_at.timestamp() * 1000),
         ))
         result = self.executor.execute_selected(
@@ -570,7 +587,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
     def test_reconciliation_refreshes_external_pending_journal_state(self):
         self.journal.append(JournalAppend(
             "paper-request:external-pending-for-reconcile", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": "external-pending-for-reconcile", "candidate_id": "other-candidate"},
+            {**self._ledger_binding(), "engine_event_id": "external-pending-for-reconcile", "candidate_id": "other-candidate"},
             int(self.cycle.created_at.timestamp() * 1000),
         ))
         reconciled = self.executor.reconcile_pending(self.engine)
@@ -589,6 +606,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             f"paper-request:{unrelated_ledger_event_id}",
             "PAPER_EXECUTION_REQUEST",
             {
+                **self._ledger_binding(unrelated_ledger_event_id),
                 "engine_event_id": unrelated_ledger_event_id,
                 "candidate_id": "recovery-candidate",
                 "position_id": "expected-position",
@@ -631,6 +649,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             "paper-request:recovery-identity-engine-event",
             "PAPER_EXECUTION_REQUEST",
             {
+                **self._ledger_binding("recovery-identity-engine-event"),
                 "engine_event_id": "recovery-identity-engine-event",
                 "candidate_id": "recovery-candidate",
                 "position_id": "different-position-id",
@@ -665,6 +684,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
                 request_id,
                 "PAPER_EXECUTION_REQUEST",
                 {
+                    **self._ledger_binding(engine_event_id),
                     "engine_event_id": engine_event_id,
                     "candidate_id": "duplicate-request-candidate",
                     "position_id": "expected-position",
@@ -694,6 +714,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
                 f"paper-request:{engine_event_id}",
                 "PAPER_EXECUTION_REQUEST",
                 {
+                    **self._ledger_binding(engine_event_id),
                     "engine_event_id": engine_event_id,
                     "candidate_id": "batch-recovery-candidate",
                 },
@@ -847,7 +868,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
-            {"engine_event_id": "orphan-engine-event", "candidate_id": "old-candidate"},
+            {**self._ledger_binding(), "engine_event_id": "orphan-engine-event", "candidate_id": "old-candidate"},
             int(self.cycle.created_at.timestamp() * 1000),
         ))
         executor = _ApprovedTestExecutor(self.journal)
