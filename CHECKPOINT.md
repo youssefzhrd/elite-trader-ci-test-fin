@@ -1901,3 +1901,11 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI pending. No trading behavior, risk policy, ledger contents, or user state changed. This is snapshot integrity hardening only.
 - Prior verified journal/fingerprint matrix: push `49341987336`, PR `49342006013`; each Python runtime passed 581 tests (7 skips), 25/25 concurrency; Windows passed 9 tests (2 skips).
 - **Next:** validate deep immutability in the complete CI matrix, then continue checking the scanner-to-pipeline data boundary for mutable nested values and explicit-cycle retry safety.
+
+## 2026-12-14 — deep scanner snapshot immutability passed full CI
+- Deep-freeze implementation and regression fixture passed push run `49342428697` and PR run `49342440959`; all three jobs passed in both triggers.
+- Each Linux runtime ran **582 tests** (7 platform-specific skips) and **25/25** concurrency repetitions. Windows compiled the full package and all discovered test modules, then ran **9** DPAPI/host tests with 2 non-Windows-only skips. No compile-glob warning or test failure occurred.
+- The new regression confirms nested provider-owned health data is detached at scan time and the published nested channel maps reject mutation. Candle-row nested mappings/sequences are frozen through the same helper.
+- This closes the identified shallow-immutability gap at the scanner's published snapshot boundary. The fingerprint is computed from the detached immutable snapshot, and the pipeline's journal conflict test protects explicit cycle-ID reuse with changed fingerprint.
+- CI IDs: push `49342428697`, PR `49342440959`. Earlier passing pipeline/fingerprint IDs: `49341775079` / `49341788131`; checkpoint head prior to this scanner immutability unit had push `49341987336` / PR `49342006013`.
+- **Next:** review the actual market-data and order-book objects passed into scanner for immutable type guarantees, then proceed to operator-host lifecycle integration boundaries. Do not introduce any mock application or alter independent RiskGovernor protections.
