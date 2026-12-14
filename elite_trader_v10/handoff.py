@@ -736,10 +736,21 @@ class PaperCandidateExecutor:
                 raise PaperHandoffJournalError(
                     "ledger changed after the pending request without its matching engine event"
                 )
-            if ledger_event is not None and ledger_event.get("previous_hash") != request_ledger_head:
-                raise PaperHandoffJournalError(
-                    "ledger event does not extend the ledger head recorded by the pending request"
+            if ledger_event is not None:
+                ordered_events = engine.ledger.events()
+                event_index = next(
+                    (index for index, item in enumerate(ordered_events)
+                     if item["event_id"] == engine_event_id),
+                    None,
                 )
+                preceding_hashes = {
+                    item["event_hash"] for item in ordered_events[:event_index]
+                } if event_index is not None else set()
+                zero_hash = "0" * 64
+                if request_ledger_head != zero_hash and request_ledger_head not in preceding_hashes:
+                    raise PaperHandoffJournalError(
+                        "ledger event is not descended from the ledger head recorded by the pending request"
+                    )
             if ledger_event is not None:
                 ledger_payload = ledger_event.get("payload", {})
                 expected_identity = {
