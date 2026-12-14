@@ -106,6 +106,16 @@ class OperatorSessionManagerTests(unittest.TestCase):
         self.assertFalse(self.manager.validate_identity(*first_identity, now_ms=self.now + 3))
         self.assertFalse(self.manager.validate_identity(*second_identity, now_ms=self.now + 3))
 
+    def test_closed_manager_rejects_new_authentication_and_session_checks(self):
+        token = self._login()
+        principal, session = self.manager.approval_identity(token, now_ms=self.now + 1)
+        self.manager.close()
+        with self.assertRaisesRegex(OperatorSessionError, "manager is closed"):
+            self.manager.authenticate("operator", "correct horse", now_ms=self.now + 2)
+        with self.assertRaisesRegex(OperatorSessionError, "manager is closed"):
+            self.manager.require_session(token, now_ms=self.now + 2)
+        self.assertFalse(self.manager.validate_identity(principal, session, now_ms=self.now + 2))
+
     def test_credential_verifier_exception_does_not_authenticate(self):
         broken = OperatorSessionManager(
             lambda username, password: (_ for _ in ()).throw(RuntimeError("secret backend detail")),
