@@ -201,6 +201,15 @@ class OperatorDashboardBuilder:
             for item in accounting["open_positions"]
         )
 
+        lifecycle_manager = self.lifecycle_manager
+        if lifecycle_manager is None and self.candidate_executor is not None:
+            lifecycle_manager = self.candidate_executor.lifecycle_manager
+        executor_lifecycle_consistent = (
+            self.candidate_executor is None
+            or self.candidate_executor.lifecycle_manager is None
+            or self.candidate_executor.lifecycle_manager is lifecycle_manager
+        )
+
         markets: list[DashboardMarket] = []
         evaluation_by_id = {}
         if pipeline_result is not None:
@@ -237,7 +246,7 @@ class OperatorDashboardBuilder:
                 seen_strategies.add(key)
                 group = performance.get(key)
                 lifecycle_status = (
-                    self.lifecycle_manager.status(evaluation.strategy_id)
+                    lifecycle_manager.status(evaluation.strategy_id)
                     if self.lifecycle_manager is not None else "RESEARCH"
                 )
                 strategies.append(DashboardStrategy(
@@ -261,19 +270,19 @@ class OperatorDashboardBuilder:
             for record in pipeline_result.candidate_batch.records:
                 evaluation = evaluation_by_id.get(record.evaluation_id)
                 lifecycle_ok = True
-                if self.lifecycle_manager is not None:
-                    lifecycle_ok = not self.lifecycle_manager.is_retired(record.strategy_id)
+                if lifecycle_manager is not None:
+                    lifecycle_ok = not lifecycle_manager.is_retired(record.strategy_id)
                     if evaluation is not None and evaluation.validation_status == "PAPER_APPROVED":
                         lifecycle_ok = (
                             lifecycle_ok
-                            and self.lifecycle_manager.is_paper_approved(record.strategy_id)
+                            and lifecycle_manager.is_paper_approved(record.strategy_id)
                             and self.candidate_executor is not None
-                            and self.candidate_executor.lifecycle_manager is not None
-                            and self.candidate_executor.lifecycle_manager is self.lifecycle_manager
+                            and self.candidate_executor.lifecycle_manager is lifecycle_manager
                             and self.candidate_executor.lifecycle_manager.is_paper_approved(record.strategy_id)
                         )
                 elif evaluation is not None and evaluation.validation_status == "PAPER_APPROVED":
                     lifecycle_ok = False
+                lifecycle_ok = lifecycle_ok and executor_lifecycle_consistent
                 validation_ok = evaluation is not None and (
                     evaluation.validation_status in ("VALIDATED", "PAPER_APPROVED")
                     or (
