@@ -1487,3 +1487,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Test inventory: recursive tree at tested branch contains 23 tests_v10_*.py modules, all auto-discovered by CI. The currently verified count is 513 unique unittest cases per runtime. The user's earlier 542 figure is not represented in this mirror's current tree and remains an unverified count from a broader/older source; do not conflate it with the 513 verified cases.
 - PR remains draft. Server remains IPv4-loopback-only and unauthenticated; no LAN bind, TLS, pairing, mobile access, or frontend implementation is enabled.
 - Next: continue backend API/transport audit; before any LAN implementation, implement and test authenticated TLS pairing, token lifecycle/revocation, network-interface fencing, and the full negative matrix. The Windows/iPhone frontend remains a separate unimplemented product workstream.
+
+
+## 2026-12-14 follow-up — normalize protocol-level HTTP errors
+- Continued the operator HTTP boundary audit. Unsupported methods and request-parser errors previously fell through BaseHTTPRequestHandler's HTML error path, bypassing the endpoint's JSON error contract and security headers.
+- Added a non-reflective JSON send_error override so protocol/unsupported-method errors receive the same no-store, nosniff, frame denial, CSP, and connection-close headers as ordinary responses.
+- Added regression coverage for PATCH: it must return 501 with only {error:http_error} and hardened headers.
+- Implementation commit: 2b33b04f9448ac136423d8213968d1bc6262f9d6.
+- Test commit: 2964e7d811f4bb37aecc91199141f89fa3a4d7db.
+- Push run 49193586336 and PR run 49193591057: Python 3.12 and 3.15 each passed all 514 tests and 25/25 concurrency repetitions. The new unsupported-method test passed on all four jobs.
+- Python 3.15 emitted a ResourceWarning because the test did not explicitly close urllib's HTTPError object. Added explicit close in test-only commit 51030d7d04318a96e686c7bfb517e1a106fcc041.
+- Final warning-cleanup validation is running: push run 49193670678 and PR run 49193676397. Do not mark this last test-only commit green until both complete successfully on Python 3.12 and 3.15.
+- Operator server remains IPv4-loopback-only and read-only. No LAN bind, TLS, pairing, credentials, iPhone client, or Windows frontend has been enabled or claimed complete.
+- Next after CI: review dashboard API field semantics and operator lifecycle boundaries; then begin product-repository frontend planning as a distinct workstream.
