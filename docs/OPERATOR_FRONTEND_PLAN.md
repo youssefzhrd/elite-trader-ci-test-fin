@@ -45,6 +45,15 @@ The current repository is an isolated paper-core CI mirror. It contains no runna
 - Stale, disconnected, incomplete, or integrity-failed data must be visibly distinguished from healthy live updates. No optimistic success for an action until the server confirms it.
 - No UI can enable real exchange orders. The independent `RiskGovernor` and no-live-orders guard remain authoritative.
 
+## Backend-authoritative safety display
+
+- If `paper_only` is false or `live_trading_enabled` is true, show a critical safety fault and disable every trading-related control; the client must never try to enable live trading.
+- If `ledger_integrity` or `journal_integrity` is false, show an integrity fault and disable paper handoff controls.
+- If `accounting_complete` is false or `missing_mark_symbols` is non-empty, suppress equity-dependent decisions and paper handoff; show exactly which marks are missing.
+- If `reconciliation_required` is true, block paper handoff until the backend reports reconciliation complete.
+- If `operator_approval_required` is true, show the approval state explicitly; never silently auto-approve from the client.
+- The UI mirrors these server decisions for clarity but does not calculate or override eligibility. Backend checks remain authoritative at the moment of any future action.
+
 ## Frontend acceptance gates
 
 - Contract tests for every API schema version and unknown-field behavior.
