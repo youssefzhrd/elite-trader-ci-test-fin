@@ -6,7 +6,7 @@ from pathlib import Path
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.handoff import PaperCandidateExecutor
-from elite_trader_v10.journal import DecisionJournal
+from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.pipeline import DecisionPipeline
@@ -177,6 +177,28 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.assertFalse(snapshot.health.journal_integrity)
         self.assertFalse(snapshot.health.paper_execution_enabled)
         self.assertFalse(any(x.can_submit_paper for x in snapshot.candidates))
+
+    def test_snapshot_recent_events_are_latest_ten_in_sequence_order(self):
+        starting_count = self.journal.event_count
+        for index in range(12):
+            self.journal.append(JournalAppend(
+                f"dashboard-tail-{index + 1}",
+                "SYSTEM_ERROR",
+                {"index": index + 1},
+                1800000001000 + index,
+            ))
+        snapshot = OperatorDashboardBuilder(self.ledger, self.journal).build(
+            pipeline_result=self.pipeline_result,
+            generated_at_ms=1800000000010,
+        )
+        self.assertEqual(
+            [event.sequence for event in snapshot.recent_events],
+            list(range(starting_count + 3, starting_count + 13)),
+        )
+        self.assertEqual(
+            [event.event_id for event in snapshot.recent_events],
+            [f"dashboard-tail-{index}" for index in range(3, 13)],
+        )
 
     def test_snapshot_is_deterministic_for_same_sources_and_timestamp(self):
         builder = OperatorDashboardBuilder(self.ledger, self.journal)
