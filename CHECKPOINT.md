@@ -1643,3 +1643,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Corrected the stale checkpoint header: active work is on feature/ci-source-sha-followup, draft PR #7; main is only the base branch.
 - Added an explicit product progress board with separate backend, operator security, Windows frontend, iPhone frontend, home-Wi-Fi/pairing, and installer/QR chapters. Frontend and delivery workstreams are not complete and are not hidden inside backend status.
 - Latest checkpoint/design head ca80e4a006c7818f3c68bc4d073c656b155d4595 passed push run 49196480841 and PR run 49196488239: 528 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions on all four jobs.
+
+
+## 2026-12-14 — fail-closed ledger-integrity gate on engine mutations
+- Added `test_engine_mutation_fails_closed_when_ledger_integrity_check_fails` in `tests_v10_engine.py`. It injects a ledger-integrity failure immediately before a paper-engine entry and verifies the operation raises, appends no ledger events, opens no position, and leaves in-memory risk state unchanged.
+- Production behavior was already hardened in commit `820437a4f56cecf8f82a584556954daa5a1c55b3`: `_ledger_atomic_operation` calls `ledger.verify_integrity()` inside the same SQLite `BEGIN IMMEDIATE` reservation before refreshing risk state or executing a mutation.
+- The first test attempt (run `49197032392`) failed on both Python versions because the new test omitted the `LedgerIntegrityError` import. This was a test-only NameError; corrected in commit `2b9765a81df6f48ff11adad65c83371120df9fe6`.
+- Final verification: push run `49197089721` completed successfully. Python 3.12 and 3.15 each passed **531/531 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- Test addition commit: `e8c43cea814448c63d21c0da19dc2e3b3bcf754c`; import correction commit: `2b9765a81df6f48ff11adad65c83371120df9fe6`.
+- PR #7 remains open and draft; no merge, deployment, LAN exposure, credentials, or live order path was introduced. This is isolated paper-core validation only.
+- Next: add an end-to-end regression using a genuinely tampered on-disk ledger (not a mocked verifier) and prove a real engine mutation is blocked before any ledger/risk change. After that, continue backend/operator API hardening before starting the separately tracked Windows frontend, iPhone app, secure home-Wi-Fi pairing, and installer/QR delivery workstreams.
