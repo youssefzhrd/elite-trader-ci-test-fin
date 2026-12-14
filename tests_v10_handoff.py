@@ -140,6 +140,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             self.journal, approval_authority=self.executor.test_authority,
             principal_id="test-operator", session_id="different-session",
             approval_session_validator=lambda principal, session, *, now_ms: True,
+            approval_snapshot_validator=lambda snapshot_id, pipeline, candidate_id, *, now_ms: True,
         )
         result = wrong_session.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
