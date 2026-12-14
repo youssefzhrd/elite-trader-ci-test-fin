@@ -1949,3 +1949,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Checkpoint commit `ee0171399db88f7876fd716cae154a442333fc70` passed push run `49343974069` and PR run `49343988832`; all three jobs passed on both triggers.
 - Each Python 3.12/3.15 suite ran **582 tests** (7 platform skips) and passed **25/25** concurrency repetitions. Windows package/test compilation passed and the DPAPI/host suite ran 9 tests (2 platform skips).
 - PR #7 remains open and draft. No merge or deployment.
+
+## 2026-12-14 — final checkpoint CI confirmation
+- Checkpoint commit `c99c220ebe8861d1181fba12490fdb2d20ec43d6` passed push run `49344174904` and PR run `49344190621`; all three jobs passed on both triggers.
+- Python 3.12 and 3.15 each ran **582 tests** (7 platform-specific skips), with 25/25 concurrency repetitions. Windows compilation and DPAPI/host tests passed (9 executed, 2 platform-specific skips).
+- No live orders, merge, deployment, or user-state changes.
