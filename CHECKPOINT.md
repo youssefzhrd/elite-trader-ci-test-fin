@@ -1680,3 +1680,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI run `49197584194` completed successfully: Python 3.12 and 3.15 each passed **534/534 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
 - PR #7 remains open and draft; no merge, deployment, LAN exposure, credentials, or live exchange order capability.
 - Next: continue hardening reconciliation against ambiguous/duplicate requests and partial multi-result publication; retain atomic journal batch writes and fail-closed behavior.
+
+
+## 2026-12-14 — duplicate request identity fails closed during recovery
+- Added `test_reconciliation_rejects_duplicate_requests_for_engine_event`. Two distinct durable request records claiming the same engine event ID are now proven to be ambiguous: reconciliation raises, leaves the engine event pending, and writes no result.
+- The implementation from `599ff167eb635fedb8ff6cfdfe68ab6316621990` already enforces exactly one canonical request per engine event and batches all validated reconciliation results in one journal transaction.
+- Test commit: `de311d2698970f162eb030b68adeed4f24e3ef21`.
+- CI run `49197719990` completed successfully: Python 3.12 and 3.15 each passed **535/535 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- PR #7 remains open and draft. GitHub currently reports `mergeable=false`; do not merge or auto-resolve base conflicts. The public feature branch remains the only active work target.
+- Next: verify the final checkpoint head's CI, then continue recovery publication failure-injection and journal/ledger reconciliation audits. Keep all paper-only, RiskGovernor, no-live-orders, loopback-only, and frontend/mobile-not-yet-enabled constraints intact.
