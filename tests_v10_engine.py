@@ -1599,6 +1599,43 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(risk.state_dict(), risk_before)
         self.assertTrue(ledger.verify_integrity())
 
+    def test_engine_mutation_rejects_tampered_on_disk_ledger(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor()
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        risk_before = risk.state_dict()
+        event_count_before = len(ledger.events())
+        initial_event_id = ledger.events()[0]["event_id"]
+
+        # Simulate out-of-band disk corruption while preserving the event row.
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+                ('{"tampered":true}', initial_event_id),
+            )
+            ledger._conn.execute("COMMIT")
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "Ledger event hash mismatch"):
+            engine.open_position(
+                event_id="tampered-ledger-entry",
+                position_id="tampered-ledger-position",
+                book=self.make_book(),
+                side="LONG",
+                stop_price="98",
+                market_data_fresh=True,
+                mark_prices={"BTCUSDT": "100"},
+                requested_notional="10",
+                at=self.now,
+            )
+
+        self.assertEqual(len(ledger.events()), event_count_before)
+        self.assertEqual(ledger.snapshot()["open_position_count"], 0)
+        self.assertEqual(risk.state_dict(), risk_before)
+        with self.assertRaisesRegex(LedgerIntegrityError, "Ledger event hash mismatch"):
+            ledger.verify_integrity()
+
     def test_engine_derives_daily_trade_limit_from_durable_open_events(self):
         ledger = self.make_ledger("100")
         risk = RiskGovernor(RiskConfig(
