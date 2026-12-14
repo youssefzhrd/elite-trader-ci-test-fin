@@ -176,6 +176,36 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(self.journal.verify_integrity())
 
 
+    def test_revoked_session_blocks_previously_issued_approval(self):
+        timestamp = self.cycle.created_at
+        now_ms = int(timestamp.timestamp() * 1000)
+        authority = self.executor.test_authority
+        claims = self.executor.build_approval_claims(
+            self.pipeline_result, self.candidate_id, snapshot_id="revocation-snapshot",
+            event_id="revoked-session-event", position_id="revoked-session-position",
+            requested_notional="20",
+        )
+        challenge = authority.issue_challenge(
+            "test-operator", "test-session", claims, now_ms=now_ms,
+        )
+        assertion = authority.approve_challenge(
+            challenge, "test-operator", "test-session", now_ms=now_ms,
+        )
+        revoked_executor = PaperCandidateExecutor(
+            self.journal, approval_authority=authority,
+            principal_id="test-operator", session_id="test-session",
+            approval_session_validator=lambda principal, session, *, now_ms: False,
+        )
+        result = revoked_executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="revoked-session-event", position_id="revoked-session-position",
+            requested_notional="20", snapshot_id="revocation-snapshot",
+            approval_assertion=assertion, allow_unvalidated_paper=True, at=timestamp,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "OPERATOR_SESSION_EXPIRED_OR_REVOKED")
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_unvalidated_candidate_requires_explicit_paper_research_opt_in(self):
         result = self.executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
