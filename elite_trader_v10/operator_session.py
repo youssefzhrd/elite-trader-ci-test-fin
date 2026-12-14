@@ -64,6 +64,7 @@ class OperatorSessionManager:
         self._lock = RLock()
         self._sessions: dict[str, OperatorSession] = {}
         self._failures: dict[str, tuple[int, int]] = {}
+        self._closed = False
 
     @staticmethod
     def _now(now_ms: int) -> int:
@@ -89,6 +90,8 @@ class OperatorSessionManager:
         if not isinstance(password, str) or not password or len(password) > 4096:
             raise OperatorSessionError("invalid credentials")
         with self._lock:
+            if self._closed:
+                raise OperatorSessionError("operator session manager is closed")
             failures, last_failure = self._failures.get(user_key, (0, 0))
             if failures >= self._max_failed_attempts and now - last_failure < self._lockout_ms:
                 raise OperatorSessionError("authentication temporarily locked")
@@ -119,6 +122,8 @@ class OperatorSessionManager:
         now = self._now(now_ms)
         key = self._token_key(token)
         with self._lock:
+            if self._closed:
+                raise OperatorSessionError("operator session manager is closed")
             session = self._sessions.get(key)
             if session is None:
                 raise OperatorSessionError("session is invalid or expired")
@@ -173,6 +178,8 @@ class OperatorSessionManager:
         if not isinstance(principal_id, str) or not isinstance(session_id, str):
             return False
         with self._lock:
+            if self._closed:
+                return False
             for key, session in tuple(self._sessions.items()):
                 if session.principal_id != principal_id or session.session_id != session_id:
                     continue
@@ -196,5 +203,6 @@ class OperatorSessionManager:
             self._sessions.clear()
     def close(self) -> None:
         with self._lock:
+            self._closed = True
             self._sessions.clear()
             self._failures.clear()
