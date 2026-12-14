@@ -1610,3 +1610,10 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Initial runs 49195967895/49195971553 and 49196026957/49196031787 failed because existing tests implicitly depended on scan-time fallback. After converting deterministic fixtures to explicit timestamps, final push run 49196127914 and PR run 49196135150 passed 528 tests on Python 3.12 and 3.15; 25/25 concurrency stress repetitions passed in all four jobs.
 - The new delayed stale-book regression passed in all four final jobs. No real exchange orders or live transport were introduced.
 - Next: review other timestamp injection points and enforce that runtime callers cannot use backdated timestamps to weaken freshness; then finish approval-token governance design.
+
+
+## 2026-12-14 follow-up — execution timestamp audit
+- Reviewed the remaining engine timestamp defaults. PaperTradingEngine's own default path uses current UTC when at is omitted; the unsafe scan-time fallback was isolated to PaperCandidateExecutor and is now corrected.
+- Explicit at remains an injectable simulation/test clock. Production callers must not pass a backdated timestamp; the operator API contract and future authenticated client must keep execution timestamps server-generated.
+- Source head 610971d12e2c10ffe0add2367b1d431af8d1fca7 passed push run 49196127914 and PR run 49196135150: 528 tests on Python 3.12/3.15 and 25/25 concurrency stress repetitions in all four jobs.
+- The checkpoint-only head 951cf6fbb42dce8aee8fb90d5a60b58bc444df0a has its own validation workflow; wait for it before declaring the newest PR head green.
