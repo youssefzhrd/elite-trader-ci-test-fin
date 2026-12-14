@@ -62,6 +62,27 @@ class AccountingLedgerTests(unittest.TestCase):
         )
         self.assertEqual(ledger.latest_event_hash, ledger.events()[-1]["event_hash"])
 
+    def test_snapshot_uses_savepoint_inside_outer_write_transaction(self):
+        ledger = self.make_ledger()
+        with self.assertRaisesRegex(RuntimeError, "rollback snapshot test"):
+            with ledger.atomic_write():
+                ledger.record_position_open(
+                    event_id="snapshot-savepoint-open",
+                    position_id="snapshot-savepoint-position",
+                    symbol="BTCUSDT",
+                    side="LONG",
+                    qty="0.1",
+                    entry_price="100",
+                    entry_fee="0",
+                    stop_price="98",
+                    occurred_at="2026-12-14T00:00:00+00:00",
+                )
+                projection = ledger.snapshot({"BTCUSDT": "100"})
+                self.assertEqual(projection["open_position_count"], 1)
+                raise RuntimeError("rollback snapshot test")
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
     def _symbol_execution_context(self, symbol):
         return {
             "model_version": "paper-depth-v1",
