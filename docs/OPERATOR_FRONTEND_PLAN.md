@@ -37,6 +37,8 @@ The current repository is an isolated paper-core CI mirror. It contains no runna
 
 - Initial phone and desktop dashboards are read-only. Any future operator action is a separate backend API design with permission scopes, explicit confirmation, fresh state/risk checks, idempotency, and audit.
 - A client-side button state is never proof of eligibility. The backend rechecks candidate state, market freshness, ledger/journal integrity, accounting marks, lifecycle, and risk at action time.
+- Treat the health fields as separate signals: `status` (provider state), `stale` (boolean freshness gate), `freshness` (category), `age_seconds`, `last_success_at`, `last_data_at`, `consecutive_failures`, and `error_count`. Do not infer freshness from `status` alone.
+- If `stale=true`, data is stale even if a provider status string says HEALTHY. If status/freshness is missing or unknown, render UNKNOWN/UNAVAILABLE rather than green. Preserve the snapshot generation timestamp separately from source-data timestamps.
 - Stale, disconnected, incomplete, or integrity-failed data must be visibly distinguished from healthy live updates. No optimistic success for an action until the server confirms it.
 - No UI can enable real exchange orders. The independent `RiskGovernor` and no-live-orders guard remain authoritative.
 
