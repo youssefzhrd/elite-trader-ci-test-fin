@@ -273,6 +273,22 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.journal.read()), journal_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_journal_tampering_after_executor_start_blocks_handoff(self):
+        event = self.journal.read(limit=1)[0]
+        self.journal._conn.execute("DROP TRIGGER decision_events_no_update")
+        self.journal._conn.execute(
+            "UPDATE decision_events SET payload_json = '{}' WHERE event_id = ?",
+            (event.event_id,),
+        )
+        with self.assertRaises(PaperHandoffJournalError):
+            self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="blocked-by-journal-tampering",
+                position_id="journal-tampering-position",
+                allow_unvalidated_paper=True,
+            )
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_journal_request_failure_prevents_engine_call(self):
         self.journal.close()
         with self.assertRaises(PaperHandoffJournalError):
