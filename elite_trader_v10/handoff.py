@@ -420,9 +420,47 @@ class PaperCandidateExecutor:
             ) from exc
         self.journal.verify_integrity()
         engine.ledger.verify_integrity()
-        reconciled = []
+
+        requests_by_engine_event: dict[str, list[Any]] = {}
+        for event in self._all_events():
+            if event.event_type != "PAPER_EXECUTION_REQUEST":
+                continue
+            engine_event_id = str(event.payload.get("engine_event_id", ""))
+            if engine_event_id:
+                requests_by_engine_event.setdefault(engine_event_id, []).append(event)
+
+        reconciled: list[Mapping[str, Any]] = []
+        journal_records: list[JournalAppend] = []
         for engine_event_id in sorted(self._pending_engine_event_ids):
+            requests = requests_by_engine_event.get(engine_event_id, [])
+            if len(requests) != 1:
+                raise PaperHandoffJournalError(
+                    "pending engine event must have exactly one durable execution request"
+                )
+            request = requests[0]
+            if request.event_id != f"paper-request:{engine_event_id}":
+                raise PaperHandoffJournalError(
+                    "pending execution request has a non-canonical event identity"
+                )
+
             ledger_event = engine.ledger.get_event(engine_event_id)
+            if ledger_event is not None:
+                ledger_payload = ledger_event.get("payload", {})
+                expected_identity = {
+                    "position_id": request.payload.get("position_id"),
+                    "symbol": request.payload.get("symbol"),
+                    "side": request.payload.get("side"),
+                }
+                if (
+                    ledger_event.get("event_type") != "POSITION_OPENED"
+                    or any(value is None for value in expected_identity.values())
+                    or any(ledger_payload.get(key) != value
+                           for key, value in expected_identity.items())
+                ):
+                    raise PaperHandoffJournalError(
+                        "ledger event does not match the pending paper execution request"
+                    )
+
             payload = {
                 "engine_event_id": engine_event_id,
                 "status": "LEDGER_EVENT_FOUND" if ledger_event is not None else "NO_LEDGER_EVENT",
@@ -430,12 +468,15 @@ class PaperCandidateExecutor:
                 "ledger_event": None if ledger_event is None else ledger_event,
                 "reconciled_from": "verified_accounting_ledger",
             }
-            self.journal.append(JournalAppend(
+            journal_records.append(JournalAppend(
                 event_id=f"paper-result:{engine_event_id}",
                 event_type="PAPER_EXECUTION_RESULT",
                 payload=payload,
             ))
             reconciled.append(payload)
+
+        if journal_records:
+            self.journal.append_batch(tuple(journal_records))
         self._pending_engine_event_ids.clear()
         return tuple(reconciled)
 
