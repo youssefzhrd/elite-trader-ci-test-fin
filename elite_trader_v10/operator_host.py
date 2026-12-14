@@ -99,6 +99,7 @@ class OperatorHostSecurity:
             not isinstance(current_snapshot, OperatorDashboardSnapshot)
             or not isinstance(current_pipeline, DecisionPipelineResult)
             or current_snapshot.snapshot_id != snapshot.snapshot_id
+            or current_snapshot.generated_at_ms != snapshot.generated_at_ms
             or current_pipeline.scan_cycle_id != pipeline_result.scan_cycle_id
         ):
             raise OperatorHostSecurityError("approval snapshot is no longer current")
