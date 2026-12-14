@@ -478,7 +478,10 @@ class PaperTradingEngine:
         if pre_execution_guard is not None:
             if not callable(pre_execution_guard):
                 raise ValueError("pre_execution_guard must be callable")
-            if not pre_execution_guard():
+            guard_passed = pre_execution_guard()
+            if not isinstance(guard_passed, bool):
+                raise ValueError("pre_execution_guard must return a boolean")
+            if not guard_passed:
                 return PaperEngineResult(
                     False, "HANDOFF_FENCE_REJECTED", position_id=position_id,
                 )
