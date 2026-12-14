@@ -288,6 +288,21 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(result.reason, "STALE_ORDER_BOOK")
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_backdated_simulation_timestamp_cannot_extend_operator_approval(self):
+        backdated = datetime.now(timezone.utc) - timedelta(minutes=2)
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="backdated-approval", position_id="backdated-position",
+            requested_notional="20", allow_unvalidated_paper=True, at=backdated,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "OPERATOR_APPROVAL_INVALID")
+        self.assertFalse(any(
+            event.event_type == "OPERATOR_APPROVAL_CONSUMED"
+            for event in self.journal.read()
+        ))
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_retired_strategy_cannot_use_a_stale_selected_candidate(self):
         selected_record = next(
             x for x in self.pipeline_result.candidate_batch.records
