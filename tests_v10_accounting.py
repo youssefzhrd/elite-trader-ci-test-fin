@@ -46,6 +46,20 @@ class AccountingLedgerTests(unittest.TestCase):
                 )
             ledger._conn.execute("COMMIT")
 
+    def test_ledger_identity_is_stable_on_reopen_and_distinct_for_new_files(self):
+        ledger = self.make_ledger("100")
+        identity = ledger.ledger_identity
+        reopened = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.ledger_identity, identity)
+        self.assertTrue(reopened.verify_integrity())
+
+        other_path = os.path.join(self.temp.name, "other-ledger.sqlite3")
+        other = AccountingLedger(other_path, "paper-account", "100")
+        self.addCleanup(other.close)
+        self.assertNotEqual(other.ledger_identity, identity)
+        self.assertTrue(other.verify_integrity())
+
     def test_latest_event_hash_matches_ledger_head(self):
         ledger = self.make_ledger()
         self.assertEqual(ledger.latest_event_hash, ledger.events()[-1]["event_hash"])
