@@ -513,6 +513,48 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         ))
         self.assertTrue(self.journal.verify_integrity())
 
+    def test_reconciliation_result_batch_rolls_back_on_publication_failure(self):
+        timestamp_ms = int(self.cycle.created_at.timestamp() * 1000)
+        for engine_event_id in ("reconcile-a", "reconcile-b"):
+            self.journal.append(JournalAppend(
+                f"paper-request:{engine_event_id}",
+                "PAPER_EXECUTION_REQUEST",
+                {
+                    "engine_event_id": engine_event_id,
+                    "candidate_id": "batch-recovery-candidate",
+                },
+                timestamp_ms,
+            ))
+        self.journal._conn.execute("""
+            CREATE TRIGGER fail_second_reconciliation_result
+            BEFORE INSERT ON decision_events
+            WHEN NEW.event_id = 'paper-result:reconcile-b'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected reconciliation publication failure');
+            END;
+        """)
+        event_count_before = self.journal.event_count
+
+        with self.assertRaisesRegex(
+            PaperHandoffJournalError,
+            "pending handoff reconciliation could not be durably journaled",
+        ):
+            self.executor.reconcile_pending(self.engine)
+
+        self.assertEqual(self.journal.event_count, event_count_before)
+        self.assertTrue(self.executor.reconciliation_required)
+        self.assertFalse(any(
+            event.event_id in {
+                "paper-result:reconcile-a",
+                "paper-result:reconcile-b",
+            }
+            for event in self.journal.read()
+        ))
+        self.assertTrue(self.journal.verify_integrity())
+        self.journal._conn.execute(
+            "DROP TRIGGER fail_second_reconciliation_result"
+        )
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
