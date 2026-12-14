@@ -234,6 +234,7 @@ class OperatorHostSecurity:
             principal_id=principal_id, session_id=session_id,
             approval_session_guard=self.sessions.execute_if_identity_active,
             approval_snapshot_validator=validate_snapshot,
+            clock=self._clock,
         )
 
     def replace_password(
