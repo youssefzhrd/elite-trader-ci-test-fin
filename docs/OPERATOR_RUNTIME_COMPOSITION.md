@@ -10,7 +10,7 @@ Paper-only is mandatory. There is no exchange order-placement client in the pape
 
 | Component | Existing responsibility | Runtime owner requirement |
 |---|---|---|
-| `BinanceMarketDataAdapter` | Public USD-M market data, exchange rules, freshness health; no order API | One process-owned instance; close its client at shutdown |
+| `BinanceUsdMMarketData` | Public USD-M market data, exchange rules, freshness health; no order API | One process-owned instance; close its client at shutdown |
 | `PaperMarketScanner` | Complete-universe validation, symbol ranking, per-symbol books/candles | Runtime supplies the active symbol universe and scan policy |
 | `DecisionPipeline` | Context/regime/strategy evaluation, candidate ranking, append-only journal batch | Runtime owns previous-regime cache and any scoped history provider |
 | `AccountingLedger` | Durable accounting, integrity, replay, risk-state persistence | Open existing configured DB; never replace/reset it on startup |
