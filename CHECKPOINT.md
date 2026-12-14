@@ -1521,3 +1521,15 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Push run 49194040867 and PR run 49194046441 passed on Python 3.12 and 3.15: 515 tests per runtime and 25/25 concurrency stress repetitions. Logs confirm the new serialization regression passed on all four jobs.
 - API v1 field allowlists remain unchanged. Health extension fields remain allowlisted and credentials remain excluded. Dashboard transport remains GET-only, loopback-only, and does not expose a candidate submission action. Candidate can_submit_paper remains a gating/eligibility signal; operator_approval_required remains true.
 - Next: audit dashboard eligibility semantics and stale-market-data indicators, then document the read-only operator contract for the future Windows/iPhone frontend. No LAN exposure until TLS/authenticated pairing/revocation/fencing are implemented.
+
+
+## 2026-12-14 follow-up — align handoff and dashboard negative-expectancy gates
+- Dashboard/handoff audit found a policy mismatch: dashboard eligibility correctly rejected NEGATIVE_HISTORICAL_EXPECTANCY even when allow_unvalidated_paper was true, but PaperCandidateExecutor's broad unvalidated opt-in allowed that status through. This could bypass a known negative historical result at the handoff boundary.
+- PaperCandidateExecutor now blocks NEGATIVE_HISTORICAL_EXPECTANCY explicitly before the research opt-in check. Removed a duplicated PAPER_APPROVED lifecycle validation block while preserving the single authoritative approval check.
+- Added direct handoff regression proving the opt-in cannot pass a negative-expectancy evaluation and no position is opened. Added dashboard regression proving selected negative-expectancy candidates remain ineligible even with the same opt-in.
+- Implementation commit: a4d6c806369f0c96a18f60d2b9df258f99440508.
+- Regression test commit: 3192b904053d0c1ae424f3053670d848cbfdd962.
+- Push run 49194242389 and PR run 49194248026 both passed Python 3.12 and Python 3.15: 517 tests per runtime and 25/25 concurrency stress repetitions. Logs confirm both new regressions passed in all four jobs.
+- Prior API hardening (eab7812003a990066d353826f253a6d2c99cef79 / 7faa676b41c8d2edf5416675a030e5fe48d550c2) also passed 515 tests on both runtimes in push run 49194040867 and PR run 49194046441.
+- Candidate can_submit_paper remains a read-only eligibility signal, not a direct action. operator_approval_required remains true. No live-order path, RiskGovernor behavior, or network binding changed.
+- Next: audit the remaining dashboard/handoff gates for parity (retired strategy, approval state, entry-data readiness, ledger/journal integrity, reconciliation), then define a versioned read-only UI contract. Windows/iPhone frontend is still a separate unimplemented workstream.
