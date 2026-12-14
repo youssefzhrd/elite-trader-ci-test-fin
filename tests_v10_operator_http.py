@@ -104,6 +104,30 @@ class OperatorHttpServerTests(unittest.TestCase):
         finally:
             fixture.close()
 
+    def test_dashboard_endpoint_preserves_integrity_failure_state(self):
+        from tests_v10_operator_api import OperatorDashboardBuilderTestsFixture
+        fixture = OperatorDashboardBuilderTestsFixture()
+        try:
+            def broken_integrity():
+                raise RuntimeError("ledger unavailable")
+            fixture.ledger.verify_integrity = broken_integrity
+            snapshot = fixture.builder.build(
+                pipeline_result=fixture.pipeline_result,
+                generated_at_ms=1800000000201,
+            )
+            with self._server(lambda: snapshot) as server:
+                with urlopen(
+                    f"http://127.0.0.1:{server.address[1]}/dashboard", timeout=2
+                ) as response:
+                    self.assertEqual(response.status, 200)
+                    body = json.loads(response.read())
+            self.assertFalse(body["health"]["ledger_integrity"])
+            self.assertFalse(body["health"]["accounting_complete"])
+            self.assertFalse(body["health"]["paper_execution_enabled"])
+            self.assertIsNone(body["account"]["equity"])
+        finally:
+            fixture.close()
+
     def test_write_methods_are_rejected(self):
         with self._server() as server:
             url = f"http://127.0.0.1:{server.address[1]}/dashboard"
