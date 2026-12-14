@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Mapping, Optional
+import uuid
 
 from .execution import OrderBookSnapshot
 from .journal import DecisionJournal, JournalAppend
@@ -112,6 +113,50 @@ class PaperCandidateExecutor:
         return None
 
     def execute_selected(
+        self,
+        pipeline_result: DecisionPipelineResult,
+        candidate_id: str,
+        engine: PaperTradingEngine,
+        *,
+        event_id: str,
+        position_id: str,
+        requested_notional: Any | None = None,
+        mark_prices: Optional[Mapping[str, Any]] = None,
+        at=None,
+        allow_unvalidated_paper: bool = False,
+    ) -> PaperCandidateHandoffResult:
+        """Serialize handoffs across processes sharing the durable journal database."""
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise ValueError("candidate_id must be non-empty")
+        owner = uuid.uuid4().hex
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        try:
+            acquired = self.journal.acquire_lease(
+                "paper-handoff", owner, now_ms=now_ms, ttl_ms=300000
+            )
+        except Exception as exc:
+            raise PaperHandoffJournalError(
+                "decision journal is unavailable; paper handoff is blocked"
+            ) from exc
+        if not acquired:
+            return self._result(
+                candidate_id, False, "PAPER_HANDOFF_BUSY", None, "BUSY", ()
+            )
+        try:
+            return self._execute_selected(
+                pipeline_result, candidate_id, engine,
+                event_id=event_id, position_id=position_id,
+                requested_notional=requested_notional, mark_prices=mark_prices,
+                at=at, allow_unvalidated_paper=allow_unvalidated_paper,
+            )
+        finally:
+            try:
+                self.journal.release_lease("paper-handoff", owner)
+            except Exception:
+                # The bounded lease expires if release cannot be persisted.
+                pass
+
+    def _execute_selected(
         self,
         pipeline_result: DecisionPipelineResult,
         candidate_id: str,
