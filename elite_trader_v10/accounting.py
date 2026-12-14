@@ -672,6 +672,29 @@ class AccountingLedger:
             raise
 
     @contextmanager
+    def read_transaction(self):
+        """Hold one consistent SQLite read view across multiple ledger reads."""
+        with self._lock:
+            nested_transaction = self._conn.in_transaction
+            if nested_transaction:
+                self._conn.execute("SAVEPOINT ledger_read_scope")
+            else:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+                if nested_transaction:
+                    self._conn.execute("RELEASE SAVEPOINT ledger_read_scope")
+                else:
+                    self._conn.execute("COMMIT")
+            except Exception:
+                if nested_transaction:
+                    self._conn.execute("ROLLBACK TO SAVEPOINT ledger_read_scope")
+                    self._conn.execute("RELEASE SAVEPOINT ledger_read_scope")
+                elif self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    @contextmanager
     def atomic_write(self):
         """Hold a cross-process SQLite write reservation across a compound engine operation."""
         with self._lock:
