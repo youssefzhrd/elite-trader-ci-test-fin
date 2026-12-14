@@ -41,6 +41,30 @@ class DecisionJournalTests(unittest.TestCase):
         finally:
             other.close()
 
+    def test_lease_ownership_check_detects_expiry_and_owner_replacement(self):
+        now_ms = 1800000000000
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms, ttl_ms=1000,
+        ))
+        self.assertTrue(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 999,
+        ))
+        self.assertFalse(self.journal.owns_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 999,
+        ))
+        self.assertFalse(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 1000,
+        ))
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 1000, ttl_ms=1000,
+        ))
+        self.assertFalse(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 1001,
+        ))
+        self.assertTrue(self.journal.owns_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 1001,
+        ))
+
     def test_expired_durable_lease_can_be_reclaimed_by_another_owner(self):
         now_ms = 1800000000000
         self.assertTrue(self.journal.acquire_lease(
