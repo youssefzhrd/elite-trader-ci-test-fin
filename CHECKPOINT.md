@@ -1572,3 +1572,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Push run 49195259985 and PR run 49195264666 both passed Python 3.12 and 3.15: 526 tests per runtime, with 25/25 concurrency stress repetitions on all four jobs. Logs confirm all new lease tests passed.
 - Lease TTL is five minutes; unresolved PAPER_EXECUTION_REQUEST events continue to block subsequent attempts after lease expiry until reconciliation. The lease serializes processes sharing the same journal database; it does not coordinate separate journal databases.
 - Next: audit the engine's order-book freshness, price/stop bounds, and risk-gate result semantics against dashboard preflight status; then document the API contract for desktop/mobile clients.
+
+
+## 2026-12-14 follow-up — document operator API and engine-final execution semantics
+- Added docs/OPERATOR_API_CONTRACT.md describing the read-only v1 schema, exact-decimal/null/timestamp conventions, endpoint scope, field sections, integrity behavior, and future client semantics.
+- Clarified in DashboardCandidate that can_submit_paper is only a snapshot-time preflight eligibility indicator. It is not an approval, order, or guarantee of execution.
+- Audit of PaperTradingEngine confirms final checks still reject stale/future order books, stale/missing symbol rules, incomplete accounting, risk-limit breaches, insufficient visible depth, excessive spread/slippage, and actual fill risk above approved budget. Dashboard preflight cannot guarantee these later checks because the builder has no engine config or live execution context.
+- Important unresolved governance gap: health.operator_approval_required is true and the HTTP API has no action route, but PaperCandidateExecutor itself does not yet require a per-trade operator approval identifier. Keep transport read-only and do not build a submit action until an explicit approval contract is designed and enforced at the executor boundary.
+- API contract documentation commit: 8362ca6190a61bf9b98dde0943ce0e1f438db885. Eligibility semantics comment commit: 07bd672e1152c42910ea62f13150be067faa6e81.
+- Durable lease validation remains green at source commit b4abc1e0dc6390be94d3fdcdda0ea9636a07eb28: push run 49195259985 and PR run 49195264666, 526 tests on each Python 3.12/3.15 job and 25/25 concurrency repetitions.
+- Latest docs/comment/checkpoint commits require their own CI confirmation; do not claim the new head green until its workflows finish.
+- Next: design and enforce per-trade operator approval at the executor boundary (with durable approval journal record and replay/idempotency checks), then align final engine rejection reasons with the dashboard display contract. Do not expose LAN or add frontend submit controls before this gate is enforced.
