@@ -81,6 +81,26 @@ class DecisionPipelineTests(unittest.TestCase):
         self.assertEqual(first.journal_event_ids, second.journal_event_ids)
         self.assertEqual(first.candidate_batch.batch_id, second.candidate_batch.batch_id)
 
+    def test_changed_snapshot_with_reused_cycle_id_is_rejected_by_journal(self):
+        cycle, _ = make_cycle("BTCUSDT")
+        self.pipeline.run(cycle)
+        original_count = self.journal.event_count
+
+        changed = ScanCycle(
+            cycle_id=cycle.cycle_id,
+            created_at=cycle.created_at,
+            interval=cycle.interval,
+            requested_symbols=cycle.requested_symbols,
+            selected_symbols=cycle.selected_symbols,
+            results=cycle.results,
+            status=cycle.status,
+            universe_fingerprint="c" * 64,
+        )
+        with self.assertRaises(DecisionPipelineJournalError):
+            self.pipeline.run(changed)
+        self.assertEqual(self.journal.event_count, original_count)
+        self.assertTrue(self.journal.verify_integrity())
+
     def test_history_provider_is_scoped_to_context_and_regime(self):
         cycle, _ = make_cycle("BTCUSDT")
         seen = []
