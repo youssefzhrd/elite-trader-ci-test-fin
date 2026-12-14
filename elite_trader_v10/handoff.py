@@ -296,6 +296,11 @@ class PaperCandidateExecutor:
             engine.ledger.verify_integrity()
             ledger_identity = engine.ledger.ledger_identity
             ledger_head_hash = engine.ledger.latest_event_hash
+            if engine.ledger.get_event(event_id) is not None:
+                return self._record_preflight_block(
+                    pipeline_result, candidate_id, event_id,
+                    "LEDGER_EVENT_EXISTS_WITHOUT_PENDING_JOURNAL_REQUEST",
+                )
         except Exception:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "LEDGER_INTEGRITY_FAILED"
