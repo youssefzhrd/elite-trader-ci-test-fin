@@ -1928,3 +1928,9 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - It explicitly states the document is not an application implementation and does not authorize a fake UI, LAN/mobile access, or write endpoints. Desktop UI, frontend, iPhone, secure pairing, and installer remain separate product chapters and unimplemented.
 - This is a documentation-only architecture artifact; no trading/runtime code or persisted user state changed. CI for the latest docs head is pending; package/test CI still runs to guard against accidental repository breakage.
 - **Next:** verify the current docs/checkpoint CI head, then continue only when an actual application host exists in this approved repository; until then, keep application-dependent work blocked and focus on safe backend validation.
+
+## 2026-12-14 — operator runtime composition documentation passed CI
+- Runtime composition contract `docs/OPERATOR_RUNTIME_COMPOSITION.md` and exact adapter-name correction passed push runs `49343273270`, `49343312717`, `49343349769` and PR runs `49343293482`, `49343327549`, `49343365080`; all three jobs passed for each listed run.
+- Latest checkpoint documentation commit `7dc8b06b749d6555230c6f8451d4ae33a7327d4d` passed push `49343349769` and PR `49343365080`. All Python 3.12/3.15 suites, concurrency stress jobs, Windows compilation and DPAPI tests passed.
+- The composition document is an explicit engineering contract only. It maps the current library APIs and safe ownership boundaries; it does not claim the Windows app, frontend, iPhone app, LAN pairing, or installer exists.
+- **Next:** continue backend/runtime boundary audit only within this SHA-1 mirror. The full application host and UI source remain absent; app-dependent milestones remain blocked rather than mocked.
