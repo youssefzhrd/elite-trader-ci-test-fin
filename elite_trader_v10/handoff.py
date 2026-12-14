@@ -46,6 +46,7 @@ class PaperCandidateExecutor:
         principal_id: Optional[str] = None,
         session_id: Optional[str] = None,
         approval_session_validator: Optional[Callable[..., bool]] = None,
+        approval_snapshot_validator: Optional[Callable[..., bool]] = None,
     ) -> None:
         if not isinstance(journal, DecisionJournal):
             raise TypeError("DecisionJournal is required")
@@ -59,16 +60,20 @@ class PaperCandidateExecutor:
             not isinstance(principal_id, str) or not principal_id.strip()
             or not isinstance(session_id, str) or not session_id.strip()
             or not callable(approval_session_validator)
+            or not callable(approval_snapshot_validator)
         ):
             raise ValueError("authenticated principal, session, and live session validator are required with approval authority")
-        if approval_authority is None and approval_session_validator is not None:
-            raise ValueError("approval_session_validator requires an approval authority")
+        if approval_authority is None and (
+            approval_session_validator is not None or approval_snapshot_validator is not None
+        ):
+            raise ValueError("approval validators require an approval authority")
         self.journal = journal
         self.lifecycle_manager = lifecycle_manager
         self.approval_authority = approval_authority
         self.principal_id = principal_id
         self.session_id = session_id
         self.approval_session_validator = approval_session_validator
+        self.approval_snapshot_validator = approval_snapshot_validator
         self._pending_engine_event_ids = self._find_pending_requests()
 
     def _all_events(self):
@@ -379,6 +384,17 @@ class PaperCandidateExecutor:
         if not isinstance(snapshot_id, str) or not snapshot_id.strip():
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_SNAPSHOT_REQUIRED"
+            )
+        try:
+            snapshot_is_current = self.approval_snapshot_validator(
+                snapshot_id.strip(), pipeline_result, candidate_id,
+                now_ms=int(timestamp.timestamp() * 1000),
+            )
+        except Exception:
+            snapshot_is_current = False
+        if not snapshot_is_current:
+            return self._record_preflight_block(
+                pipeline_result, candidate_id, event_id, "OPERATOR_APPROVAL_SNAPSHOT_STALE_OR_CHANGED"
             )
         try:
             session_is_active = self.approval_session_validator(
