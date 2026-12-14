@@ -65,6 +65,30 @@ class DecisionJournalTests(unittest.TestCase):
             "paper-handoff", "owner-b", now_ms=now_ms + 1001,
         ))
 
+    def test_lease_renewal_extends_only_an_active_current_owner(self):
+        now_ms = 1800000000000
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms, ttl_ms=1000,
+        ))
+        self.assertTrue(self.journal.renew_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 500, ttl_ms=5000,
+        ))
+        self.assertTrue(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 5499,
+        ))
+        self.assertFalse(self.journal.renew_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 1000, ttl_ms=5000,
+        ))
+        self.assertFalse(self.journal.renew_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 5500, ttl_ms=5000,
+        ))
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 5500, ttl_ms=1000,
+        ))
+        self.assertFalse(self.journal.renew_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 5501, ttl_ms=5000,
+        ))
+
     def test_expired_durable_lease_can_be_reclaimed_by_another_owner(self):
         now_ms = 1800000000000
         self.assertTrue(self.journal.acquire_lease(
