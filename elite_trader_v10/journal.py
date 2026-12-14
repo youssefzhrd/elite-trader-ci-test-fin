@@ -117,6 +117,13 @@ class JournalAppend:
 class DecisionJournal:
     """Independent audit log. Corrections are new events; history is never rewritten."""
 
+    _SQLITE_INT64_MAX = (1 << 63) - 1
+
+    @classmethod
+    def _validate_lease_horizon(cls, now_ms: int, ttl_ms: int) -> None:
+        if now_ms > cls._SQLITE_INT64_MAX - ttl_ms:
+            raise JournalValidationError("lease expiry exceeds SQLite integer range")
+
     def __init__(self, db_path: str | Path, journal_id: str = "elite-trader-v10") -> None:
         if not isinstance(journal_id, str) or not journal_id.strip():
             raise JournalValidationError("journal_id must be non-empty")
@@ -226,6 +233,7 @@ class DecisionJournal:
             raise JournalValidationError("lease now_ms must be a positive integer")
         if isinstance(ttl_ms, bool) or not isinstance(ttl_ms, int) or not 1000 <= ttl_ms <= 900000:
             raise JournalValidationError("lease ttl_ms must be in range 1000..900000")
+        self._validate_lease_horizon(now_ms, ttl_ms)
         acquired = False
         with self._write_transaction():
             row = self._conn.execute(
@@ -277,6 +285,7 @@ class DecisionJournal:
             raise JournalValidationError("lease now_ms must be a positive integer")
         if isinstance(ttl_ms, bool) or not isinstance(ttl_ms, int) or not 1000 <= ttl_ms <= 900000:
             raise JournalValidationError("lease ttl_ms must be in range 1000..900000")
+        self._validate_lease_horizon(now_ms, ttl_ms)
         with self._write_transaction():
             cursor = self._conn.execute(
                 """
