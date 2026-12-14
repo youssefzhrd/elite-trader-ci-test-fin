@@ -172,6 +172,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json(405, json.dumps({"error": "read_only"}, separators=(",", ":")))
 
+    def send_error(self, code: int, message: Optional[str] = None, explain: Optional[str] = None) -> None:
+        # Keep parser and unsupported-method errors on the same minimal,
+        # non-reflective JSON contract as normal responses.
+        payload = json.dumps({"error": "http_error"}, separators=(",", ":"))
+        self._send_json(code, payload)
+
     def log_message(self, format: str, *args: object) -> None:
         return
 
