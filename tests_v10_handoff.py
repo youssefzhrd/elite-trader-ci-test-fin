@@ -919,6 +919,38 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             for event in self.journal.read()
         ))
 
+    def test_lease_lost_after_ledger_commit_leaves_reconciliation_to_recover(self):
+        original_owns = self.journal.owns_lease
+        calls = []
+
+        def lose_after_engine_commit(*args, **kwargs):
+            calls.append(True)
+            if len(calls) == 1:
+                return True
+            return False
+
+        self.journal.owns_lease = lose_after_engine_commit
+        try:
+            result = self.executor.execute_selected(
+                self.pipeline_result, self.candidate_id, self.engine,
+                event_id="lease-lost-after-ledger-commit",
+                position_id="lease-lost-after-ledger-position",
+                requested_notional="20",
+                allow_unvalidated_paper=True,
+                at=self.cycle.created_at,
+            )
+        finally:
+            self.journal.owns_lease = original_owns
+
+        self.assertFalse(result.accepted)
+        self.assertTrue(result.reconciliation_required)
+        self.assertEqual(
+            self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 1,
+        )
+        recovered = self.executor.reconcile_pending(self.engine)
+        self.assertEqual(recovered[0]["status"], "LEDGER_EVENT_FOUND")
+        self.assertFalse(self.executor.reconciliation_required)
+
     def test_expired_handoff_lease_fences_engine_call(self):
         original_open = self.engine.open_position
         original_owns = self.journal.owns_lease
