@@ -1510,3 +1510,14 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The checkpoint-only head 0904f1b548c41c73c5eeff2126288ebf9b8321a4 passed push run 49193732773 and PR run 49193738001 on both runtimes (514 tests, 25/25 stress repetitions).
 - Validation for the latest test-hygiene commit is pending; do not claim that current head passed until its push and PR workflows finish.
 - Next: verify warning-free CI, then resume the operator dashboard semantic/API audit. Frontend remains a separate unimplemented Windows/iPhone workstream.
+
+
+## 2026-12-14 follow-up — validate every dashboard API value before JSON output
+- Dashboard API audit found _safe_scalar was applied only to allowlisted market-health fields. Other dataclass fields were passed directly to json.dumps, so malformed snapshots could leak non-finite numeric values or fail with generic serialization exceptions instead of the API's explicit validation error.
+- Added recursive _json_safe validation over the complete v1 response document: only string-keyed objects, lists/tuples, and supported scalar leaves are accepted; non-finite floats/Decimals, naive datetimes, and unsupported object types fail closed with DashboardSerializationError.
+- Added regression test that injects NaN into account equity and an unsupported object into account_id; both are rejected.
+- Implementation commit: eab7812003a990066d353826f253a6d2c99cef79.
+- Test commit: 7faa676b41c8d2edf5416675a030e5fe48d550c2.
+- Push run 49194040867 and PR run 49194046441 passed on Python 3.12 and 3.15: 515 tests per runtime and 25/25 concurrency stress repetitions. Logs confirm the new serialization regression passed on all four jobs.
+- API v1 field allowlists remain unchanged. Health extension fields remain allowlisted and credentials remain excluded. Dashboard transport remains GET-only, loopback-only, and does not expose a candidate submission action. Candidate can_submit_paper remains a gating/eligibility signal; operator_approval_required remains true.
+- Next: audit dashboard eligibility semantics and stale-market-data indicators, then document the read-only operator contract for the future Windows/iPhone frontend. No LAN exposure until TLS/authenticated pairing/revocation/fencing are implemented.
