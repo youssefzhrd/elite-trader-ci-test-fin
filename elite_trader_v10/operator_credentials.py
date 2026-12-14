@@ -41,7 +41,7 @@ class OperatorCredentialStore:
         self.path = Path(path).expanduser().absolute()
         if self.path.exists() and self.path.is_symlink():
             raise OperatorCredentialStoreError("credential path must not be a symbolic link")
-        self._key = bytes(integrity_key)
+        self._key = hmac.new(bytes(integrity_key), b"EliteTraderV10.CredentialRecordHMAC.v1", hashlib.sha256).digest()
         self._iterations = iterations
         self._lock = RLock()
 
