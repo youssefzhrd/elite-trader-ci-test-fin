@@ -1,6 +1,9 @@
 """Tests for the read-only operator dashboard data contract."""
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -244,6 +247,54 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.assertEqual(
             original_snapshot({"BTCUSDT": "100"})["open_position_count"], 1
         )
+
+    def test_dashboard_integrity_and_projection_share_one_ledger_read_view(self):
+        builder = OperatorDashboardBuilder(self.ledger, self.journal)
+        paused = threading.Event()
+        release = threading.Event()
+        account_select_count = 0
+
+        def pause_second_account_read(statement):
+            nonlocal account_select_count
+            if statement.startswith("SELECT * FROM account_state WHERE account_id"):
+                account_select_count += 1
+                if account_select_count == 2:
+                    paused.set()
+                    if not release.wait(timeout=5):
+                        raise RuntimeError("timed out waiting to release dashboard read")
+
+        writer = sqlite3.connect(
+            str(self.root / "ledger.sqlite3"),
+            timeout=5.0,
+            isolation_level=None,
+        )
+        self.ledger._conn.set_trace_callback(pause_second_account_read)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(
+                    builder.build,
+                    pipeline_result=self.pipeline_result,
+                    generated_at_ms=1800000000012,
+                )
+                self.assertTrue(paused.wait(timeout=5))
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute(
+                    "UPDATE account_state SET cash = ? WHERE account_id = ?",
+                    ("999", "dashboard-account"),
+                )
+                writer.execute("COMMIT")
+                release.set()
+                snapshot = future.result(timeout=5)
+        finally:
+            release.set()
+            self.ledger._conn.set_trace_callback(None)
+            writer.execute("UPDATE account_state SET cash = ? WHERE account_id = ?", ("100", "dashboard-account"))
+            writer.close()
+
+        self.assertTrue(snapshot.health.ledger_integrity)
+        self.assertEqual(snapshot.cash, "100")
+        self.assertEqual(snapshot.equity, "100")
+        self.assertTrue(self.ledger.verify_integrity())
 
     def test_dashboard_contract_exposes_no_credentials_or_direct_execution_methods(self):
         builder = OperatorDashboardBuilder(self.ledger, self.journal)
