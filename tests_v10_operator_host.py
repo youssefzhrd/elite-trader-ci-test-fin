@@ -43,10 +43,12 @@ class OperatorHostSecurityTests(unittest.TestCase):
                     assertion, claims, principal, session, now_ms=1_800_000_000_005,
                 )
                 self.assertEqual(record.event_type, "OPERATOR_APPROVAL_CONSUMED")
-                host.credentials.replace_password(
+                host.replace_password(
                     "operator", "correct horse battery staple", "new secure passphrase 2026",
                     now_ms=1_800_000_000_006,
                 )
+                with self.assertRaisesRegex(Exception, "invalid or expired"):
+                    host.sessions.require_session(token, now_ms=1_800_000_000_007)
                 self.assertIsNone(host.credentials.verify("operator", "correct horse battery staple"))
                 self.assertEqual(host.credentials.verify("operator", "new secure passphrase 2026"), "local-operator-1")
             finally:
