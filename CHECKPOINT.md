@@ -1740,3 +1740,6 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI lookup immediately after commit returned no push or pull-request workflow run yet; do not mark this change green until a matching run completes.
 - This validates the journal-level one-time-consumption race only. The approval authority is still not integrated into `PaperCandidateExecutor`; all user-facing submit actions remain disabled, and the operator API remains read-only/loopback-only.
 - Next: verify CI for the concurrency regression, then integrate approval verification and atomic consumption into the executor with missing/expired/wrong-session/replay tests through the actual handoff path.
+
+- CI completed successfully after this checkpoint note was first written: push run `49332382691`; Python 3.12 and Python 3.15 each passed **547/547 tests**, compile checks, and **25/25** concurrent-entry stress repetitions. The added two-connection approval replay race test passed on both runtimes.
+- The checkpoint-only follow-up commit is recorded below; its documentation change does not alter tested code.
