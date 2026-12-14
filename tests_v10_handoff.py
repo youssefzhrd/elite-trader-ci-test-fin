@@ -483,6 +483,36 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(self.journal.verify_integrity())
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_reconciliation_rejects_duplicate_requests_for_engine_event(self):
+        engine_event_id = self.ledger.events()[0]["event_id"]
+        timestamp_ms = int(self.cycle.created_at.timestamp() * 1000)
+        for request_id in ("duplicate-request-a", "duplicate-request-b"):
+            self.journal.append(JournalAppend(
+                request_id,
+                "PAPER_EXECUTION_REQUEST",
+                {
+                    "engine_event_id": engine_event_id,
+                    "candidate_id": "duplicate-request-candidate",
+                    "position_id": "expected-position",
+                    "symbol": "BTCUSDT",
+                    "side": "LONG",
+                },
+                timestamp_ms,
+            ))
+
+        with self.assertRaisesRegex(
+            PaperHandoffJournalError,
+            "pending engine event must have exactly one durable execution request",
+        ):
+            self.executor.reconcile_pending(self.engine)
+
+        self.assertTrue(self.executor.reconciliation_required)
+        self.assertFalse(any(
+            event.event_id == f"paper-result:{engine_event_id}"
+            for event in self.journal.read()
+        ))
+        self.assertTrue(self.journal.verify_integrity())
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
