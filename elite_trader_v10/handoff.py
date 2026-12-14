@@ -233,6 +233,8 @@ class PaperCandidateExecutor:
         event_id: str,
         position_id: str,
         requested_notional: Any | None = None,
+        approval_assertion: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
         mark_prices: Optional[Mapping[str, Any]] = None,
         at=None,
         allow_unvalidated_paper: bool = False,
