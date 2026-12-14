@@ -1909,3 +1909,10 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - This closes the identified shallow-immutability gap at the scanner's published snapshot boundary. The fingerprint is computed from the detached immutable snapshot, and the pipeline's journal conflict test protects explicit cycle-ID reuse with changed fingerprint.
 - CI IDs: push `49342428697`, PR `49342440959`. Earlier passing pipeline/fingerprint IDs: `49341775079` / `49341788131`; checkpoint head prior to this scanner immutability unit had push `49341987336` / PR `49342006013`.
 - **Next:** review the actual market-data and order-book objects passed into scanner for immutable type guarantees, then proceed to operator-host lifecycle integration boundaries. Do not introduce any mock application or alter independent RiskGovernor protections.
+
+## 2026-12-14 — deeply immutable scanner snapshot CI verified
+- Latest deep-freeze implementation/test commits `bcf9a190084af568ff96874cd2ea9e4f2e193c9d`, `9521855b782617fdb57b7736d6dfe2171e4976c8`, and fixture cleanup `73d7dc7c7444d51fd0e05b00ae40ce4ef02e6c48` were validated on push run `49342428697` and PR run `49342440959`; all jobs passed.
+- Checkpoint head `f1babb49ca541bfc98c82220f078e8534a86e798` also passed push run `49342651442` and PR run `49342667167`. Each Python 3.12/3.15 suite ran **582 tests** (7 platform skips) and passed **25/25** concurrency repetitions; Windows compiled package and test modules and passed 9 DPAPI/host tests (2 platform-inapplicable skips).
+- Production boundary audit: execution `OrderBookSnapshot` and `BookLevel` are frozen dataclasses; scanner's trading-rule model is likewise a validated typed value. Scanner now recursively detaches/freezes mutable mappings and sequences in provider health and candle payloads before exposing the cycle.
+- No failures in this unit. CI IDs: `49342428697`, `49342440959`, `49342651442`, `49342667167`.
+- **Next:** review the host lifecycle contract against the existing paper engine/pipeline APIs and document the exact composition dependencies that are missing, without adding a fake runtime or bypassing RiskGovernor.
