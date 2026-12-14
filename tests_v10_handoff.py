@@ -827,6 +827,23 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertTrue(self.journal.verify_integrity())
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_reconciliation_cannot_race_an_active_handoff_lease(self):
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "active-handoff-test-owner",
+            now_ms=now_ms, ttl_ms=300_000,
+        ))
+        try:
+            with self.assertRaisesRegex(
+                PaperHandoffJournalError,
+                "another paper handoff or reconciliation is active",
+            ):
+                self.executor.reconcile_pending(self.engine)
+        finally:
+            self.journal.release_lease(
+                "paper-handoff", "active-handoff-test-owner",
+            )
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
