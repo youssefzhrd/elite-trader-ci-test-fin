@@ -1500,3 +1500,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Final warning-cleanup validation is running: push run 49193670678 and PR run 49193676397. Do not mark this last test-only commit green until both complete successfully on Python 3.12 and 3.15.
 - Operator server remains IPv4-loopback-only and read-only. No LAN bind, TLS, pairing, credentials, iPhone client, or Windows frontend has been enabled or claimed complete.
 - Next after CI: review dashboard API field semantics and operator lifecycle boundaries; then begin product-repository frontend planning as a distinct workstream.
+
+
+## 2026-12-14 follow-up — clean up all urllib HTTPError test responses
+- Python 3.15 logs showed ResourceWarnings from several negative HTTP tests that consumed response bodies but left urllib HTTPError objects open. This was test hygiene, not a product runtime failure; all 514 tests still passed.
+- Closed every captured HTTPError in tests_v10_operator_http.py, including host/origin rejection, overload, cross-site, unsupported-method, write-method, and provider-failure cases.
+- Test cleanup commit: 2967636bbba1cf6233bcea7192ba6583db6f4154.
+- The prior warning-cleanup commit 51030d7d04318a96e686c7bfb517e1a106fcc041 passed 514 tests on Python 3.12 and 3.15 in push run 49193670678 and PR run 49193676397, with 25/25 stress repetitions. Python 3.15 still exposed the remaining HTTPError cleanup warnings, now addressed by this commit.
+- The checkpoint-only head 0904f1b548c41c73c5eeff2126288ebf9b8321a4 passed push run 49193732773 and PR run 49193738001 on both runtimes (514 tests, 25/25 stress repetitions).
+- Validation for the latest test-hygiene commit is pending; do not claim that current head passed until its push and PR workflows finish.
+- Next: verify warning-free CI, then resume the operator dashboard semantic/API audit. Frontend remains a separate unimplemented Windows/iPhone workstream.
