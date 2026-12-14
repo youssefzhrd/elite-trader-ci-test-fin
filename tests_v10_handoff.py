@@ -224,6 +224,25 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(result.reason, "CANDIDATE_NOT_SELECTED")
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_preflight_rejection_retry_is_idempotent(self):
+        first = self.executor.execute_selected(
+            self.pipeline_result, "not-a-selected-id", self.engine,
+            event_id="idempotent-preflight", position_id="preflight-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertFalse(first.accepted)
+        self.assertEqual(first.reason, "CANDIDATE_NOT_SELECTED")
+        journal_count = len(self.journal.read())
+        second = self.executor.execute_selected(
+            self.pipeline_result, "not-a-selected-id", self.engine,
+            event_id="idempotent-preflight", position_id="preflight-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertFalse(second.accepted)
+        self.assertEqual(second.journal_status, "ALREADY_JOURNALED")
+        self.assertEqual(len(self.journal.read()), journal_count)
+        self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
+
     def test_journal_request_failure_prevents_engine_call(self):
         self.journal.close()
         with self.assertRaises(PaperHandoffJournalError):
