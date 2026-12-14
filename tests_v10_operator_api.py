@@ -2,6 +2,7 @@
 import json
 import unittest
 from dataclasses import replace
+from types import MappingProxyType
 from datetime import datetime, timezone
 
 from elite_trader_v10.operator_api import (
@@ -187,6 +188,60 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         )
         with self.assertRaises(DashboardSerializationError):
             snapshot_to_json(naive)
+
+    def test_dashboard_blocks_non_proposed_source_evaluation(self):
+        selected_ids = set(self.base.pipeline_result.candidate_batch.selected_candidate_ids)
+        selected = next(
+            item for item in self.base.pipeline_result.candidate_batch.records
+            if item.candidate_id in selected_ids
+        )
+        evaluations = tuple(
+            replace(item, action="REJECTED")
+            if item.evaluation_id == selected.evaluation_id else item
+            for item in self.base.pipeline_result.evaluations
+        )
+        pipeline = replace(self.base.pipeline_result, evaluations=evaluations)
+        builder = OperatorDashboardBuilder(
+            self.base.ledger, self.base.journal,
+            candidate_executor=PaperCandidateExecutor(self.base.journal),
+        )
+        snapshot = builder.build(
+            pipeline_result=pipeline,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000108,
+        )
+        candidate = next(item for item in snapshot.candidates if item.candidate_id == selected.candidate_id)
+        self.assertFalse(candidate.can_submit_paper)
+
+    def test_dashboard_blocks_missing_execution_book_even_if_context_was_stale_true(self):
+        selected_ids = set(self.base.pipeline_result.candidate_batch.selected_candidate_ids)
+        selected = next(
+            item for item in self.base.pipeline_result.candidate_batch.records
+            if item.candidate_id in selected_ids
+        )
+        scan_results = dict(self.base.pipeline_result.scan_cycle.results)
+        scan_results[selected.symbol] = replace(
+            scan_results[selected.symbol], entry_data_ready=False, order_book=None
+        )
+        scan_cycle = replace(
+            self.base.pipeline_result.scan_cycle,
+            results=MappingProxyType(scan_results),
+        )
+        pipeline = replace(self.base.pipeline_result, scan_cycle=scan_cycle)
+        # The previously built context remains entry_eligible=True; the dashboard
+        # must still honor the handoff's current scan/execution-data preflight.
+        self.assertTrue(pipeline.contexts[selected.symbol].entry_eligible)
+        builder = OperatorDashboardBuilder(
+            self.base.ledger, self.base.journal,
+            candidate_executor=PaperCandidateExecutor(self.base.journal),
+        )
+        snapshot = builder.build(
+            pipeline_result=pipeline,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000109,
+        )
+        candidate = next(item for item in snapshot.candidates if item.candidate_id == selected.candidate_id)
+        self.assertFalse(candidate.can_submit_paper)
 
     def test_dashboard_rejects_negative_expectancy_even_with_research_opt_in(self):
         selected_ids = set(self.base.pipeline_result.candidate_batch.selected_candidate_ids)
