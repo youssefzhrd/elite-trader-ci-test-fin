@@ -146,9 +146,6 @@ class PaperMarketScannerTests(unittest.TestCase):
                 return self.shared
 
         health = SharedHealth()
-        result = PaperMarketScanner(FakeMarketData()).scan(
-            ["BTCUSDT"], now=datetime(2026, 12, 5, tzinfo=timezone.utc),
-        )
         # Scan using the shared health object, then mutate the provider-owned copy.
         data = FakeMarketData()
         data.health = health
