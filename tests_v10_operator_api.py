@@ -1,6 +1,7 @@
 """Tests for versioned, credential-safe dashboard JSON serialization."""
 import json
 import unittest
+from datetime import datetime, timezone
 
 from elite_trader_v10.operator_api import (
     DASHBOARD_API_SCHEMA_VERSION,
@@ -141,6 +142,28 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         )
         with self.assertRaises(DashboardSerializationError):
             snapshot_to_json(snapshot)
+
+    def test_health_timestamps_must_be_timezone_aware(self):
+        aware = self.base.builder.build(
+            market_data_health={
+                "status": "HEALTHY",
+                "last_success_at": datetime(2026, 12, 14, tzinfo=timezone.utc),
+            },
+            generated_at_ms=1800000000104,
+        )
+        self.assertEqual(
+            snapshot_to_dict(aware)["health"]["market_data_health"]["last_success_at"],
+            "2026-12-14T00:00:00+00:00",
+        )
+        naive = self.base.builder.build(
+            market_data_health={
+                "status": "HEALTHY",
+                "last_success_at": datetime(2026, 12, 14),
+            },
+            generated_at_ms=1800000000105,
+        )
+        with self.assertRaises(DashboardSerializationError):
+            snapshot_to_json(naive)
 
     def test_wrong_snapshot_type_is_rejected(self):
         with self.assertRaises(TypeError):
