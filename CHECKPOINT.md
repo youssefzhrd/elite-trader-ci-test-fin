@@ -1533,3 +1533,17 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Prior API hardening (eab7812003a990066d353826f253a6d2c99cef79 / 7faa676b41c8d2edf5416675a030e5fe48d550c2) also passed 515 tests on both runtimes in push run 49194040867 and PR run 49194046441.
 - Candidate can_submit_paper remains a read-only eligibility signal, not a direct action. operator_approval_required remains true. No live-order path, RiskGovernor behavior, or network binding changed.
 - Next: audit the remaining dashboard/handoff gates for parity (retired strategy, approval state, entry-data readiness, ledger/journal integrity, reconciliation), then define a versioned read-only UI contract. Windows/iPhone frontend is still a separate unimplemented workstream.
+
+
+## 2026-12-14 follow-up — dashboard eligibility parity with paper handoff
+- Continued parity audit across candidate selection, strategy lifecycle, and market execution readiness.
+- Dashboard candidate eligibility now additionally requires the source evaluation action to be PROPOSED, a protective stop, LONG/SHORT direction, scanner entry_data_ready, and a real OrderBookSnapshot. This mirrors the corresponding PaperCandidateExecutor preflight instead of trusting only a previously-built context.entry_eligible flag.
+- Dashboard lifecycle status now uses the executor's lifecycle manager when the builder was not separately given one. If builder and executor are configured with different non-null lifecycle managers, eligibility fails closed.
+- Added regressions for non-PROPOSED evaluations, missing execution book despite a stale previously-eligible context, and retired strategy state held by the executor lifecycle manager.
+- Implementation commits: 738080ea049626571852a75709e6355c97cfea01 and 7db2e1233060ff69971c8fe928c02f8bfbae219e.
+- Regression test commits: fd359db6604ea6d72be90eae8d46d58dc7faac2f, 6dbb39988469158244322b4a33a454e6959258de, and a365558bb3a00adaed41f39f07570528a5714ee4.
+- The first parity runs 49194406853/49194411583 and 49194431484/49194436700 failed in the pre-existing positive eligibility test because its fixture omitted an order book; this exposed that the old test encoded the weaker eligibility behavior. The dashboard fixture was corrected to include a valid order book, and API test fixture now uses the same valid scanner setup.
+- Final branch head a365558bb3a00adaed41f39f07570528a5714ee4 passed push run 49194675560 and PR run 49194682739: Python 3.12 and 3.15 each passed 520 tests, and concurrency stress completed 25/25 on all four jobs. The new parity regressions passed in all four jobs.
+- Combined with handoff negative-expectancy fix (a4d6c806369f0c96a18f60d2b9df258f99440508) and regressions (3192b904053d0c1ae424f3053670d848cbfdd962), the dashboard no longer advertises candidates as eligible when the executor would reject them for these audited gates.
+- API remains read-only; operator approval remains required. No real orders, network exposure, TLS, pairing, or frontend implementation enabled.
+- Next: audit handoff preflight for event ID/idempotency, book freshness and stop/market bounds; then freeze/document the versioned read-only UI contract before frontend implementation.
