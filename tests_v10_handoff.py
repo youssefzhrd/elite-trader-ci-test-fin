@@ -201,6 +201,7 @@ class PaperCandidateExecutorTests(unittest.TestCase):
             principal_id="test-operator", session_id="test-session",
             approval_session_validator=lambda principal, session, *, now_ms: False,
             approval_snapshot_validator=lambda snapshot_id, pipeline, candidate_id, *, now_ms: True,
+            clock=lambda: timestamp,
         )
         result = revoked_executor.execute_selected(
             self.pipeline_result, self.candidate_id, self.engine,
