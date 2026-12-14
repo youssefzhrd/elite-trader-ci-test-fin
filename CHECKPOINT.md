@@ -1234,3 +1234,16 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - This verifies the isolated paper-core suite only; it does not establish profitability, full v9.1 integration, complete desktop/iPhone delivery, or live-trading readiness.
 - Safety unchanged: feature branch only; PR remains draft; no main update, merge, deployment, credentials, live orders, or weakening of RiskGovernor/no-live-orders guard.
 - Next engineering task: harden the read-only operator HTTP server lifecycle, beginning with close-before-start and start-after-close behavior, then add focused regressions and run the full CI matrix.
+
+
+
+## 2026-12-14 bounded advance — operator HTTP shutdown lifecycle
+- After confirming PR #7 validation run `49171394394` passed, audited the read-only operator HTTP server lifecycle.
+- Found a shutdown edge case: calling `close()` before `start()` called `HTTPServer.shutdown()` without a running `serve_forever()` loop, which can block indefinitely; the previous implementation also did not define restart-after-close behavior.
+- Implementation commit: `b6891b58c53018f259ea4a821f31c875fd4ef198` (`elite_trader_v10/operator_http.py`).
+- Test commit: `e38a2d9b6eaa7270841fdb5498fe41ae8c68c930` (`tests_v10_operator_http.py`).
+- Change: track started/closed lifecycle explicitly; skip shutdown when never started; make close idempotent; reject start after close with a clear RuntimeError.
+- Regression tests added for close-before-start/idempotent close and restart-after-close rejection. Existing running-server context tests continue to cover normal start/close.
+- CI runs triggered for the test commit: push run `49188992269` and pull_request run `49188995313`; both were in progress at checkpoint time. No test pass is claimed for this change until both Python versions and concurrency stress checks finish.
+- Safety unchanged: feature branch only, PR remains draft, paper-only, no live orders, no credentials, no merge/deploy, RiskGovernor and no-live-orders guard untouched.
+- Next: inspect both runs; if green, proceed to broader operator HTTP/API security and desktop/mobile integration audit. If failures occur, fix and rerun before moving on.
