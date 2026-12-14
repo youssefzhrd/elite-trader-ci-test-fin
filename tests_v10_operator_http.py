@@ -28,6 +28,51 @@ class OperatorHttpServerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "server is closed"):
             server.start()
 
+    def test_untrusted_host_header_is_rejected(self):
+        with self._server() as server:
+            port = server.address[1]
+            request = Request(
+                f"http://127.0.0.1:{port}/healthz",
+                headers={"Host": f"attacker.example:{port}"},
+            )
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(request, timeout=2)
+        self.assertEqual(ctx.exception.code, 403)
+        self.assertEqual(json.loads(ctx.exception.read()), {"error": "forbidden"})
+
+    def test_cross_origin_request_is_rejected(self):
+        with self._server() as server:
+            port = server.address[1]
+            request = Request(
+                f"http://127.0.0.1:{port}/healthz",
+                headers={"Origin": f"http://attacker.example:{port}"},
+            )
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(request, timeout=2)
+        self.assertEqual(ctx.exception.code, 403)
+        self.assertEqual(json.loads(ctx.exception.read()), {"error": "forbidden"})
+
+    def test_cross_site_fetch_metadata_is_rejected(self):
+        with self._server() as server:
+            port = server.address[1]
+            request = Request(
+                f"http://127.0.0.1:{port}/healthz",
+                headers={"Sec-Fetch-Site": "cross-site"},
+            )
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(request, timeout=2)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_loopback_origin_is_allowed(self):
+        with self._server() as server:
+            port = server.address[1]
+            request = Request(
+                f"http://127.0.0.1:{port}/healthz",
+                headers={"Origin": f"http://localhost:{port}"},
+            )
+            with urlopen(request, timeout=2) as response:
+                self.assertEqual(response.status, 200)
+
     def test_health_endpoint_is_paper_only(self):
         with self._server() as server:
             with urlopen(f"http://127.0.0.1:{server.address[1]}/healthz", timeout=2) as response:
