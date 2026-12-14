@@ -1,8 +1,8 @@
-# Operator Approval Security Design (Proposed)
+# Operator Approval Security Design
 
 ## Why this is a gate
 
-The dashboard currently reports `operator_approval_required = true`, but the internal `PaperCandidateExecutor` does not yet require proof of a per-trade approval. A plain caller-supplied string or boolean would not establish an authenticated operator. Do not expose a submit-capable route or LAN listener until this gap is closed.
+The dashboard reports `operator_approval_required = true`. The per-trade approval gate is now enforced inside `PaperCandidateExecutor`: a cryptographically signed, short-lived assertion is bound to the exact candidate and execution claims, authenticated principal/session, and one-time nonce. The consumption record and execution request are committed atomically before the paper engine is called. The Windows host-security layer now composes a current-user DPAPI key store, an HMAC-authenticated PBKDF2 credential record, and an in-memory expiring session manager. However, the runnable desktop application does not yet instantiate this host layer, and the HTTP API remains read-only. Do not expose a submit-capable route or LAN listener until application integration and the remaining negative-test matrix are complete.
 
 ## Trust boundaries
 
@@ -57,3 +57,19 @@ The dashboard currently reports `operator_approval_required = true`, but the int
 - TLS certificate mismatch, DNS rebinding, origin/host mismatch, and untrusted network interface.
 
 Until these requirements are implemented and the negative matrix passes, the operator API must remain read-only and loopback-only.
+## Implemented in the paper-core mirror
+
+- `OperatorApprovalAuthority` issues HMAC-SHA256 signed challenges/assertions with short expiry and exact candidate/position/execution claims.
+- `PaperCandidateExecutor` rejects missing/invalid proof by default and atomically appends `OPERATOR_APPROVAL_CONSUMED` with `PAPER_EXECUTION_REQUEST` before calling the independent paper engine.
+- `OperatorSessionManager` maintains opaque-token, in-memory sessions with absolute/idle expiry, logout revocation, and failed-login lockout.
+- `WindowsDPAPIKeyStore` protects a random 32-byte key using current-user DPAPI; a Windows CI job tests create/reload and tamper rejection.
+- `OperatorCredentialStore` stores a PBKDF2-HMAC-SHA256 verifier (minimum 600,000 iterations) and HMAC-authenticated record; it never persists the password.
+- `OperatorHostSecurity` composes the above and creates a per-session executor. Its first-run credential initialization must be invoked by a trusted local UI; no defaults are embedded.
+
+## Still required before enabling operator actions
+
+- Integrate `OperatorHostSecurity.create_windows()` into the real Windows application startup and implement trusted first-run/login/logout/password-change screens.
+- Bind challenge display to the exact current dashboard snapshot and require explicit human confirmation before approval.
+- Add session invalidation on emergency stop, application shutdown, and credential/key replacement.
+- Add authenticated loopback API routes only after host integration, CSRF/origin protection, request-size limits, rate limiting, audit coverage, and idempotency behavior are tested.
+- Keep iPhone monitoring read-only for the first release. Remote pairing, TLS pinning, per-device revocation, and interface fencing remain separate unimplemented work.
