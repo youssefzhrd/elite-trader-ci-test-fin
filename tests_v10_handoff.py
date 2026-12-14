@@ -409,6 +409,35 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         ]
         self.assertEqual(len(result_events), 1)
 
+    def test_reconciliation_rejects_non_position_ledger_event(self):
+        unrelated_ledger_event_id = self.ledger.events()[0]["event_id"]
+        self.journal.append(JournalAppend(
+            f"paper-request:{unrelated_ledger_event_id}",
+            "PAPER_EXECUTION_REQUEST",
+            {
+                "engine_event_id": unrelated_ledger_event_id,
+                "candidate_id": "recovery-candidate",
+                "position_id": "expected-position",
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+            },
+            int(self.cycle.created_at.timestamp() * 1000),
+        ))
+
+        with self.assertRaisesRegex(
+            PaperHandoffJournalError,
+            "ledger event does not match the pending paper execution request",
+        ):
+            self.executor.reconcile_pending(self.engine)
+
+        self.assertTrue(self.executor.reconciliation_required)
+        self.assertFalse(any(
+            event.event_id == f"paper-result:{unrelated_ledger_event_id}"
+            for event in self.journal.read()
+        ))
+        self.assertTrue(self.journal.verify_integrity())
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_pending_request_blocks_new_candidates_until_reconciled(self):
         self.journal.append(JournalAppend(
             "paper-request:orphan-engine-event", "PAPER_EXECUTION_REQUEST",
