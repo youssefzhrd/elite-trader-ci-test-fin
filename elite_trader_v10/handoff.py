@@ -736,7 +736,7 @@ class PaperCandidateExecutor:
                 raise PaperHandoffJournalError(
                     "ledger changed after the pending request without its matching engine event"
                 )
-            if ledger_event is not None and ledger_event.get("prev_hash") != request_ledger_head:
+            if ledger_event is not None and ledger_event.get("previous_hash") != request_ledger_head:
                 raise PaperHandoffJournalError(
                     "ledger event does not extend the ledger head recorded by the pending request"
                 )
