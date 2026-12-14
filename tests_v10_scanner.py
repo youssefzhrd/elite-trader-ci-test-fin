@@ -131,6 +131,35 @@ class PaperMarketScannerTests(unittest.TestCase):
         self.assertFalse(result.results["BTCUSDT"].entry_data_ready)
         self.assertTrue(any("unfinished candle" in x for x in result.results["BTCUSDT"].rejection_reasons))
 
+    def test_nested_market_health_is_deeply_immutable_and_detached(self):
+        class SharedHealth(FakeHealth):
+            def __init__(self):
+                self.shared = {
+                    "status": "OK", "can_open_new_entries": True,
+                    "channels": {
+                        "symbol_rules": {"fresh": True},
+                        "ticker_24h": {"fresh": True},
+                    },
+                }
+
+            def snapshot(self, symbol, now=None):
+                return self.shared
+
+        health = SharedHealth()
+        result = PaperMarketScanner(FakeMarketData()).scan(
+            ["BTCUSDT"], now=datetime(2026, 12, 5, tzinfo=timezone.utc),
+        )
+        # Scan using the shared health object, then mutate the provider-owned copy.
+        data = FakeMarketData()
+        data.health = health
+        result = PaperMarketScanner(data).scan(
+            ["BTCUSDT"], now=datetime(2026, 12, 5, tzinfo=timezone.utc),
+        )
+        health.shared["channels"]["symbol_rules"]["fresh"] = False
+        self.assertIs(result.results["BTCUSDT"].market_health["channels"]["symbol_rules"]["fresh"], True)
+        with self.assertRaises(TypeError):
+            result.results["BTCUSDT"].market_health["channels"]["symbol_rules"]["fresh"] = False
+
     def test_stale_rules_or_ticker_blocks_entry_readiness(self):
         class StaleRules(FakeHealth):
             def snapshot(self, symbol, now=None):
