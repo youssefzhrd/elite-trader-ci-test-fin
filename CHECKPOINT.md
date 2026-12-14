@@ -1916,3 +1916,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Production boundary audit: execution `OrderBookSnapshot` and `BookLevel` are frozen dataclasses; scanner's trading-rule model is likewise a validated typed value. Scanner now recursively detaches/freezes mutable mappings and sequences in provider health and candle payloads before exposing the cycle.
 - No failures in this unit. CI IDs: `49342428697`, `49342440959`, `49342651442`, `49342667167`.
 - **Next:** review the host lifecycle contract against the existing paper engine/pipeline APIs and document the exact composition dependencies that are missing, without adding a fake runtime or bypassing RiskGovernor.
+
+## 2026-12-14 — latest checkpoint head CI passed
+- Checkpoint commit `598bb6cc12d2d0a0931fbcf33b94bac5e6053849` passed push CI `49342886362` and PR CI `49342901913`; all three jobs passed on both triggers.
+- Each Python 3.12/3.15 run executed **582 tests** (7 platform-specific skips) and completed **25/25** concurrency repetitions. Windows job compiled the runtime and all discovered test modules, then ran **9** DPAPI/host tests (2 non-Windows-only skips). Logs confirm the corrected glob-based compile command and no false-positive warning.
+- This validates the scanner deep-immutability changes and all prior scanner fingerprint/journal idempotency tests at the current checkpoint code.
