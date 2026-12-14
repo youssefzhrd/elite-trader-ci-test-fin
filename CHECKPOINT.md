@@ -1589,3 +1589,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Documentation and candidate-semantics comment are now in the branch. The API contract explicitly distinguishes dashboard preflight eligibility from final engine acceptance and records the unresolved per-trade approval enforcement gap.
 - Latest checkpoint/documentation head ddf18cf2b88ebf319cd82b0ec91a950a1d90a12a passed push run 49195521066 and PR run 49195525841: Python 3.12 and 3.15 each passed all 526 tests and 25/25 concurrency stress repetitions in all four jobs.
 - No frontend implementation or LAN access is claimed. Next engineering decision is to define the trusted operator approval identity/token contract before any submit-capable UI; after that, align engine rejection reasons and dashboard status copy.
+
+
+## 2026-12-14 follow-up — reconciliation refreshes durable pending requests
+- Reconciliation previously iterated only the executor's in-memory pending set captured at initialization or last handoff. It could miss an unresolved PAPER_EXECUTION_REQUEST appended by another process after this executor started.
+- reconcile_pending now refreshes pending request IDs from the durable journal before verifying ledger/journal integrity and reconciling. Journal read failure raises PaperHandoffJournalError and no reconciliation is claimed.
+- Added regression that appends an external pending request after executor construction, invokes reconciliation, verifies NO_LEDGER_EVENT is durably recorded, and confirms the pending state clears.
+- Implementation commit: fc54514a65858d6f1d9a609832a8225827204016. Test commit: 9ccc86c5a01f4248fc9d1629ba311e62867881ae.
+- Push run 49195749951 and PR run 491957? (see below). The latest push run passed 527 tests on Python 3.12 and 3.15, with 25/25 concurrency stress repetitions. The new reconciliation regression passed on both runtimes.
+- Earlier source/checkpoint head 9abd80dfc5873edd15e7b50f62b6f28adb732976 passed 526 tests on both runtimes in push run 49195613079 and PR run 49195617484.
+- Next: update checkpoint with the exact PR run ID after confirming the corresponding PR workflow; continue handoff and reconciliation audit.
