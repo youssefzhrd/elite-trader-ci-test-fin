@@ -273,6 +273,25 @@ class PaperCandidateExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.journal.read()), journal_count)
         self.assertEqual(self.ledger.snapshot({"BTCUSDT": "115"})["open_position_count"], 0)
 
+    def test_ledger_tampering_after_executor_start_blocks_handoff(self):
+        ledger_event = self.ledger.events()[0]
+        self.ledger._conn.execute("DROP TRIGGER ledger_events_no_update")
+        self.ledger._conn.execute(
+            "UPDATE ledger_events SET payload_json = '{}' WHERE event_id = ?",
+            (ledger_event["event_id"],),
+        )
+        ledger_event_count = len(self.ledger.events())
+        result = self.executor.execute_selected(
+            self.pipeline_result, self.candidate_id, self.engine,
+            event_id="blocked-by-ledger-tampering",
+            position_id="ledger-tampering-position",
+            allow_unvalidated_paper=True,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "LEDGER_INTEGRITY_FAILED")
+        self.assertIsNone(result.engine_result)
+        self.assertEqual(len(self.ledger.events()), ledger_event_count)
+
     def test_journal_tampering_after_executor_start_blocks_handoff(self):
         event = self.journal.read(limit=1)[0]
         self.journal._conn.execute("DROP TRIGGER decision_events_no_update")
