@@ -265,6 +265,29 @@ class DecisionJournal:
             and int(row["expires_at_ms"]) > now_ms
         )
 
+    def renew_lease(
+        self, lease_name: str, owner: str, *, now_ms: int, ttl_ms: int
+    ) -> bool:
+        """Extend only a currently active lease still owned by this caller."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            raise JournalValidationError("lease now_ms must be a positive integer")
+        if isinstance(ttl_ms, bool) or not isinstance(ttl_ms, int) or not 1000 <= ttl_ms <= 900000:
+            raise JournalValidationError("lease ttl_ms must be in range 1000..900000")
+        with self._write_transaction():
+            cursor = self._conn.execute(
+                """
+                UPDATE journal_leases
+                SET expires_at_ms = ?
+                WHERE lease_name = ? AND owner = ? AND expires_at_ms > ?
+                """,
+                (now_ms + ttl_ms, lease_name.strip(), owner.strip(), now_ms),
+            )
+            return cursor.rowcount == 1
+
     def release_lease(self, lease_name: str, owner: str) -> bool:
         """Release only the lease owned by this caller; expired leases self-recover."""
         if not isinstance(lease_name, str) or not lease_name.strip():
