@@ -469,43 +469,48 @@ class PaperCandidateExecutor:
             )
         self._pending_engine_event_ids.add(event_id)
 
-        engine_call_started = False
-        lease_lost = False
-        ledger_changed = False
-        existing_result_after_lock = None
-        try:
-            with engine.ledger.atomic_write():
-                lease_is_active = self.journal.owns_lease(
+        fence_state: dict[str, Any] = {}
+
+        def validate_handoff_fence() -> bool:
+            try:
+                if not self.journal.owns_lease(
                     "paper-handoff", lease_owner,
                     now_ms=int(datetime.now(timezone.utc).timestamp() * 1000),
-                )
-                if not lease_is_active:
-                    lease_lost = True
-                else:
-                    # Reconciliation may have won the lease after our first
-                    # idempotency check but before we acquired the ledger lock.
-                    existing_result_after_lock = self._existing_result(event_id, candidate_id)
-                    if existing_result_after_lock is None:
-                        if engine.ledger.latest_event_hash != ledger_head_hash:
-                            ledger_changed = True
-                        else:
-                            engine_call_started = True
-                            engine_result = engine.open_position(
-                                event_id=event_id,
-                                position_id=position_id,
-                                book=book,
-                                side=evaluation.direction,
-                                stop_price=evaluation.stop_price,
-                                market_data_fresh=context.entry_eligible,
-                                mark_prices=prices,
-                                requested_notional=requested_notional,
-                                at=timestamp,
-                            )
+                ):
+                    fence_state["reason"] = "PAPER_HANDOFF_LEASE_LOST"
+                    return False
+                existing = self._existing_result(event_id, candidate_id)
+                if existing is not None:
+                    fence_state["existing_result"] = existing
+                    return False
+                if engine.ledger.latest_event_hash != ledger_head_hash:
+                    fence_state["reason"] = "LEDGER_CHANGED_BEFORE_ENGINE"
+                    return False
+                return True
+            except Exception as exc:
+                fence_state["error"] = exc
+                fence_state["reason"] = "HANDOFF_FENCE_UNAVAILABLE"
+                return False
+
+        try:
+            engine_result = engine.open_position(
+                event_id=event_id,
+                position_id=position_id,
+                book=book,
+                side=evaluation.direction,
+                stop_price=evaluation.stop_price,
+                market_data_fresh=context.entry_eligible,
+                mark_prices=prices,
+                requested_notional=requested_notional,
+                at=timestamp,
+                pre_execution_guard=validate_handoff_fence,
+            )
         except Exception as exc:
-            if not engine_call_started:
-                raise PaperHandoffJournalError(
-                    "lease ownership or ledger head could not be verified; paper engine was not called"
-                ) from exc
+            if fence_state:
+                return self._result(
+                    candidate_id, False, "JOURNAL_RECONCILIATION_REQUIRED",
+                    None, "RECONCILIATION_REQUIRED", (request_id,), True,
+                )
             try:
                 lease_still_owned = self.journal.owns_lease(
                     "paper-handoff", lease_owner,
@@ -534,13 +539,13 @@ class PaperCandidateExecutor:
                 "COMPLETE", (request_id, f"paper-result:{event_id}"),
             )
 
-        if existing_result_after_lock is not None:
+        if fence_state.get("existing_result") is not None:
             self._pending_engine_event_ids.discard(event_id)
-            return existing_result_after_lock
-        if lease_lost or ledger_changed:
+            return fence_state["existing_result"]
+        if fence_state:
             return self._result(
                 candidate_id, False,
-                "PAPER_HANDOFF_LEASE_LOST" if lease_lost else "LEDGER_CHANGED_BEFORE_ENGINE",
+                str(fence_state.get("reason", "JOURNAL_RECONCILIATION_REQUIRED")),
                 None, "RECONCILIATION_REQUIRED", (request_id,), True,
             )
         try:
