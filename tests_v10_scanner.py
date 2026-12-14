@@ -65,6 +65,25 @@ class PaperMarketScannerTests(unittest.TestCase):
         self.assertEqual(result.results["BTCUSDT"].bulk_mark_price, Decimal("100"))
         self.assertEqual(result.results["BTCUSDT"].mark_price, Decimal("101"))
 
+    def test_universe_fingerprint_tracks_actual_market_snapshot(self):
+        timestamp = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        first = PaperMarketScanner(FakeMarketData()).scan(["BTCUSDT"], now=timestamp)
+
+        class ChangedMark(FakeMarketData):
+            def get_mark_prices(self, expected_symbols=None):
+                return {symbol: Decimal("102") for symbol in expected_symbols}
+
+        changed = PaperMarketScanner(ChangedMark()).scan(["BTCUSDT"], now=timestamp)
+        self.assertNotEqual(first.universe_fingerprint, changed.universe_fingerprint)
+        self.assertNotEqual(first.cycle_id, changed.cycle_id)
+
+    def test_identical_market_snapshots_have_deterministic_fingerprint(self):
+        timestamp = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        first = PaperMarketScanner(FakeMarketData()).scan(["BTCUSDT"], now=timestamp)
+        second = PaperMarketScanner(FakeMarketData()).scan(["BTCUSDT"], now=timestamp)
+        self.assertEqual(first.universe_fingerprint, second.universe_fingerprint)
+        self.assertEqual(first.cycle_id, second.cycle_id)
+
     def test_volume_threshold_and_max_symbols_filter_deterministically(self):
         result = PaperMarketScanner(FakeMarketData()).scan(
             ["ETHUSDT", "BTCUSDT"], min_quote_volume="8000000", max_symbols=1,
