@@ -1934,3 +1934,8 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Latest checkpoint documentation commit `7dc8b06b749d6555230c6f8451d4ae33a7327d4d` passed push `49343349769` and PR `49343365080`. All Python 3.12/3.15 suites, concurrency stress jobs, Windows compilation and DPAPI tests passed.
 - The composition document is an explicit engineering contract only. It maps the current library APIs and safe ownership boundaries; it does not claim the Windows app, frontend, iPhone app, LAN pairing, or installer exists.
 - **Next:** continue backend/runtime boundary audit only within this SHA-1 mirror. The full application host and UI source remain absent; app-dependent milestones remain blocked rather than mocked.
+
+## 2026-12-14 — latest runtime-composition checkpoint CI passed
+- Checkpoint head `11a076eed6f61fe876054a6d510947076c4c55de` passed push run `49343550987` and PR run `49343569285`; all jobs passed.
+- Both Python 3.12 and 3.15 ran **582 tests** (7 platform-specific skips) and passed **25/25** concurrency repetitions. Windows compile/DPAPI job passed **9** tests with 2 non-Windows-only skips; corrected Python glob compilation was confirmed in logs.
+- No code/test failures or runner provisioning failures in these runs.
