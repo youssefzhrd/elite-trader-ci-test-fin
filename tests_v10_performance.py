@@ -65,6 +65,7 @@ class StrategyPerformanceAnalyzerTests(unittest.TestCase):
             self.pipeline_result, candidate.candidate_id, self.engine,
             event_id=event_id, position_id=position_id,
             requested_notional="20", allow_unvalidated_paper=True,
+            at=self.cycle.created_at,
         )
         self.assertTrue(result.accepted, result.reason)
         return result
