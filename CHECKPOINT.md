@@ -1689,3 +1689,12 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - CI run `49197719990` completed successfully: Python 3.12 and 3.15 each passed **535/535 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
 - PR #7 remains open and draft. GitHub currently reports `mergeable=false`; do not merge or auto-resolve base conflicts. The public feature branch remains the only active work target.
 - Next: verify the final checkpoint head's CI, then continue recovery publication failure-injection and journal/ledger reconciliation audits. Keep all paper-only, RiskGovernor, no-live-orders, loopback-only, and frontend/mobile-not-yet-enabled constraints intact.
+
+
+## 2026-12-14 — reconciliation publication failure is atomic and fail-closed
+- Hardened `reconcile_pending()` so a failed `append_batch` is surfaced as `PaperHandoffJournalError`; pending state is not cleared unless the complete result batch commits successfully.
+- Added `test_reconciliation_result_batch_rolls_back_on_publication_failure`. A SQLite trigger aborts the second result insert after the first would have been staged; the test proves the transaction leaves the journal event count unchanged, writes neither result, preserves pending state, and retains a valid journal hash chain.
+- Implementation commit: `28e39d6efbdf4811815815738ec93916e3eade14`; regression test commit: `63f6c6802524f09cbe186d2ed0bb654fd790cdfc`.
+- CI run `49197933795` completed successfully: Python 3.12 and 3.15 each passed **536/536 unit tests**, compile checks, and **25/25** concurrent-entry stress repetitions.
+- PR #7 remains open and draft; no merge, deployment, or live-order capability.
+- Next: review and test process-restart recovery when the engine event is durably committed but journal result publication is interrupted; verify that reconciliation resolves only matching ledger evidence and remains idempotent after repeated restarts.
