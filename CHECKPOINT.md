@@ -1288,3 +1288,21 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - The previously failing max-quantity and tick-size diagnostics now pass without changing production freshness validation.
 - Latest source validation is green on both supported CI runtimes. The 542 total mentioned in the user's prior conversation remains a separate inventory-reconciliation item: this workflow explicitly executes 490 tests from 23 named modules; do not conflate CI selection with total repo-wide test inventory.
 - Next engineering task: enumerate the full test inventory and reconcile 542 vs 490; then continue operator boundary hardening. Maintain loopback-only HTTP until authenticated pairing, TLS, token revocation, and request fencing are designed and covered by tests.
+
+
+## 2026-12-14 continuation — test inventory reconciliation and loopback browser boundary
+### Test inventory reconciliation
+- Enumerated the complete recursive Git tree at the current branch head: 49 tracked files total, 23 `tests_v10_*.py` modules, and 26 runtime package files under `elite_trader_v10` plus workflow/docs.
+- Counted actual class-level `def test_...` methods across all 23 test modules: 490. The earlier rough count of 491 included one nested helper in `tests_v10_no_live_orders.py`, which unittest does not discover.
+- The workflow explicitly names all 23 test modules. It therefore covers the complete test inventory in this mirror; the 542 figure is not supported by this repository's current tree. Its origin may be a broader/older project suite, but that cannot be asserted without the exact source/checkpoint that recorded it.
+### Operator HTTP boundary hardening
+- Identified a browser/DNS-rebinding risk in the loopback-only read API: binding to loopback alone does not prevent an attacker-controlled Host header from making a browser treat the local endpoint as the attacker's origin.
+- Added strict Host authority validation (loopback hostname and exact bound port), Origin validation (only HTTP loopback origins on the bound port), and rejection of `Sec-Fetch-Site: cross-site`. Native local clients may omit Origin/Fetch Metadata.
+- Narrowed supported bind names to IPv4 loopback (`127.0.0.1` / `localhost`); the previous `::1` allowance was misleading because the server uses the IPv4 ThreadingHTTPServer address family.
+- Added four focused tests: attacker Host rejection, cross-origin Origin rejection, cross-site Fetch Metadata rejection, and acceptance of a loopback Origin.
+- Implementation commit: `a1f74f791c8aa041f69fdd554e24677322862148`; tests commit: `3841dcb50d9ae1a1ce207b6098be74f2016632b9`.
+- Push run `49189851655`: Python 3.12 and 3.15 both passed all 494 unit tests and 25/25 concurrency repetitions.
+- PR run `49189857291`: Python 3.12 and 3.15 both passed all 494 unit tests and 25/25 concurrency repetitions.
+- README now accurately documents that the API is unauthenticated loopback-only and is not suitable for LAN/mobile access. Local processes can still read it; no authentication, pairing, token revocation, TLS, remote access, frontend, installer, iOS app, QR distribution, or device validation is claimed.
+- Next: continue security boundary review and desktop/mobile frontend architecture planning without enabling LAN binding. The 542 discrepancy is closed for this mirror (490 tests discovered before this 4-test addition; 494 now), but the wider project's 542 provenance remains unverified.
+- Safety unchanged: feature branch only; PR remains draft; no main changes, merge, deployment, credentials, or live exchange orders.
