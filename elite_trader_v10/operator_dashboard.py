@@ -171,8 +171,9 @@ class OperatorDashboardBuilder:
             "open_positions": [], "missing_mark_symbols": [], "accounting_complete": False,
         }
         try:
-            ledger_integrity = bool(self.ledger.verify_integrity())
-            accounting = self.ledger.snapshot(mark_prices or {})
+            with self.ledger.read_transaction():
+                ledger_integrity = bool(self.ledger.verify_integrity())
+                accounting = self.ledger.snapshot(mark_prices or {})
         except Exception:
             ledger_integrity = False
         try:
