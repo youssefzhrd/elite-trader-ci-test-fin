@@ -13,6 +13,10 @@ from .operator_key_store import WindowsDPAPIKeyStore
 from .operator_session import OperatorSessionManager
 
 
+class OperatorHostSecurityError(RuntimeError):
+    """Host security bootstrap cannot safely recover its protected credentials."""
+
+
 class OperatorHostSecurity:
     """Compose protected key storage and local credentials for a desktop host.
 
@@ -33,9 +37,21 @@ class OperatorHostSecurity:
     def create_windows(cls, data_dir: str | Path) -> "OperatorHostSecurity":
         root = Path(data_dir).expanduser().absolute()
         root.mkdir(parents=True, exist_ok=True)
-        key = WindowsDPAPIKeyStore(root / "operator-approval.dpapi").load_or_create()
+        key_path = root / "operator-approval.dpapi"
+        credential_path = root / "operator-credentials.json"
+        if credential_path.exists() and not key_path.exists():
+            raise OperatorHostSecurityError(
+                "DPAPI signing key is missing while an operator credential record exists; refusing key regeneration"
+            )
+        key = WindowsDPAPIKeyStore(key_path).load_or_create()
         authority = OperatorApprovalAuthority(key)
-        credentials = OperatorCredentialStore(root / "operator-credentials.json", key)
+        credentials = OperatorCredentialStore(credential_path, key)
+        try:
+            credentials.validate_integrity()
+        except Exception as exc:
+            raise OperatorHostSecurityError(
+                "operator credential integrity validation failed; refusing startup"
+            ) from exc
         sessions = OperatorSessionManager(credentials.verify, authority)
         return cls(root, authority, credentials, sessions)
 
