@@ -476,7 +476,12 @@ class PaperCandidateExecutor:
             reconciled.append(payload)
 
         if journal_records:
-            self.journal.append_batch(tuple(journal_records))
+            try:
+                self.journal.append_batch(tuple(journal_records))
+            except Exception as exc:
+                raise PaperHandoffJournalError(
+                    "pending handoff reconciliation could not be durably journaled"
+                ) from exc
         self._pending_engine_event_ids.clear()
         return tuple(reconciled)
 
