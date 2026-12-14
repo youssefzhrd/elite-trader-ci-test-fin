@@ -63,6 +63,8 @@ class OperatorHostSecurityTests(unittest.TestCase):
                     )
                     self.assertEqual(executor.principal_id, principal)
                     self.assertEqual(executor.session_id, session)
+                    self.assertIsNone(executor.approval_session_validator)
+                    self.assertIs(executor.approval_session_guard.__self__, host.sessions)
                     self.assertTrue(executor.approval_snapshot_validator(
                         snapshot.snapshot_id, fixture.pipeline_result, candidate.candidate_id,
                         now_ms=1_800_000_000_005,
