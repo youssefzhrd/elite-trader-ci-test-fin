@@ -339,7 +339,15 @@ class PaperCandidateExecutor:
             return self._record_preflight_block(
                 pipeline_result, candidate_id, event_id, "PROTECTIVE_STOP_UNAVAILABLE"
             )
-        timestamp = at or datetime.now(timezone.utc)
+        # Approval/session expiry and production execution freshness must use the
+        # host clock, never a caller-controlled simulation timestamp. The `at`
+        # override remains available only to paper-core tests without an operator
+        # approval authority.
+        timestamp = (
+            datetime.now(timezone.utc)
+            if self.approval_authority is not None
+            else (at or datetime.now(timezone.utc))
+        )
         if not isinstance(timestamp, datetime) or timestamp.tzinfo is None:
             raise ValueError("paper handoff timestamp must be timezone-aware")
         prices = dict(mark_prices or {})
