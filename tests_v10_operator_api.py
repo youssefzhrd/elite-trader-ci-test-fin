@@ -117,8 +117,14 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
     def test_unknown_health_fields_and_credentials_are_never_serialized(self):
         snapshot = self.base.builder.build(
             market_data_health={
-                "status": "HEALTHY",
+                "status": "UNAVAILABLE",
                 "source": "public_market_data",
+                "last_success_at": datetime(2026, 12, 14, tzinfo=timezone.utc),
+                "age_seconds": 120.5,
+                "consecutive_failures": 3,
+                "error_count": 4,
+                "stale": True,
+                "freshness": "STALE",
                 "api_key": "DO_NOT_LEAK_API_KEY",
                 "secret": "DO_NOT_LEAK_SECRET",
                 "password": "DO_NOT_LEAK_PASSWORD",
@@ -132,7 +138,16 @@ class OperatorDashboardSerializationTests(unittest.TestCase):
         self.assertNotIn("secret", serialized)
         self.assertEqual(
             snapshot_to_dict(snapshot)["health"]["market_data_health"],
-            {"status": "HEALTHY", "source": "public_market_data"},
+            {
+                "status": "UNAVAILABLE",
+                "source": "public_market_data",
+                "last_success_at": "2026-12-14T00:00:00+00:00",
+                "age_seconds": 120.5,
+                "consecutive_failures": 3,
+                "error_count": 4,
+                "stale": True,
+                "freshness": "STALE",
+            },
         )
 
     def test_non_finite_safe_health_values_are_rejected(self):
