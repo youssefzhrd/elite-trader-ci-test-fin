@@ -2071,3 +2071,13 @@ Avoid unrelated refactors. Fetch current file contents and blob SHAs before edit
 - Validation pending: the next push/PR CI run must pass all Python 3.12/3.15 tests, concurrency repetitions, and Windows checks before this unit is marked verified.
 - Paper-only execution, independent RiskGovernor, no-live-orders guard, and loopback-only operator boundary unchanged.
 - **Next:** inspect CI for the new head; if green, continue the crash-recovery audit with actual source-backed lease/shutdown behavior only.
+
+
+## 2026-12-16 — durable lease expiry hardening CI verified
+- Inspected current `main` (`144998c65185f27300cf7833279b158702120eab`), open PRs #1–#7, PR #7 head, checkpoint, and workflow before continuing. Main remains unchanged; PR #7 is the active draft feature branch.
+- Latest PR head before this checkpoint: `249c8e36c83bfc2e9d863f7dd102dcb75f035158`.
+- PR workflow run `49416457270` completed successfully for that exact head. Python 3.12 and 3.15 each passed **600 tests** and all **25/25** concurrency stress repetitions. Windows DPAPI/host job passed **9 tests** with **2 platform-inapplicable skips**; runtime and test modules compiled successfully.
+- No failures remain from the lease expiry integer-range change. This verifies the implementation/test/checkpoint predecessor; this new checkpoint commit will require its own CI run.
+- Exact prior implementation/test commits: `e132e9379e2ed11241434ba87ec217e903abe1d9`, `659b83c8dccab9a0d260b889f7b47fcc03f19dd2`. Current validated head: `249c8e36c83bfc2e9d863f7dd102dcb75f035158`.
+- No runtime changes in this checkpoint-only update. Paper-only mode, no-live-orders guard, independent RiskGovernor, loopback-only HTTP boundary, and draft/unmerged status are unchanged.
+- **Next:** audit the Windows DPAPI key-store filesystem boundary (lock-file reparse/symlink handling, concurrent first-run creation, and atomic replacement failure paths); add narrowly scoped Windows regressions before any change. Do not start app/LAN integration while the actual Windows/iPhone application source and secure transport are absent.
