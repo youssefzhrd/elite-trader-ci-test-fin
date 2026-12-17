@@ -9,6 +9,11 @@ from elite_trader_v10.operator_key_store import (
 )
 
 
+# Must be module-level so Windows' spawn-based process pool can import it.
+def _load_dpapi_key_in_worker(path: str) -> bytes:
+    return WindowsDPAPIKeyStore(path).load_or_create()
+
+
 class WindowsDPAPIKeyStoreTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows DPAPI is available only on Windows")
     def test_key_is_created_protected_and_reloaded_for_same_user(self):
@@ -36,6 +41,23 @@ class WindowsDPAPIKeyStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(OSError, "only on Windows"):
                 WindowsDPAPIKeyStore(Path(directory) / "operator-approval.dpapi")
+
+
+    @unittest.skipUnless(os.name == "nt", "Windows DPAPI is available only on Windows")
+    def test_concurrent_first_run_processes_share_one_key(self):
+        from concurrent.futures import ProcessPoolExecutor
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "operator-approval.dpapi")
+            # Separate processes exercise the on-disk lock, not merely the
+            # per-instance or per-process Python synchronization primitives.
+            with ProcessPoolExecutor(max_workers=6) as pool:
+                futures = [pool.submit(_load_dpapi_key_in_worker, path) for _ in range(6)]
+                keys = [future.result(timeout=30) for future in futures]
+            self.assertEqual(len(keys), 6)
+            self.assertTrue(all(len(key) == 32 for key in keys))
+            self.assertTrue(all(key == keys[0] for key in keys[1:]))
+            self.assertEqual(WindowsDPAPIKeyStore(path).load_or_create(), keys[0])
 
 
 if __name__ == "__main__":
