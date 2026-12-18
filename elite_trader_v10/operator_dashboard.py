@@ -8,6 +8,7 @@ from typing import Any, Mapping, Optional
 from types import MappingProxyType
 
 from .accounting import AccountingLedger
+from .execution import OrderBookSnapshot
 from .handoff import PaperCandidateExecutor
 from .journal import DecisionJournal
 from .lifecycle import StrategyLifecycleManager
@@ -72,6 +73,8 @@ class DashboardCandidate:
     ranking_score: Optional[str]
     rank: Optional[int]
     reason: str
+    # Preflight eligibility only; the paper engine's freshness, symbol-rule, risk,
+    # slippage, and actual-fill checks remain authoritative after operator approval.
     can_submit_paper: bool
 
 
@@ -171,14 +174,14 @@ class OperatorDashboardBuilder:
             "open_positions": [], "missing_mark_symbols": [], "accounting_complete": False,
         }
         try:
-            ledger_integrity = bool(self.ledger.verify_integrity())
-            accounting = self.ledger.snapshot(mark_prices or {})
+            with self.ledger.read_transaction():
+                ledger_integrity = bool(self.ledger.verify_integrity())
+                accounting = self.ledger.snapshot(mark_prices or {})
         except Exception:
             ledger_integrity = False
         try:
-            journal_integrity = bool(self.journal.verify_integrity())
-            event_count = self.journal.event_count
-            events = self.journal.read(after_sequence=max(0, event_count - 10), limit=10)
+            events = self.journal.verified_tail(limit=10)
+            journal_integrity = True
         except Exception:
             journal_integrity = False
             events = ()
@@ -198,6 +201,15 @@ class OperatorDashboardBuilder:
                 lifetime_net_pnl=item["lifetime_net_pnl"],
             )
             for item in accounting["open_positions"]
+        )
+
+        lifecycle_manager = self.lifecycle_manager
+        if lifecycle_manager is None and self.candidate_executor is not None:
+            lifecycle_manager = self.candidate_executor.lifecycle_manager
+        executor_lifecycle_consistent = (
+            self.candidate_executor is None
+            or self.candidate_executor.lifecycle_manager is None
+            or self.candidate_executor.lifecycle_manager is lifecycle_manager
         )
 
         markets: list[DashboardMarket] = []
@@ -236,7 +248,7 @@ class OperatorDashboardBuilder:
                 seen_strategies.add(key)
                 group = performance.get(key)
                 lifecycle_status = (
-                    self.lifecycle_manager.status(evaluation.strategy_id)
+                    lifecycle_manager.status(evaluation.strategy_id)
                     if self.lifecycle_manager is not None else "RESEARCH"
                 )
                 strategies.append(DashboardStrategy(
@@ -260,28 +272,45 @@ class OperatorDashboardBuilder:
             for record in pipeline_result.candidate_batch.records:
                 evaluation = evaluation_by_id.get(record.evaluation_id)
                 lifecycle_ok = True
-                if self.lifecycle_manager is not None:
-                    lifecycle_ok = not self.lifecycle_manager.is_retired(record.strategy_id)
+                if lifecycle_manager is not None:
+                    lifecycle_ok = not lifecycle_manager.is_retired(record.strategy_id)
                     if evaluation is not None and evaluation.validation_status == "PAPER_APPROVED":
                         lifecycle_ok = (
                             lifecycle_ok
-                            and self.lifecycle_manager.is_paper_approved(record.strategy_id)
+                            and lifecycle_manager.is_paper_approved(record.strategy_id)
                             and self.candidate_executor is not None
-                            and self.candidate_executor.lifecycle_manager is not None
-                            and self.candidate_executor.lifecycle_manager is self.lifecycle_manager
+                            and self.candidate_executor.lifecycle_manager is lifecycle_manager
                             and self.candidate_executor.lifecycle_manager.is_paper_approved(record.strategy_id)
                         )
                 elif evaluation is not None and evaluation.validation_status == "PAPER_APPROVED":
                     lifecycle_ok = False
+                lifecycle_ok = lifecycle_ok and executor_lifecycle_consistent
                 validation_ok = evaluation is not None and (
                     evaluation.validation_status in ("VALIDATED", "PAPER_APPROVED")
-                    or (allow_unvalidated_paper and evaluation.validation_status != "NEGATIVE_HISTORICAL_EXPECTANCY")
+                    or (
+                        allow_unvalidated_paper
+                        and evaluation.validation_status != "NEGATIVE_HISTORICAL_EXPECTANCY"
+                    )
+                )
+                source_evaluation_ok = (
+                    evaluation is not None
+                    and evaluation.action == "PROPOSED"
+                    and evaluation.stop_price is not None
+                    and evaluation.direction in ("LONG", "SHORT")
+                )
+                scan = pipeline_result.scan_cycle.results.get(record.symbol)
+                execution_data_ok = (
+                    scan is not None
+                    and scan.entry_data_ready
+                    and isinstance(scan.order_book, OrderBookSnapshot)
                 )
                 can_submit = (
                     record.disposition == "SELECTED"
                     and record.candidate_id in pipeline_result.candidate_batch.selected_candidate_ids
                     and market_map.get(record.symbol) is not None
                     and market_map[record.symbol].entry_eligible
+                    and source_evaluation_ok
+                    and execution_data_ok
                     and validation_ok
                     and lifecycle_ok
                     and ledger_integrity
@@ -335,7 +364,25 @@ class OperatorDashboardBuilder:
         )
         snapshot_source = {
             "generated_at_ms": generated_at_ms,
-            "ledger_head": self.ledger.events()[-1]["event_hash"] if ledger_integrity and self.ledger.events() else "0" * 64,
+            # Fingerprint the exact ledger projection already read above. A
+            # later writer commit must not change the ID of this older view.
+            "ledger_projection": {
+                "account_id": accounting["account_id"],
+                "initial_balance": accounting["initial_balance"],
+                "cash": accounting["cash"],
+                "equity": accounting["equity"],
+                "realized_net_pnl": accounting["realized_net_pnl"],
+                "unrealized_net_pnl": accounting["unrealized_net_pnl"],
+                "total_pnl": accounting["total_pnl"],
+                "total_fees": accounting["total_fees"],
+                "open_position_count": accounting["open_position_count"],
+                "open_positions": accounting["open_positions"],
+                "missing_mark_symbols": accounting["missing_mark_symbols"],
+                "accounting_complete": accounting["accounting_complete"],
+            },
+            "ledger_integrity": ledger_integrity,
+            "journal_integrity": journal_integrity,
+            "reconciliation_required": reconciliation_required,
             "journal_head": events[-1].event_hash if events else "0" * 64,
             "pipeline_cycle_id": None if pipeline_result is None else pipeline_result.scan_cycle_id,
             "performance_report_id": None if performance_report is None else performance_report.report_id,

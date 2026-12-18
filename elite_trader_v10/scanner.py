@@ -5,11 +5,13 @@ never creates trade signals, approves risk, mutates the ledger, or submits order
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from enum import Enum
 import hashlib
 import json
+import math
 from types import MappingProxyType
 from typing import Any, Mapping, Optional
 
@@ -26,6 +28,47 @@ def _decimal(value: Any, field: str) -> Decimal:
     if not result.is_finite():
         raise ValueError(f"{field} must be finite")
     return result
+
+
+
+
+def _fingerprint_value(value: Any) -> Any:
+    """Convert validated snapshot values into deterministic JSON primitives."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("snapshot fingerprint cannot include non-finite decimals")
+        return format(value, "f")
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("snapshot fingerprint cannot include non-finite floats")
+        return repr(value)
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("snapshot fingerprint cannot include naive datetimes")
+        return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if isinstance(value, Enum):
+        return _fingerprint_value(value.value)
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError("snapshot fingerprint mapping keys must be strings")
+        return {key: _fingerprint_value(value[key]) for key in sorted(value)}
+    if isinstance(value, (list, tuple)):
+        return [_fingerprint_value(item) for item in value]
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: _fingerprint_value(getattr(value, item.name)) for item in fields(value)}
+    raise TypeError(f"unsupported snapshot fingerprint value: {type(value).__name__}")
+
+def _freeze_value(value: Any) -> Any:
+    """Recursively freeze nested snapshot containers before publishing a cycle."""
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError("snapshot mapping keys must be strings")
+        return MappingProxyType({key: _freeze_value(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_value(item) for item in value)
+    return value
 
 
 def _utc(value: Optional[datetime]) -> datetime:
@@ -180,7 +223,7 @@ class PaperMarketScanner:
                     raise ValueError("kline rows must be mappings")
                 if any(row.get("is_closed") is not True for row in fetched):
                     raise ValueError("scanner received an unfinished candle")
-                candles = tuple(MappingProxyType(dict(row)) for row in fetched)
+                candles = tuple(_freeze_value(dict(row)) for row in fetched)
             except Exception as exc:
                 reasons.append(f"KLINES_UNAVAILABLE: {exc}")
 
@@ -204,7 +247,7 @@ class PaperMarketScanner:
                 )
                 if not required_fresh:
                     reasons.append("REQUIRED_UNIVERSE_CHANNEL_STALE")
-                health_view: Mapping[str, Any] = MappingProxyType(dict(health))
+                health_view: Mapping[str, Any] = _freeze_value(health)
             except Exception as exc:
                 ready = False
                 health_view = MappingProxyType({"status": "UNKNOWN", "error": str(exc)})
@@ -223,16 +266,26 @@ class PaperMarketScanner:
                 rejection_reasons=tuple(reasons),
             )
 
+        # Fingerprint the actual validated market snapshot, not merely the scan
+        # request. Reusing a cycle ID with changed market data must be detectable
+        # by the journal's immutable-event conflict checks.
         payload = {
-            "symbols": list(normalized),
+            "requested_symbols": list(normalized),
+            "selected_symbols": list(selected),
             "interval": interval,
             "kline_limit": kline_limit,
             "min_quote_volume": format(threshold, "f"),
             "max_symbols": max_symbols,
-            "created_at": timestamp.isoformat(),
+            "created_at": timestamp,
+            "universe_rules": rules,
+            "universe_mark_prices": parsed_marks,
+            "universe_tickers": ticker_by_symbol,
+            "symbol_results": results,
         }
         fingerprint = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(
+                _fingerprint_value(payload), sort_keys=True, separators=(",", ":"),
+            ).encode("utf-8")
         ).hexdigest()
         identity = cycle_id.strip() if cycle_id is not None else fingerprint[:32]
         status = "READY" if results and all(x.entry_data_ready for x in results.values()) else (

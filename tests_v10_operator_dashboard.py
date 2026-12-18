@@ -1,12 +1,18 @@
 """Tests for the read-only operator dashboard data contract."""
 from datetime import datetime, timezone
+from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
+import sqlite3
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 
 from elite_trader_v10.accounting import AccountingLedger
 from elite_trader_v10.handoff import PaperCandidateExecutor
-from elite_trader_v10.journal import DecisionJournal
+from elite_trader_v10.execution import OrderBookSnapshot
+from elite_trader_v10.journal import DecisionJournal, JournalAppend
 from elite_trader_v10.lifecycle import StrategyLifecycleManager
 from elite_trader_v10.operator_dashboard import OperatorDashboardBuilder
 from elite_trader_v10.pipeline import DecisionPipeline
@@ -20,7 +26,19 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.ledger = AccountingLedger(self.root / "ledger.sqlite3", "dashboard-account", "100")
         self.journal = DecisionJournal(self.root / "journal.sqlite3")
-        self.cycle, _ = make_cycle("BTCUSDT", kind="bull")
+        self.cycle, item = make_cycle("BTCUSDT", kind="bull")
+        book = OrderBookSnapshot(
+            symbol="BTCUSDT",
+            bids=(("114.9", "20"),),
+            asks=(("115.1", "20"),),
+            mark_price="115",
+            captured_at=self.cycle.created_at,
+            mark_price_at=self.cycle.created_at,
+        )
+        item = replace(item, order_book=book)
+        self.cycle = replace(
+            self.cycle, results=MappingProxyType({"BTCUSDT": item})
+        )
         self.pipeline_result = DecisionPipeline(journal=self.journal).run(self.cycle)
 
     def tearDown(self):
@@ -144,10 +162,28 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
             "RETIRED",
         )
 
+    def test_ledger_integrity_failure_disables_accounting_and_paper_controls(self):
+        def broken_integrity():
+            raise RuntimeError("ledger unavailable")
+        self.ledger.verify_integrity = broken_integrity
+        snapshot = OperatorDashboardBuilder(
+            self.ledger, self.journal,
+            candidate_executor=PaperCandidateExecutor(self.journal),
+        ).build(
+            pipeline_result=self.pipeline_result,
+            allow_unvalidated_paper=True,
+            generated_at_ms=1800000000008,
+        )
+        self.assertFalse(snapshot.health.ledger_integrity)
+        self.assertFalse(snapshot.health.accounting_complete)
+        self.assertIsNone(snapshot.equity)
+        self.assertFalse(snapshot.health.paper_execution_enabled)
+        self.assertFalse(any(x.can_submit_paper for x in snapshot.candidates))
+
     def test_journal_integrity_failure_disables_paper_controls(self):
         def broken_integrity():
             raise RuntimeError("journal unavailable")
-        self.journal.verify_integrity = broken_integrity
+        self.journal.verified_tail = broken_integrity
         snapshot = OperatorDashboardBuilder(
             self.ledger, self.journal,
             candidate_executor=PaperCandidateExecutor(self.journal),
@@ -160,11 +196,120 @@ class OperatorDashboardBuilderTests(unittest.TestCase):
         self.assertFalse(snapshot.health.paper_execution_enabled)
         self.assertFalse(any(x.can_submit_paper for x in snapshot.candidates))
 
+    def test_snapshot_recent_events_are_latest_ten_in_sequence_order(self):
+        starting_count = self.journal.event_count
+        for index in range(12):
+            self.journal.append(JournalAppend(
+                f"dashboard-tail-{index + 1}",
+                "SYSTEM_ERROR",
+                {"index": index + 1},
+                1800000001000 + index,
+            ))
+        snapshot = OperatorDashboardBuilder(self.ledger, self.journal).build(
+            pipeline_result=self.pipeline_result,
+            generated_at_ms=1800000001000,
+        )
+        self.assertEqual(
+            [event.sequence for event in snapshot.recent_events],
+            list(range(starting_count + 3, starting_count + 13)),
+        )
+        self.assertEqual(
+            [event.event_id for event in snapshot.recent_events],
+            [f"dashboard-tail-{index}" for index in range(3, 13)],
+        )
+
     def test_snapshot_is_deterministic_for_same_sources_and_timestamp(self):
         builder = OperatorDashboardBuilder(self.ledger, self.journal)
         first = builder.build(pipeline_result=self.pipeline_result, generated_at_ms=1800000000006)
         second = builder.build(pipeline_result=self.pipeline_result, generated_at_ms=1800000000006)
         self.assertEqual(first.snapshot_id, second.snapshot_id)
+
+    def test_snapshot_id_fingerprints_the_projection_not_a_later_ledger_head(self):
+        builder = OperatorDashboardBuilder(self.ledger, self.journal)
+        generated_at_ms = 1800000000011
+        baseline = builder.build(
+            pipeline_result=self.pipeline_result,
+            generated_at_ms=generated_at_ms,
+        )
+        original_snapshot = self.ledger.snapshot
+
+        def snapshot_then_append(mark_prices=None):
+            projection = original_snapshot(mark_prices)
+            self.ledger.record_position_open(
+                event_id="dashboard-racing-ledger-write",
+                position_id="dashboard-racing-position",
+                symbol="BTCUSDT",
+                side="LONG",
+                qty="0.1",
+                entry_price="100",
+                entry_fee="0.1",
+                stop_price="98",
+                occurred_at="2026-12-14T00:00:00+00:00",
+            )
+            return projection
+
+        self.ledger.snapshot = snapshot_then_append
+        try:
+            raced = builder.build(
+                pipeline_result=self.pipeline_result,
+                generated_at_ms=generated_at_ms,
+            )
+        finally:
+            self.ledger.snapshot = original_snapshot
+
+        self.assertEqual(raced.open_position_count, 0)
+        self.assertEqual(raced.snapshot_id, baseline.snapshot_id)
+        self.assertEqual(
+            original_snapshot({"BTCUSDT": "100"})["open_position_count"], 1
+        )
+
+    def test_dashboard_integrity_and_projection_share_one_ledger_read_view(self):
+        builder = OperatorDashboardBuilder(self.ledger, self.journal)
+        paused = threading.Event()
+        release = threading.Event()
+        account_select_count = 0
+
+        def pause_second_account_read(statement):
+            nonlocal account_select_count
+            if statement.startswith("SELECT * FROM account_state WHERE account_id"):
+                account_select_count += 1
+                if account_select_count == 2:
+                    paused.set()
+                    if not release.wait(timeout=5):
+                        raise RuntimeError("timed out waiting to release dashboard read")
+
+        writer = sqlite3.connect(
+            str(self.root / "ledger.sqlite3"),
+            timeout=5.0,
+            isolation_level=None,
+        )
+        self.ledger._conn.set_trace_callback(pause_second_account_read)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(
+                    builder.build,
+                    pipeline_result=self.pipeline_result,
+                    generated_at_ms=1800000000012,
+                )
+                self.assertTrue(paused.wait(timeout=5))
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute(
+                    "UPDATE account_state SET cash = ? WHERE account_id = ?",
+                    ("999", "dashboard-account"),
+                )
+                writer.execute("COMMIT")
+                release.set()
+                snapshot = future.result(timeout=5)
+        finally:
+            release.set()
+            self.ledger._conn.set_trace_callback(None)
+            writer.execute("UPDATE account_state SET cash = ? WHERE account_id = ?", ("100", "dashboard-account"))
+            writer.close()
+
+        self.assertTrue(snapshot.health.ledger_integrity)
+        self.assertEqual(snapshot.cash, "100")
+        self.assertEqual(snapshot.equity, "100")
+        self.assertTrue(self.ledger.verify_integrity())
 
     def test_dashboard_contract_exposes_no_credentials_or_direct_execution_methods(self):
         builder = OperatorDashboardBuilder(self.ledger, self.journal)

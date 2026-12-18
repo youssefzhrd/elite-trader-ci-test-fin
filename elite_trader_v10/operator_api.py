@@ -39,6 +39,17 @@ def _safe_scalar(value: Any) -> Any:
     raise DashboardSerializationError(f"unsupported dashboard value type: {type(value).__name__}")
 
 
+def _json_safe(value: Any) -> Any:
+    """Validate every serialized leaf, not only the optional health extension."""
+    if isinstance(value, dict):
+        if any(not isinstance(key, str) for key in value):
+            raise DashboardSerializationError("dashboard object keys must be strings")
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return _safe_scalar(value)
+
+
 def snapshot_to_dict(snapshot: OperatorDashboardSnapshot) -> dict[str, Any]:
     if not isinstance(snapshot, OperatorDashboardSnapshot):
         raise TypeError("snapshot must be an OperatorDashboardSnapshot")
@@ -49,7 +60,7 @@ def snapshot_to_dict(snapshot: OperatorDashboardSnapshot) -> dict[str, Any]:
         for key, value in health.market_data_health.items()
         if key in _SAFE_HEALTH_FIELDS
     }
-    return {
+    data = {
         "api_schema_version": DASHBOARD_API_SCHEMA_VERSION,
         "snapshot": {
             "snapshot_id": snapshot.snapshot_id,
@@ -152,6 +163,7 @@ def snapshot_to_dict(snapshot: OperatorDashboardSnapshot) -> dict[str, Any]:
             "operator_approval_required": health.operator_approval_required,
         },
     }
+    return _json_safe(data)
 
 
 def snapshot_to_json(snapshot: OperatorDashboardSnapshot) -> str:

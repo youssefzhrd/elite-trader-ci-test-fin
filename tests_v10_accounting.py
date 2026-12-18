@@ -46,6 +46,98 @@ class AccountingLedgerTests(unittest.TestCase):
                 )
             ledger._conn.execute("COMMIT")
 
+    def test_ledger_identity_is_stable_on_reopen_and_distinct_for_new_files(self):
+        ledger = self.make_ledger("100")
+        identity = ledger.ledger_identity
+        reopened = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.ledger_identity, identity)
+        self.assertTrue(reopened.verify_integrity())
+
+        other_path = os.path.join(self.temp.name, "other-ledger.sqlite3")
+        other = AccountingLedger(other_path, "paper-account", "100")
+        self.addCleanup(other.close)
+        self.assertNotEqual(other.ledger_identity, identity)
+        self.assertTrue(other.verify_integrity())
+
+    def test_latest_event_hash_matches_ledger_head(self):
+        ledger = self.make_ledger()
+        self.assertEqual(ledger.latest_event_hash, ledger.events()[-1]["event_hash"])
+        ledger.record_position_open(
+            event_id="latest-hash-open",
+            position_id="latest-hash-position",
+            symbol="BTCUSDT",
+            side="LONG",
+            qty="0.1",
+            entry_price="100",
+            entry_fee="0",
+            stop_price="98",
+            occurred_at="2026-12-14T00:00:00+00:00",
+        )
+        self.assertEqual(ledger.latest_event_hash, ledger.events()[-1]["event_hash"])
+
+    def test_snapshot_uses_savepoint_inside_outer_write_transaction(self):
+        ledger = self.make_ledger()
+        with self.assertRaisesRegex(RuntimeError, "rollback snapshot test"):
+            with ledger.atomic_write():
+                ledger.record_position_open(
+                    event_id="snapshot-savepoint-open",
+                    position_id="snapshot-savepoint-position",
+                    symbol="BTCUSDT",
+                    side="LONG",
+                    qty="0.1",
+                    entry_price="100",
+                    entry_fee="0",
+                    stop_price="98",
+                    occurred_at="2026-12-14T00:00:00+00:00",
+                )
+                projection = ledger.snapshot({"BTCUSDT": "100"})
+                self.assertEqual(projection["open_position_count"], 1)
+                raise RuntimeError("rollback snapshot test")
+        self.assertEqual(ledger.snapshot({})["open_position_count"], 0)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_snapshot_keeps_one_sqlite_read_view_during_concurrent_writer_commit(self):
+        ledger = self.make_ledger("100")
+        writer = AccountingLedger(self.path, "paper-account")
+        self.addCleanup(writer.close)
+        positions_query_started = threading.Event()
+        allow_positions_query = threading.Event()
+
+        def pause_before_positions_query(statement):
+            if "SELECT * FROM positions WHERE status = 'OPEN'" in statement:
+                positions_query_started.set()
+                if not allow_positions_query.wait(timeout=5):
+                    raise RuntimeError("timed out waiting to release snapshot read")
+
+        ledger._conn.set_trace_callback(pause_before_positions_query)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(ledger.snapshot, {"BTCUSDT": "100"})
+                self.assertTrue(positions_query_started.wait(timeout=5))
+                writer.record_position_open(
+                    event_id="concurrent-snapshot-open",
+                    position_id="concurrent-snapshot-position",
+                    symbol="BTCUSDT",
+                    side="LONG",
+                    qty="1",
+                    entry_price="100",
+                    entry_fee="0.1",
+                    stop_price="98",
+                    occurred_at="2026-12-14T00:00:00+00:00",
+                )
+                allow_positions_query.set()
+                before_commit_view = future.result(timeout=5)
+        finally:
+            allow_positions_query.set()
+            ledger._conn.set_trace_callback(None)
+
+        self.assertEqual(before_commit_view["open_position_count"], 0)
+        self.assertEqual(before_commit_view["cash"], "100")
+        after_commit_view = ledger.snapshot({"BTCUSDT": "100"})
+        self.assertEqual(after_commit_view["open_position_count"], 1)
+        self.assertEqual(after_commit_view["cash"], "99.9")
+
     def _symbol_execution_context(self, symbol):
         return {
             "model_version": "paper-depth-v1",

@@ -19,6 +19,7 @@ VALID_EVENT_TYPES = frozenset({
     "SCAN_CYCLE", "MARKET_CONTEXT", "REGIME_ASSESSMENT",
     "STRATEGY_EVALUATION", "CANDIDATE_BATCH", "RISK_DECISION",
     "PAPER_OUTCOME", "PAPER_EXECUTION_REQUEST", "PAPER_EXECUTION_RESULT",
+    "OPERATOR_APPROVAL_CONSUMED",
     "STRATEGY_LIFECYCLE", "STRATEGY_RESEARCH_PLAN",
     "SYSTEM_ERROR", "CORRECTION",
 })
@@ -116,6 +117,13 @@ class JournalAppend:
 class DecisionJournal:
     """Independent audit log. Corrections are new events; history is never rewritten."""
 
+    _SQLITE_INT64_MAX = (1 << 63) - 1
+
+    @classmethod
+    def _validate_lease_horizon(cls, now_ms: int, ttl_ms: int) -> None:
+        if now_ms > cls._SQLITE_INT64_MAX - ttl_ms:
+            raise JournalValidationError("lease expiry exceeds SQLite integer range")
+
     def __init__(self, db_path: str | Path, journal_id: str = "elite-trader-v10") -> None:
         if not isinstance(journal_id, str) or not journal_id.strip():
             raise JournalValidationError("journal_id must be non-empty")
@@ -165,6 +173,11 @@ class DecisionJournal:
                 BEGIN
                     SELECT RAISE(ABORT, 'decision_events is append-only');
                 END;
+                CREATE TABLE IF NOT EXISTS journal_leases (
+                    lease_name TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    expires_at_ms INTEGER NOT NULL
+                );
             """)
 
     def _meta(self, key: str) -> Optional[str]:
@@ -207,6 +220,95 @@ class DecisionJournal:
                 if self._conn.in_transaction:
                     self._conn.execute("ROLLBACK")
                 raise
+
+    def acquire_lease(
+        self, lease_name: str, owner: str, *, now_ms: int, ttl_ms: int
+    ) -> bool:
+        """Atomically claim a short-lived cross-connection lease in this journal database."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            raise JournalValidationError("lease now_ms must be a positive integer")
+        if isinstance(ttl_ms, bool) or not isinstance(ttl_ms, int) or not 1000 <= ttl_ms <= 900000:
+            raise JournalValidationError("lease ttl_ms must be in range 1000..900000")
+        self._validate_lease_horizon(now_ms, ttl_ms)
+        acquired = False
+        with self._write_transaction():
+            row = self._conn.execute(
+                "SELECT owner, expires_at_ms FROM journal_leases WHERE lease_name = ?",
+                (lease_name.strip(),),
+            ).fetchone()
+            if row is None or int(row["expires_at_ms"]) <= now_ms:
+                self._conn.execute(
+                    """
+                    INSERT INTO journal_leases(lease_name, owner, expires_at_ms)
+                    VALUES(?, ?, ?)
+                    ON CONFLICT(lease_name) DO UPDATE SET
+                        owner = excluded.owner,
+                        expires_at_ms = excluded.expires_at_ms
+                    """,
+                    (lease_name.strip(), owner.strip(), now_ms + ttl_ms),
+                )
+                acquired = True
+        return acquired
+
+    def owns_lease(self, lease_name: str, owner: str, *, now_ms: int) -> bool:
+        """Return true only while this owner still holds an unexpired durable lease."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            raise JournalValidationError("lease now_ms must be a positive integer")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT owner, expires_at_ms FROM journal_leases WHERE lease_name = ?",
+                (lease_name.strip(),),
+            ).fetchone()
+        return bool(
+            row is not None
+            and str(row["owner"]) == owner.strip()
+            and int(row["expires_at_ms"]) > now_ms
+        )
+
+    def renew_lease(
+        self, lease_name: str, owner: str, *, now_ms: int, ttl_ms: int
+    ) -> bool:
+        """Extend only a currently active lease still owned by this caller."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms <= 0:
+            raise JournalValidationError("lease now_ms must be a positive integer")
+        if isinstance(ttl_ms, bool) or not isinstance(ttl_ms, int) or not 1000 <= ttl_ms <= 900000:
+            raise JournalValidationError("lease ttl_ms must be in range 1000..900000")
+        self._validate_lease_horizon(now_ms, ttl_ms)
+        with self._write_transaction():
+            cursor = self._conn.execute(
+                """
+                UPDATE journal_leases
+                SET expires_at_ms = ?
+                WHERE lease_name = ? AND owner = ? AND expires_at_ms > ?
+                """,
+                (now_ms + ttl_ms, lease_name.strip(), owner.strip(), now_ms),
+            )
+            return cursor.rowcount == 1
+
+    def release_lease(self, lease_name: str, owner: str) -> bool:
+        """Release only the lease owned by this caller; expired leases self-recover."""
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise JournalValidationError("lease_name must be non-empty")
+        if not isinstance(owner, str) or not owner.strip():
+            raise JournalValidationError("lease owner must be non-empty")
+        with self._write_transaction():
+            cursor = self._conn.execute(
+                "DELETE FROM journal_leases WHERE lease_name = ? AND owner = ?",
+                (lease_name.strip(), owner.strip()),
+            )
+            return cursor.rowcount == 1
 
     @staticmethod
     def _validate_append(item: JournalAppend) -> tuple[str, str, str, int]:
@@ -299,39 +401,64 @@ class DecisionJournal:
             ).fetchall()
             return tuple(self._row_to_event(row) for row in rows)
 
+    def tail(self, *, limit: int = 10) -> tuple[JournalEvent, ...]:
+        """Return the newest events in ascending sequence order from one read."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise JournalValidationError("limit must be between 1 and 10000")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM decision_events ORDER BY sequence DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return tuple(self._row_to_event(row) for row in reversed(rows))
+
+    def _verify_rows(self, rows) -> None:
+        previous_hash = ZERO_HASH
+        expected_sequence = 1
+        seen_ids: set[str] = set()
+        for row in rows:
+            if int(row["sequence"]) != expected_sequence:
+                raise JournalIntegrityError("decision journal sequence is discontinuous")
+            if row["event_type"] not in VALID_EVENT_TYPES or int(row["occurred_at_ms"]) <= 0:
+                raise JournalIntegrityError("decision journal event metadata is invalid")
+            if row["event_id"] in seen_ids:
+                raise JournalIntegrityError("decision journal contains duplicate event IDs")
+            if row["prev_hash"] != previous_hash:
+                raise JournalIntegrityError("decision journal previous-hash link is invalid")
+            try:
+                payload = json.loads(row["payload_json"])
+                if _canonical_json(payload) != row["payload_json"]:
+                    raise JournalIntegrityError("decision journal payload is not canonical")
+            except (json.JSONDecodeError, JournalValidationError) as exc:
+                raise JournalIntegrityError("decision journal payload JSON is invalid") from exc
+            expected_hash = _hash_event(
+                self.journal_id, expected_sequence, str(row["event_id"]),
+                str(row["event_type"]), int(row["occurred_at_ms"]),
+                str(row["payload_json"]), previous_hash,
+            )
+            if row["event_hash"] != expected_hash:
+                raise JournalIntegrityError("decision journal event hash is invalid")
+            previous_hash = str(row["event_hash"])
+            seen_ids.add(str(row["event_id"]))
+            expected_sequence += 1
+
+    def verified_tail(self, *, limit: int = 10) -> tuple[JournalEvent, ...]:
+        """Verify the journal and return its newest events from the same read view."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise JournalValidationError("limit must be between 1 and 10000")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM decision_events ORDER BY sequence"
+            ).fetchall()
+            self._verify_rows(rows)
+            return tuple(self._row_to_event(row) for row in rows[-limit:])
+
     def verify_integrity(self) -> bool:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM decision_events ORDER BY sequence"
             ).fetchall()
-            previous_hash = ZERO_HASH
-            expected_sequence = 1
-            seen_ids: set[str] = set()
-            for row in rows:
-                if int(row["sequence"]) != expected_sequence:
-                    raise JournalIntegrityError("decision journal sequence is discontinuous")
-                if row["event_type"] not in VALID_EVENT_TYPES or int(row["occurred_at_ms"]) <= 0:
-                    raise JournalIntegrityError("decision journal event metadata is invalid")
-                if row["event_id"] in seen_ids:
-                    raise JournalIntegrityError("decision journal contains duplicate event IDs")
-                if row["prev_hash"] != previous_hash:
-                    raise JournalIntegrityError("decision journal previous-hash link is invalid")
-                try:
-                    payload = json.loads(row["payload_json"])
-                    if _canonical_json(payload) != row["payload_json"]:
-                        raise JournalIntegrityError("decision journal payload is not canonical")
-                except (json.JSONDecodeError, JournalValidationError) as exc:
-                    raise JournalIntegrityError("decision journal payload JSON is invalid") from exc
-                expected_hash = _hash_event(
-                    self.journal_id, expected_sequence, str(row["event_id"]),
-                    str(row["event_type"]), int(row["occurred_at_ms"]),
-                    str(row["payload_json"]), previous_hash,
-                )
-                if row["event_hash"] != expected_hash:
-                    raise JournalIntegrityError("decision journal event hash is invalid")
-                previous_hash = str(row["event_hash"])
-                seen_ids.add(str(row["event_id"]))
-                expected_sequence += 1
+            self._verify_rows(rows)
             return True
 
     @property

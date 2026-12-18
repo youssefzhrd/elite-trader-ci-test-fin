@@ -11,7 +11,7 @@ import os
 import json
 from functools import wraps
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 from types import MappingProxyType
 import threading
 import uuid
@@ -198,6 +198,7 @@ def _ledger_atomic_operation(method):
         previous_state = None
         try:
             with self.ledger.atomic_write():
+                self.ledger.verify_integrity()
                 self._refresh_risk_state_from_ledger()
                 previous_state = self.risk.state_dict()
                 return method(self, *args, **kwargs)
@@ -469,10 +470,21 @@ class PaperTradingEngine:
         same_symbol_open_count: Optional[int] = None,
         correlated_open_count: Optional[int] = None,
         at=None,
+        pre_execution_guard: Optional[Callable[[], bool]] = None,
     ) -> PaperEngineResult:
         side = str(side).upper()
         if side not in ("LONG", "SHORT"):
             raise ValueError("side must be LONG or SHORT")
+        if pre_execution_guard is not None:
+            if not callable(pre_execution_guard):
+                raise ValueError("pre_execution_guard must be callable")
+            guard_passed = pre_execution_guard()
+            if not isinstance(guard_passed, bool):
+                raise ValueError("pre_execution_guard must return a boolean")
+            if not guard_passed:
+                return PaperEngineResult(
+                    False, "HANDOFF_FENCE_REJECTED", position_id=position_id,
+                )
         book_is_fresh, freshness_reason, _ = self.execution.book_freshness(
             book, now=at
         )

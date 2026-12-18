@@ -1,5 +1,6 @@
 """Tests for the append-only hash-chained decision journal."""
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -20,6 +21,101 @@ class DecisionJournalTests(unittest.TestCase):
     def tearDown(self):
         self.journal.close()
         self.temp.cleanup()
+
+    def test_durable_lease_is_atomic_across_journal_connections(self):
+        other = DecisionJournal(self.path)
+        now_ms = 1800000000000
+        try:
+            self.assertTrue(self.journal.acquire_lease(
+                "paper-handoff", "owner-a", now_ms=now_ms, ttl_ms=30000
+            ))
+            self.assertFalse(other.acquire_lease(
+                "paper-handoff", "owner-b", now_ms=now_ms, ttl_ms=30000
+            ))
+            self.assertFalse(other.release_lease("paper-handoff", "owner-b"))
+            self.assertTrue(other.release_lease("paper-handoff", "owner-a"))
+            self.assertTrue(other.acquire_lease(
+                "paper-handoff", "owner-b", now_ms=now_ms, ttl_ms=30000
+            ))
+            self.assertTrue(other.release_lease("paper-handoff", "owner-b"))
+        finally:
+            other.close()
+
+    def test_lease_ownership_check_detects_expiry_and_owner_replacement(self):
+        now_ms = 1800000000000
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms, ttl_ms=1000,
+        ))
+        self.assertTrue(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 999,
+        ))
+        self.assertFalse(self.journal.owns_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 999,
+        ))
+        self.assertFalse(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 1000,
+        ))
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 1000, ttl_ms=1000,
+        ))
+        self.assertFalse(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 1001,
+        ))
+        self.assertTrue(self.journal.owns_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 1001,
+        ))
+
+    def test_lease_renewal_extends_only_an_active_current_owner(self):
+        now_ms = 1800000000000
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms, ttl_ms=1000,
+        ))
+        self.assertTrue(self.journal.renew_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 500, ttl_ms=5000,
+        ))
+        self.assertTrue(self.journal.owns_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 5499,
+        ))
+        self.assertFalse(self.journal.renew_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 1000, ttl_ms=5000,
+        ))
+        self.assertFalse(self.journal.renew_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 5500, ttl_ms=5000,
+        ))
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-b", now_ms=now_ms + 5500, ttl_ms=1000,
+        ))
+        self.assertFalse(self.journal.renew_lease(
+            "paper-handoff", "owner-a", now_ms=now_ms + 5501, ttl_ms=5000,
+        ))
+
+    def test_lease_expiry_rejects_sqlite_integer_overflow(self):
+        max_i64 = (1 << 63) - 1
+        with self.assertRaises(JournalValidationError):
+            self.journal.acquire_lease(
+                "paper-handoff", "owner-a",
+                now_ms=max_i64, ttl_ms=1000,
+            )
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "owner-a",
+            now_ms=max_i64 - 1000, ttl_ms=1000,
+        ))
+        with self.assertRaises(JournalValidationError):
+            self.journal.renew_lease(
+                "paper-handoff", "owner-a",
+                now_ms=max_i64, ttl_ms=1000,
+            )
+
+    def test_expired_durable_lease_can_be_reclaimed_by_another_owner(self):
+        now_ms = 1800000000000
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "expired-owner", now_ms=now_ms, ttl_ms=1000
+        ))
+        self.assertTrue(self.journal.acquire_lease(
+            "paper-handoff", "recovery-owner", now_ms=now_ms + 1000, ttl_ms=1000
+        ))
+        self.assertFalse(self.journal.release_lease("paper-handoff", "expired-owner"))
+        self.assertTrue(self.journal.release_lease("paper-handoff", "recovery-owner"))
 
     def test_append_and_verify_hash_chain(self):
         first = self.journal.append(JournalAppend(
@@ -77,6 +173,80 @@ class DecisionJournalTests(unittest.TestCase):
         ))
         page = self.journal.read(after_sequence=2, limit=2)
         self.assertEqual([x.sequence for x in page], [3, 4])
+
+    def test_tail_returns_latest_events_in_ascending_sequence_order(self):
+        for index in range(12):
+            self.journal.append(JournalAppend(
+                f"tail-{index + 1}", "SYSTEM_ERROR", {"index": index + 1},
+                1000 + index,
+            ))
+        events = self.journal.tail(limit=5)
+        self.assertEqual([event.sequence for event in events], [8, 9, 10, 11, 12])
+        self.assertEqual(
+            [event.event_id for event in events],
+            ["tail-8", "tail-9", "tail-10", "tail-11", "tail-12"],
+        )
+        self.assertTrue(self.journal.verify_integrity())
+
+    def test_verified_tail_checks_hash_chain_and_returns_same_view(self):
+        for index in range(4):
+            self.journal.append(JournalAppend(
+                f"verified-tail-{index + 1}",
+                "SYSTEM_ERROR",
+                {"index": index + 1},
+                2000 + index,
+            ))
+        events = self.journal.verified_tail(limit=2)
+        self.assertEqual([event.sequence for event in events], [3, 4])
+        self.assertEqual(
+            [event.event_id for event in events],
+            ["verified-tail-3", "verified-tail-4"],
+        )
+
+    def test_verified_tail_is_stable_when_writer_appends_after_read(self):
+        self.journal.append(JournalAppend(
+            "verified-tail-before", "SYSTEM_ERROR", {"state": "before"}, 3000
+        ))
+        writer = DecisionJournal(self.path)
+        rows_verified = threading.Event()
+        release_tail = threading.Event()
+        original_verify_rows = self.journal._verify_rows
+
+        def pause_after_verification(rows):
+            original_verify_rows(rows)
+            rows_verified.set()
+            if not release_tail.wait(timeout=5):
+                raise RuntimeError("timed out waiting to release verified tail")
+
+        self.journal._verify_rows = pause_after_verification
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(self.journal.verified_tail, limit=10)
+                self.assertTrue(rows_verified.wait(timeout=5))
+                writer.append(JournalAppend(
+                    "verified-tail-after", "SYSTEM_ERROR", {"state": "after"}, 3001
+                ))
+                release_tail.set()
+                first_view = future.result(timeout=5)
+        finally:
+            release_tail.set()
+            self.journal._verify_rows = original_verify_rows
+            writer.close()
+
+        self.assertEqual(
+            [event.event_id for event in first_view],
+            ["verified-tail-before"],
+        )
+        self.assertEqual(
+            [event.event_id for event in self.journal.verified_tail(limit=10)],
+            ["verified-tail-before", "verified-tail-after"],
+        )
+
+    def test_tail_rejects_invalid_limits(self):
+        for limit in (0, -1, True, 10001, "10"):
+            with self.subTest(limit=limit):
+                with self.assertRaises(JournalValidationError):
+                    self.journal.tail(limit=limit)
 
     def test_sqlite_triggers_block_update_and_delete(self):
         event = self.journal.append(JournalAppend("immutable", "SCAN_CYCLE", {"cycle": "c"}, 100))
