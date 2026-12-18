@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from elite_trader_v10.operator_key_store import (
     WindowsDPAPIKeyStore, WindowsDPAPIKeyStoreError,
@@ -42,7 +43,6 @@ class WindowsDPAPIKeyStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "only on Windows"):
                 WindowsDPAPIKeyStore(Path(directory) / "operator-approval.dpapi")
 
-
     @unittest.skipUnless(os.name == "nt", "Windows DPAPI is available only on Windows")
     def test_concurrent_first_run_processes_share_one_key(self):
         from concurrent.futures import ProcessPoolExecutor
@@ -58,6 +58,26 @@ class WindowsDPAPIKeyStoreTests(unittest.TestCase):
             self.assertTrue(all(len(key) == 32 for key in keys))
             self.assertTrue(all(key == keys[0] for key in keys[1:]))
             self.assertEqual(WindowsDPAPIKeyStore(path).load_or_create(), keys[0])
+
+    @unittest.skipUnless(os.name == "nt", "Windows DPAPI is available only on Windows")
+    def test_failed_atomic_replace_removes_temporary_protected_blob(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "operator-approval.dpapi"
+            store = WindowsDPAPIKeyStore(path)
+            with (
+                patch.object(WindowsDPAPIKeyStore, "_protect", return_value=b"protected"),
+                patch("elite_trader_v10.operator_key_store.secrets.token_bytes", return_value=b"k" * 32),
+                patch("elite_trader_v10.operator_key_store.os.replace", side_effect=OSError("simulated replace failure")),
+            ):
+                with self.assertRaisesRegex(OSError, "simulated replace failure"):
+                    store.load_or_create()
+
+            self.assertFalse(path.exists())
+            self.assertEqual(
+                list(path.parent.glob(path.name + ".*.tmp")),
+                [],
+                "failed replacement must not leave a temporary protected-key blob",
+            )
 
 
 if __name__ == "__main__":
