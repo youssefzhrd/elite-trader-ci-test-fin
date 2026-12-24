@@ -80,5 +80,25 @@ class WindowsDPAPIKeyStoreTests(unittest.TestCase):
             )
 
 
+    @unittest.skipUnless(os.name == "nt", "Windows reparse-point semantics are required")
+    def test_lock_symlink_is_rejected_without_touching_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "operator-approval.dpapi"
+            lock_path = root / "operator-approval.dpapi.lock"
+            target = root / "attacker-controlled.lock"
+            target.write_bytes(b"sentinel")
+            try:
+                lock_path.symlink_to(target)
+            except OSError as exc:
+                self.skipTest(f"creating a Windows file symlink is unavailable: {exc}")
+
+            store = WindowsDPAPIKeyStore(path)
+            with self.assertRaises(WindowsDPAPIKeyStoreError):
+                with store._exclusive_lock():
+                    self.fail("a reparse-point lock must never be acquired")
+            self.assertEqual(target.read_bytes(), b"sentinel")
+
+
 if __name__ == "__main__":
     unittest.main()
