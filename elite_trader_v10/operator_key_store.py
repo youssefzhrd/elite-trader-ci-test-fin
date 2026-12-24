@@ -108,13 +108,67 @@ class WindowsDPAPIKeyStore:
             raise WindowsDPAPIKeyStoreError("protected signing key has an invalid length")
         return key
 
+    @staticmethod
+    def _open_lock_file_no_follow(path: Path) -> int:
+        """Open a regular lock file without following reparse points.
+
+        FILE_FLAG_OPEN_REPARSE_POINT makes CreateFileW open the link itself;
+        FILE_SHARE_READ|FILE_SHARE_WRITE deliberately omits FILE_SHARE_DELETE
+        so the validated object cannot be renamed/replaced while this handle
+        is alive. Attributes are inspected on that same handle, not by path.
+        """
+        import msvcrt
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create_file = kernel.CreateFileW
+        create_file.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+            ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        ]
+        create_file.restype = wintypes.HANDLE
+        get_info = kernel.GetFileInformationByHandleEx
+        get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        get_info.restype = wintypes.BOOL
+        close_handle = kernel.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+        close_handle.restype = wintypes.BOOL
+
+        class _FILE_ATTRIBUTE_TAG_INFO(ctypes.Structure):
+            _fields_ = [("FileAttributes", wintypes.DWORD), ("ReparseTag", wintypes.DWORD)]
+
+        invalid = ctypes.c_void_p(-1).value
+        handle = create_file(
+            str(path), 0x80000000 | 0x40000000,  # GENERIC_READ | GENERIC_WRITE
+            0x1 | 0x2,  # FILE_SHARE_READ | FILE_SHARE_WRITE; no delete sharing
+            None, 4,  # OPEN_ALWAYS
+            0x00200000 | 0x80,  # FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_NORMAL
+            None,
+        )
+        if handle == invalid:
+            raise WindowsDPAPIKeyStoreError(
+                ctypes.get_last_error(), "could not safely open signing-key lock"
+            )
+        try:
+            info = _FILE_ATTRIBUTE_TAG_INFO()
+            if not get_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                raise WindowsDPAPIKeyStoreError(
+                    ctypes.get_last_error(), "could not validate signing-key lock handle"
+                )
+            if info.FileAttributes & (0x400 | 0x10):  # REPARSE_POINT or DIRECTORY
+                raise WindowsDPAPIKeyStoreError("signing-key lock must be a regular non-reparse file")
+            return msvcrt.open_osfhandle(handle, os.O_RDWR)
+        except Exception:
+            close_handle(handle)
+            raise
+
     @contextmanager
     def _exclusive_lock(self) -> Iterator[None]:
         import msvcrt
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = self.path.with_name(self.path.name + ".lock")
-        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        descriptor = self._open_lock_file_no_follow(lock_path)
         with os.fdopen(descriptor, "r+b", buffering=0) as lock_file:
             if os.fstat(lock_file.fileno()).st_size == 0:
                 lock_file.write(b"0")
