@@ -100,5 +100,30 @@ class WindowsDPAPIKeyStoreTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"sentinel")
 
 
+    @unittest.skipUnless(os.name == "nt", "Windows reparse-point semantics are required")
+    def test_key_symlink_is_rejected_without_reading_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "operator-approval.dpapi"
+            target = root / "attacker-controlled.dpapi"
+            target.write_bytes(b"sentinel")
+            try:
+                path.symlink_to(target)
+            except OSError as exc:
+                self.skipTest(f"creating a Windows file symlink is unavailable: {exc}")
+
+            with self.assertRaises(WindowsDPAPIKeyStoreError):
+                WindowsDPAPIKeyStore._read_key_file_no_follow(path)
+            self.assertEqual(target.read_bytes(), b"sentinel")
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle validation is required")
+    def test_key_handle_reader_enforces_size_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "oversized.dpapi"
+            path.write_bytes(b"x" * 16_385)
+            with self.assertRaisesRegex(WindowsDPAPIKeyStoreError, "invalid size"):
+                WindowsDPAPIKeyStore._read_key_file_no_follow(path)
+
+
 if __name__ == "__main__":
     unittest.main()
