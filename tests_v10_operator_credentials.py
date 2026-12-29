@@ -78,5 +78,34 @@ class OperatorCredentialStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.verify("operator", "correct horse battery staple"))
 
 
+    def test_record_symlink_created_after_store_construction_fails_closed(self):
+        target = Path(self.temp.name) / "outside-record.json"
+        target.write_text('{"sentinel":"untouched"}', encoding="utf-8")
+        # Construct before substitution to exercise the check/use window.
+        store = OperatorCredentialStore(self.path, self.key)
+        try:
+            self.path.symlink_to(target)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlink creation is unavailable: {exc}")
+        self.assertFalse(store.initialized)
+        self.assertIsNone(store.verify("operator", "correct horse battery staple"))
+        self.assertEqual(target.read_text(encoding="utf-8"), '{"sentinel":"untouched"}')
+        with self.assertRaises(OperatorCredentialStoreError):
+            store.validate_integrity()
+
+    def test_lock_symlink_is_rejected_without_touching_target(self):
+        target = Path(self.temp.name) / "outside-lock"
+        target.write_bytes(b"sentinel")
+        lock_path = self.path.with_name(self.path.name + ".lock")
+        try:
+            lock_path.symlink_to(target)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlink creation is unavailable: {exc}")
+        with self.assertRaisesRegex(OperatorCredentialStoreError, "lock path"):
+            with self.store._exclusive_lock():
+                self.fail("lock symlink must never be opened")
+        self.assertEqual(target.read_bytes(), b"sentinel")
+
+
 if __name__ == "__main__":
     unittest.main()
