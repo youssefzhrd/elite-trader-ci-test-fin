@@ -95,3 +95,13 @@ Checkpoint refreshed: 2026-12-19
 - Bounded next implementation: first add deterministic cross-platform regression coverage for credential-record symlink rejection on read/initialized paths and lock-path symlink rejection before locking; then design Windows-specific handle-bound lock/read operations and race tests. Preserve POSIX behavior and the existing create-only initialization / atomic password replacement semantics. Validate each stage on Windows and both Python jobs before reuse.
 - Remaining risks: credential-store lock and record paths remain path-based; parent-directory substitution and crash/power-loss directory-entry durability remain unproven. Operator HTTP remains unauthenticated and loopback-only. The complete Windows/iPhone frontend, pairing, installer, and QR delivery remain unfinished.
 - Safety unchanged: paper-only execution, independent RiskGovernor, and no-live-orders CI guard preserved; no credentials exposed, live orders, LAN binding, main changes, merge, or deployment.
+
+## 2026-12-30 — Credential-store symlink regression coverage added; validation pending
+- Rechecked main (144998c65185f27300cf7833279b158702120eab), all seven open PRs, PR #7, its feature head, and latest feature CI before this task. PR #7 remains draft and unmerged; main is unchanged.
+- Confirmed prior feature head 172a5aaa8ba636775929e786f816689f2c7bb039 passed push and PR CI runs 52397625608 and 52397632010 on 2026-12-28.
+- Added two focused tests in tests_v10_operator_credentials.py: a credential-record symlink created after store construction must fail closed on initialized, verify, and validate_integrity; a lock-file symlink must be rejected without modifying its target. Symlink creation is skipped only when host policy disallows it.
+- Test commit: 6f760be50c703456b788ccd2023271ebb60012e9.
+- Validation is pending: no workflow run for this exact commit has appeared yet. Do not count these tests as passed until Python 3.12/3.15 CI completes. Windows DPAPI job must also remain green.
+- No production credential-store behavior changed. This is regression coverage for existing path-based protections, not a fix for check-to-open races or parent-directory substitution.
+- Next: inspect exact-commit CI; fix platform-specific issues. Then implement handle-bound lock and bounded record-read operations with Windows-specific tests. Preserve POSIX locking and atomic create-only/password replacement semantics.
+- Safety unchanged: paper-only, independent RiskGovernor and no-live-orders guard preserved; no credential material exposed, no live orders, no main change, merge, or deployment.
