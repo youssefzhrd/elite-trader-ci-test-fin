@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from elite_trader_v10.accounting import AccountingLedger, LedgerValidationError
+from elite_trader_v10.accounting import AccountingLedger, LedgerIntegrityError, LedgerValidationError
 from elite_trader_v10.execution import (
     ExecutionConfig, OrderBookSnapshot, PaperExecutionSimulator, SymbolTradingRules,
 )
@@ -26,7 +26,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = os.path.join(self.temp.name, "paper-engine.sqlite3")
-        self.now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime.now(timezone.utc)
         self.execution = PaperExecutionSimulator(
             ExecutionConfig(
                 taker_fee_rate="0.0005",
@@ -656,7 +656,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             min_price=Decimal("0"), max_price=Decimal("0"),
             market_min_qty=Decimal("0.1"), market_max_qty=Decimal("0.6"),
             market_step_size=Decimal("0.1"), min_notional=Decimal("5"),
-            fetched_at=self.now + timedelta(milliseconds=500),
+            fetched_at=self.now - timedelta(milliseconds=100),
         )
         class RefreshedRules:
             def get_all_symbol_rules(self):
@@ -1567,6 +1567,74 @@ class PaperTradingEngineTests(unittest.TestCase):
         self.assertEqual(len(positions), 1)
         self.assertEqual(positions[0]["symbol"], "BTCUSDT")
         self.assertTrue(ledger.verify_integrity())
+
+    def test_engine_mutation_fails_closed_when_ledger_integrity_check_fails(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor()
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        events_before = ledger.events()
+        risk_before = risk.state_dict()
+
+        with patch.object(
+            ledger, "verify_integrity",
+            side_effect=LedgerIntegrityError("injected ledger corruption"),
+        ):
+            with self.assertRaisesRegex(
+                LedgerIntegrityError, "injected ledger corruption"
+            ):
+                engine.open_position(
+                    event_id="integrity-gated-entry",
+                    position_id="integrity-gated-position",
+                    book=self.make_book(),
+                    side="LONG",
+                    stop_price="98",
+                    market_data_fresh=True,
+                    mark_prices={"BTCUSDT": "100"},
+                    requested_notional="10",
+                    at=self.now,
+                )
+
+        self.assertEqual(ledger.events(), events_before)
+        self.assertEqual(ledger.snapshot()["open_position_count"], 0)
+        self.assertEqual(risk.state_dict(), risk_before)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_engine_mutation_rejects_tampered_on_disk_ledger(self):
+        ledger = self.make_ledger("100")
+        risk = RiskGovernor()
+        engine = PaperTradingEngine(ledger, risk, self.execution)
+        risk_before = risk.state_dict()
+        event_count_before = len(ledger.events())
+        initial_event_id = ledger.events()[0]["event_id"]
+
+        # Simulate out-of-band disk corruption while preserving the event row.
+        with ledger._lock:
+            ledger._conn.execute("DROP TRIGGER IF EXISTS ledger_events_no_update")
+            ledger._conn.execute("BEGIN IMMEDIATE")
+            ledger._conn.execute(
+                "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+                ('{"tampered":true}', initial_event_id),
+            )
+            ledger._conn.execute("COMMIT")
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "Ledger event hash mismatch"):
+            engine.open_position(
+                event_id="tampered-ledger-entry",
+                position_id="tampered-ledger-position",
+                book=self.make_book(),
+                side="LONG",
+                stop_price="98",
+                market_data_fresh=True,
+                mark_prices={"BTCUSDT": "100"},
+                requested_notional="10",
+                at=self.now,
+            )
+
+        self.assertEqual(len(ledger.events()), event_count_before)
+        self.assertEqual(ledger.snapshot()["open_position_count"], 0)
+        self.assertEqual(risk.state_dict(), risk_before)
+        with self.assertRaisesRegex(LedgerIntegrityError, "Ledger event hash mismatch"):
+            ledger.verify_integrity()
 
     def test_engine_derives_daily_trade_limit_from_durable_open_events(self):
         ledger = self.make_ledger("100")
@@ -3990,7 +4058,7 @@ class PaperTradingEngineTests(unittest.TestCase):
             market_max_qty=Decimal("10"),
             market_step_size=Decimal("0.1"),
             min_notional=Decimal("5"),
-            fetched_at=self.now,
+            fetched_at=self.now - timedelta(milliseconds=100),
         )
         refreshed_execution = PaperExecutionSimulator(
             original_execution.config,
@@ -4383,7 +4451,7 @@ class PaperTradingEngineTests(unittest.TestCase):
         persisted = ledger.latest_risk_state()
         self.assertEqual(
             persisted["last_update_at"],
-            "2026-12-05T12:00:01.000000Z",
+            newest.isoformat().replace("+00:00", "Z"),
         )
 
         restarted = PaperTradingEngine(ledger, RiskGovernor(), self.execution)
